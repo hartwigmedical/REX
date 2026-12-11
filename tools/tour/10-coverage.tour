@@ -1,0 +1,10 @@
+# Reads on every chromosome, counted from the index without decoding a record.
+size 1440 900
+open test_data/HG002_SV_V38.redux.bam
+goto chr17:7,668,402-7,687,550
+caption The Coverage panel: reads on every chromosome, from the index alone
+point rail:coverage
+click
+panel coverage
+sleep 1
+frame 3.6

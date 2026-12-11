@@ -1,0 +1,43 @@
+# Pair orientation and insert size from Colour by's menu, Shade by both
+# ways, then mates drawn on one row.
+size 1440 900
+open test_data/true_multimappers.bam
+goto chr1:121,532,600-121,534,600
+caption Display › Colour by
+point rail:display
+click
+panel display
+frame 1.0
+highlight colourBy
+point colourBy
+click
+set colour orientation
+caption Colour by › Pair orientation
+frame 1.8
+point colourBy
+click
+set colour insert
+caption Colour by › Insert size. Red: the mate is on another chromosome
+frame 2.2
+point colourBy
+click
+set colour strand
+caption Colour by › Strand
+frame 1.4
+highlight shadeBy
+point shadeBy
+click
+set shade mapq-low
+caption Shade by › Mapping quality, low stands out: the reads placed with least certainty whole
+frame 2.2
+point shadeBy
+click
+set shade mapq
+caption Shade by › Mapping quality: greyer and fainter as MAPQ falls, whatever the colour
+frame 1.8
+highlight pairs
+caption Mates on one row: each read beside its mate
+point pairs
+click
+set pairs on
+frame 2.4

@@ -1,0 +1,59 @@
+# Build output
+.build/
+REX.app/
+REX PROD.app/
+REX Native.app/
+*.dSYM/
+
+# Local scratch and benchmark fixtures
+scratch/
+
+# Test data, alignment files and their indexes are never committed.
+# They are large, and BAMs in this repo's workflows can carry patient data.
+# tools/git-hooks/pre-commit refuses all of these, even when added with -f.
+test_data/*
+!test_data/README.md
+*.bam
+*.bai
+*.cram
+*.crai
+*.csi
+*.sam
+*.rni
+*.fastq
+*.fq
+
+# Reference genomes and their indexes
+*.fa
+*.fasta
+*.fai
+*.dict
+*.img
+
+# Variant, interval and table files, which can also carry sample content.
+# The synthetic examples in docs/examples are the only tables committed.
+*.vcf
+*.bcf
+*.tbi
+*.bed
+*.bedpe
+*.tsv
+*.csv
+!docs/examples/synthetic.*
+# NCBI's MANE transcripts, public reference data REX packs with its genes.
+!Resources/MANE.GRCh38.*.tsv
+
+# Compressed files and archives, which can hold any of the above
+*.gz
+*.bgz
+*.gzi
+*.zip
+*.tar
+
+# Editor and OS
+.DS_Store
+.policy_log.md
+dist/
+
+# Python bytecode
+__pycache__/

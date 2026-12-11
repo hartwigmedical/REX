@@ -1,0 +1,38 @@
+# A soft clip drawn as its sequence, then as mismatches only, then as a band,
+# and every base of every read.
+size 1440 900
+open test_data/true_multimappers.bam
+goto chr1:121,533,385-121,533,445
+search HISEQ1:19:H8VDAADXX:1:1204:13899:17847
+caption A soft clip shows as its own sequence
+point read HISEQ1:19:H8VDAADXX:1:1204:13899:17847
+frame 2.2
+caption Display › Clips decides what a clip shows
+point rail:display
+click
+panel display
+frame 0.8
+highlight clipDetail
+point clipDetail
+click
+set clips mismatches
+caption Clips › Mismatched bases
+frame 1.8
+click
+set clips band
+caption Clips › Band only
+frame 1.8
+click
+set clips all
+caption Clips › Every base
+frame 1.4
+highlight off
+caption Display › Bases › All bases draws every base of every read
+point rail:display
+click
+panel display
+highlight bases
+point bases
+click
+set bases all
+frame 2.6

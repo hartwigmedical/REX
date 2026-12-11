@@ -1,0 +1,84 @@
+import CHTSlib
+
+/// CIGAR arithmetic over operations as htslib packs them, length << 4 | op, so
+/// the pileup, the inspector, export and aggregates all count the same way.
+enum Cigar {
+    static func operations(of record: UnsafeMutablePointer<bam1_t>) -> UnsafeBufferPointer<UInt32> {
+        UnsafeBufferPointer(start: gb_cigar(record), count: Int(gb_n_cigar(record)))
+    }
+
+    /// The CIGAR as SAM writes it, such as 3S97M, or * when there is none.
+    static func string<C: Sequence>(_ operations: C) -> String where C.Element == UInt32 {
+        let text = operations.map {
+            "\(gb_cigar_oplen($0))\(AlignmentWindow.CigarOperation(gb_cigar_op($0)).letter)"
+        }.joined()
+        return text.isEmpty ? "*" : text
+    }
+
+    /// Counts a record's aligned bases into a difference array over `span`: one
+    /// more where each aligned block starts and one less just past its end.
+    /// Only M, = and X count; a deletion or an N gap has no read bases, and
+    /// crediting one would show an intron in RNA as covered.
+    static func addAlignedBlocks(of record: UnsafeMutablePointer<bam1_t>,
+                                 to delta: inout [Int32], over span: Range<Int>) {
+        var reference = Int(record.pointee.core.pos)
+        for packed in operations(of: record) {
+            let type = gb_cigar_type(gb_cigar_op(packed))
+            let length = Int(gb_cigar_oplen(packed))
+            guard type & 2 != 0 else { continue }
+            if type & 1 != 0 {
+                let from = max(reference, span.lowerBound)
+                let to = min(reference + length, span.upperBound)
+                if from < to {
+                    delta[from - span.lowerBound] += 1
+                    delta[to - span.lowerBound] -= 1
+                }
+            }
+            reference += length
+        }
+    }
+
+    /// The same updates as addAlignedBlocks, listed rather than applied, for
+    /// a part of a window built apart from the rest: each an offset into the
+    /// span, doubled, plus one where it takes one away.
+    static func alignedBlockEvents(of record: UnsafeMutablePointer<bam1_t>, over span: Range<Int>,
+                                   into events: WindowColumn<Int32>) {
+        var reference = Int(record.pointee.core.pos)
+        for packed in operations(of: record) {
+            let type = gb_cigar_type(gb_cigar_op(packed))
+            let length = Int(gb_cigar_oplen(packed))
+            guard type & 2 != 0 else { continue }
+            if type & 1 != 0 {
+                let from = max(reference, span.lowerBound)
+                let to = min(reference + length, span.upperBound)
+                if from < to {
+                    events.append(Int32(from - span.lowerBound) << 1)
+                    events.append(Int32(to - span.lowerBound) << 1 | 1)
+                }
+            }
+            reference += length
+        }
+    }
+
+    /// Soft clipped bases at each end. A hard clip can sit outside a soft one,
+    /// as in 2H3S97M, so hard clips are looked past, and never counted: their
+    /// bases are not in the record.
+    static func queryLength<C: Sequence>(_ operations: C) -> Int where C.Element == UInt32 {
+        operations.reduce(0) { gb_cigar_type(gb_cigar_op($1)) & 1 != 0 ? $0 + Int(gb_cigar_oplen($1)) : $0 }
+    }
+
+    static func softClips<C: BidirectionalCollection>(_ operations: C) -> (leading: Int, trailing: Int)
+        where C.Element == UInt32 {
+        (softClip(operations), softClip(operations.reversed()))
+    }
+
+    private static func softClip<S: Sequence>(_ end: S) -> Int where S.Element == UInt32 {
+        for packed in end {
+            let operation = AlignmentWindow.CigarOperation(gb_cigar_op(packed))
+            if operation != .hardClip {
+                return operation == .softClip ? Int(gb_cigar_oplen(packed)) : 0
+            }
+        }
+        return 0
+    }
+}

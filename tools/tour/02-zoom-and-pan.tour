@@ -1,0 +1,18 @@
+# Zooming keeps the base under the pointer where it is, panning keeps every
+# read in its row, and dragging across the ruler zooms to what was crossed.
+size 1440 900
+open test_data/HG002_SV_V38.redux.bam
+goto chr17:7,665,000-7,685,000
+caption Pinch or ⌘-scroll to zoom. The base under the pointer stays put
+point pos 7675000
+frame 1.2
+zoom 0.72 11 0.09
+frame 1.0
+caption Drag or swipe to pan. Every read keeps its row
+press
+pan 24 12 0.07
+release
+frame 0.8
+caption Drag across the ruler to zoom to that range
+sweep 7,675,280 7,675,340
+frame 2.4

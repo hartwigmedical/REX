@@ -1,0 +1,21 @@
+# The reference flipped to the other strand, a track resized, and dark mode.
+size 1440 900
+open test_data/true_multimappers.bam
+goto chr1:121,533,390-121,533,450
+caption The arrow flips the reference to the other strand
+point strand
+click
+set strand reverse
+frame 1.6
+click
+set strand forward
+frame 0.6
+caption Drag the edge above a track to resize it; the reads make room
+drag divider:genes -90 12
+frame 1.0
+caption Light and dark themes, under Settings
+panel settings
+scroll to theme
+point theme
+set theme dark
+frame 2.6

@@ -1,0 +1,260 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1800" height="1482" viewBox="0 0 1800 1482" font-family="-apple-system, BlinkMacSystemFont, 'Helvetica Neue', Helvetica, Arial, sans-serif">
+<title>REX architecture</title>
+<defs>
+<marker id="head" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+<path d="M0,0 L10,5 L0,10 z" fill="#4b5260"/></marker>
+<style>
+.line { font-size: 11.5px; fill: #1f2328; }
+.mono { font-family: 'SF Mono', Menlo, Monaco, Consolas, monospace; font-size: 11.5px; font-weight: 600; fill: #1f2328; }
+.dim { fill: #5d6470; }
+.ptitle { font-size: 12.5px; font-weight: 700; fill: #1f2328; }
+.ltitle { font-size: 14px; font-weight: 800; letter-spacing: 0.08em; }
+.lsub { font-size: 12px; fill: #5d6470; }
+.arrow { stroke: #4b5260; stroke-width: 1.6; fill: none; }
+.alabel { font-size: 11px; fill: #3d4350; font-style: italic; }
+.title { font-size: 26px; font-weight: 800; fill: #1f2328; }
+.subtitle { font-size: 13px; fill: #5d6470; }
+</style>
+</defs>
+<rect width="1800" height="1482" fill="#fbfbfa"/>
+<text x="30" y="44" class="title">REX architecture</text>
+<text x="30" y="70" class="subtitle">Read EXaminer, Hartwig's macOS BAM viewer · Swift 6.2 · macOS 13 and later · as of release prod-2026-10-09</text>
+<rect x="30" y="92" width="1300" height="40" rx="20" fill="#ffffff" stroke="#9aa1ad"/><text x="48" y="117" class="ptitle">A person at a Mac</text><text x="200" y="117" class="line"><tspan class="dim">drop BAMs or press ⌘O · ⌘⇧O for gs:// and https · a gene, locus or read name typed · menus · Shift twice for the terminal</tspan></text>
+<rect x="30" y="158" width="1300" height="438" rx="14" fill="#eef3fd" stroke="#3b6fd8" stroke-width="1.5"/>
+<text x="46" y="184" class="ltitle" fill="#3b6fd8">FRONTEND</text>
+<text x="156.8" y="184" class="lsub">REXApp · SwiftUI and AppKit, one window of tabs</text>
+<rect x="46" y="198" width="298" height="192" rx="8" fill="#ffffff" stroke="#3b6fd8" stroke-opacity="0.35"/>
+<text x="58" y="220" class="ptitle">App shell</text>
+<text x="58" y="240" class="line"><tspan class="mono">REXApp</tspan><tspan> + </tspan><tspan class="mono">AppDelegate</tspan></text>
+<text x="58" y="256" class="line"><tspan class="dim">menus, files from Finder, quit</tspan></text>
+<text x="58" y="272" class="line"><tspan class="mono">Workspace</tspan></text>
+<text x="58" y="288" class="line"><tspan class="dim">tabs, each its own BrowserModel</tspan></text>
+<text x="58" y="304" class="line"><tspan class="mono">Sessions</tspan></text>
+<text x="58" y="320" class="line"><tspan class="dim">.rexsession saved and opened</tspan></text>
+<text x="58" y="336" class="line"><tspan class="mono">DoubleShift</tspan></text>
+<text x="58" y="352" class="line"><tspan class="dim">Shift twice shows or hides the terminal</tspan></text>
+<rect x="358" y="198" width="298" height="192" rx="8" fill="#ffffff" stroke="#3b6fd8" stroke-opacity="0.35"/>
+<text x="370" y="220" class="ptitle">Window · BrowserView</text>
+<text x="370" y="240" class="line"><tspan class="mono">Toolbar</tspan><tspan class="dim"> locus box, read name box</tspan></text>
+<text x="370" y="256" class="line"><tspan class="mono">ProblemBanner</tspan><tspan> · </tspan><tspan class="mono">LogDrawer</tspan></text>
+<text x="370" y="272" class="line"><tspan class="mono">IconRail</tspan><tspan class="dim"> opens a side panel</tspan></text>
+<text x="370" y="288" class="line"><tspan class="dim">status bar: </tspan><tspan class="mono">RunnerIndicator</tspan></text>
+<text x="370" y="304" class="line"><tspan class="dim">wheel mode, threads, reference</tspan></text>
+<text x="370" y="320" class="line"><tspan class="dim">empty window: </tspan><tspan class="mono">ReferenceCard</tspan></text>
+<text x="370" y="336" class="line"><tspan class="mono">TerminalPane</tspan><tspan class="dim"> SwiftTerm, login shell</tspan></text>
+<rect x="670" y="198" width="300" height="192" rx="8" fill="#ffffff" stroke="#3b6fd8" stroke-opacity="0.35"/>
+<text x="682" y="220" class="ptitle">Tracks</text>
+<text x="682" y="240" class="line"><tspan class="mono">TrackViews</tspan><tspan class="dim"> coverage and reads, a BAM</tspan></text>
+<text x="682" y="256" class="line"><tspan class="mono">BottomTracks</tspan><tspan class="dim"> reference, genes,</tspan></text>
+<text x="682" y="272" class="line"><tspan class="dim">variants</tspan></text>
+<text x="682" y="288" class="line"><tspan class="mono">FeatureTrackView</tspan><tspan class="dim"> tracks from TSVs</tspan></text>
+<text x="682" y="304" class="line"><tspan class="mono">BaseStrip</tspan><tspan class="dim"> bases laid on the reference</tspan></text>
+<text x="682" y="320" class="line"><tspan class="mono">GeneCard</tspan><tspan> · </tspan><tspan class="mono">TrackCards</tspan></text>
+<text x="682" y="336" class="line"><tspan class="dim">split view: two loci side by side</tspan></text>
+<rect x="984" y="198" width="330" height="192" rx="8" fill="#ffffff" stroke="#3b6fd8" stroke-opacity="0.35"/>
+<text x="996" y="220" class="ptitle">Side panels</text>
+<text x="996" y="240" class="line"><tspan>Read · Filter · Trace · Fusions · SVs</tspan></text>
+<text x="996" y="256" class="line"><tspan>Tracks · Coverage · Selection</tspan></text>
+<text x="996" y="272" class="line"><tspan>Realign · Export · Problems · Settings</tspan></text>
+<text x="996" y="288" class="line"><tspan class="dim">parked: Multimap, Homology, Aggregate</tspan></text>
+<text x="996" y="304" class="line"><tspan class="mono">ReadWindows</tspan><tspan class="dim"> reads popped out</tspan></text>
+<text x="996" y="320" class="line"><tspan class="mono">TarsSheet</tspan><tspan class="dim"> bwa-mem2 + TARS on a read</tspan></text>
+<text x="996" y="336" class="line"><tspan class="mono">LoadSheets</tspan><tspan class="dim"> opening over gs:// and https</tspan></text>
+<text x="996" y="352" class="line"><tspan class="mono">QualityStrip</tspan><tspan class="dim"> a read&#x27;s base qualities</tspan></text>
+<text x="996" y="368" class="line"><tspan class="mono">TrackGeneratorPanel</tspan><tspan class="dim"> TSV to track</tspan></text>
+<rect x="46" y="404" width="298" height="176" rx="8" fill="#ffffff" stroke="#3b6fd8" stroke-opacity="0.35"/>
+<text x="58" y="426" class="ptitle">Drawing</text>
+<text x="58" y="446" class="line"><tspan class="mono">ReadsPicture</tspan><tspan class="dim"> a view&#x27;s reads, frozen</tspan></text>
+<text x="58" y="462" class="line"><tspan class="dim">Core Graphics paths; a big view is</tspan></text>
+<text x="58" y="478" class="line"><tspan class="dim">drawn in bands across the cores and</tspan></text>
+<text x="58" y="494" class="line"><tspan class="dim">shown when done, off the main thread</tspan></text>
+<text x="58" y="510" class="line"><tspan class="mono">RenderTheme</tspan><tspan class="dim"> fonts, colours, dark</tspan></text>
+<text x="58" y="526" class="line"><tspan class="mono">ThinkingOrb</tspan><tspan class="dim"> work under way</tspan></text>
+<text x="58" y="542" class="line"><tspan class="mono">Screenshot</tspan><tspan class="dim"> covers whatever could name</tspan></text>
+<text x="58" y="558" class="line"><tspan class="dim">a sample, as Redaction finds it</tspan></text>
+<rect x="358" y="404" width="298" height="176" rx="8" fill="#ffffff" stroke="#3b6fd8" stroke-opacity="0.35"/>
+<text x="370" y="426" class="ptitle">State · @Perceptible</text>
+<text x="370" y="446" class="line"><tspan class="mono">BrowserModel</tspan><tspan class="dim"> one a tab: BAMs,</tspan></text>
+<text x="370" y="462" class="line"><tspan class="dim">locus, windows, selection, rules,</tspan></text>
+<text x="370" y="478" class="line"><tspan class="dim">reference, genes, open panel</tspan></text>
+<text x="370" y="494" class="line"><tspan class="mono">BamSource</tspan><tspan class="dim"> one a BAM: readers,</tspan></text>
+<text x="370" y="510" class="line"><tspan class="dim">its window, its name index</tspan></text>
+<text x="370" y="526" class="line"><tspan class="mono">PreferencesStore</tspan><tspan class="dim"> one for the app</tspan></text>
+<text x="370" y="542" class="line"><tspan class="mono">RealignmentResults</tspan></text>
+<rect x="670" y="404" width="300" height="176" rx="8" fill="#ffffff" stroke="#3b6fd8" stroke-opacity="0.35"/>
+<text x="682" y="426" class="ptitle">Watching</text>
+<text x="682" y="446" class="line"><tspan class="mono">Activity</tspan><tspan class="dim"> background jobs</tspan></text>
+<text x="682" y="462" class="line"><tspan class="mono">Diagnostics</tspan><tspan class="dim"> what the Problems panel lists</tspan></text>
+<text x="682" y="478" class="line"><tspan class="mono">EventLog</tspan><tspan class="dim"> the log drawer</tspan></text>
+<text x="682" y="494" class="line"><tspan class="mono">Health</tspan><tspan> · </tspan><tspan class="mono">FrameRate</tspan><tspan class="dim"> the square, top right</tspan></text>
+<text x="682" y="510" class="line"><tspan class="mono">Ping</tspan><tspan class="dim"> how long a bucket takes</tspan></text>
+<text x="682" y="526" class="line"><tspan class="mono">LoadedFiles</tspan><tspan class="dim"> files a panel has read</tspan></text>
+<rect x="984" y="404" width="330" height="176" rx="8" fill="#ffffff" stroke="#3b6fd8" stroke-opacity="0.35"/>
+<text x="996" y="426" class="ptitle">Services</text>
+<text x="996" y="446" class="line"><tspan class="mono">CloudStorage</tspan><tspan class="dim"> gs:// with the person&#x27;s</tspan></text>
+<text x="996" y="462" class="line"><tspan class="dim">gcloud login, token renewed every 3 min</tspan></text>
+<text x="996" y="478" class="line"><tspan class="mono">IndexCopies</tspan><tspan class="dim"> remote indexes, for a run</tspan></text>
+<text x="996" y="494" class="line"><tspan class="mono">RemoteSources</tspan><tspan class="dim"> saved bucket addresses</tspan></text>
+<text x="996" y="510" class="line"><tspan class="mono">ResourcePaths</tspan><tspan class="dim"> reference search, genes</tspan></text>
+<text x="996" y="526" class="line"><tspan class="mono">Updates</tspan><tspan class="dim"> Sparkle, off until a feed</tspan></text>
+<text x="996" y="542" class="line"><tspan class="mono">Tour</tspan><tspan class="dim"> --tour scripts: frames, checks</tspan></text>
+<rect x="30" y="630" width="1300" height="390" rx="14" fill="#ecf7f0" stroke="#2f8f57" stroke-width="1.5"/>
+<text x="46" y="656" class="ltitle" fill="#2f8f57">BACKEND</text>
+<text x="145.2" y="656" class="lsub">GBCore · a Swift library with no UI, shared by the app and the CLI</text>
+<rect x="46" y="670" width="416" height="176" rx="8" fill="#ffffff" stroke="#2f8f57" stroke-opacity="0.35"/>
+<text x="58" y="692" class="ptitle">Reading</text>
+<text x="58" y="712" class="line"><tspan class="mono">ReaderPool</tspan><tspan class="dim"> keeps readers open between fetches</tspan></text>
+<text x="58" y="728" class="line"><tspan class="mono">BamReader</tspan><tspan class="dim"> htslib: CRAM, remote BAMs, CSI indexes</tspan></text>
+<text x="58" y="744" class="line"><tspan>REX&#x27;s own engine, any local BAM with a BAI:</tspan></text>
+<text x="58" y="760" class="line"><tspan class="mono">NativeIndex</tspan><tspan class="dim"> plans from the BAI as htslib does</tspan></text>
+<text x="58" y="776" class="line"><tspan class="mono">NativeBlocks</tspan><tspan> · </tspan><tspan class="mono">NativeStream</tspan><tspan class="dim"> pread, libdeflate,</tspan></text>
+<text x="58" y="792" class="line"><tspan class="dim">every core, one block cache shared</tspan></text>
+<text x="58" y="808" class="line"><tspan class="mono">NativeRecords</tspan><tspan class="dim"> decodes as bam_read1, byte for byte</tspan></text>
+<text x="58" y="824" class="line"><tspan class="mono">NativeTruthSet</tspan><tspan class="dim"> holds it to htslib</tspan></text>
+<rect x="476" y="670" width="416" height="176" rx="8" fill="#ffffff" stroke="#2f8f57" stroke-opacity="0.35"/>
+<text x="488" y="692" class="ptitle">Windows</text>
+<text x="488" y="712" class="line"><tspan class="mono">AlignmentWindow</tspan><tspan> + </tspan><tspan class="mono">WindowParts</tspan></text>
+<text x="488" y="728" class="line"><tspan class="dim">a view&#x27;s reads as parallel arrays, packed into rows</tspan></text>
+<text x="488" y="744" class="line"><tspan class="mono">ReadRules</tspan><tspan> + </tspan><tspan class="mono">Expression</tspan></text>
+<text x="488" y="760" class="line"><tspan class="dim">filters, order, groups, colour rules</tspan></text>
+<text x="488" y="776" class="line"><tspan class="mono">CoverageSurvey</tspan><tspan class="dim"> coverage from the index alone</tspan></text>
+<text x="488" y="792" class="line"><tspan class="mono">ReferenceWindow</tspan><tspan class="dim"> PROD&#x27;s window building, kept</tspan></text>
+<text x="488" y="808" class="line"><tspan class="dim">for the checks</tspan></text>
+<rect x="906" y="670" width="408" height="176" rx="8" fill="#ffffff" stroke="#2f8f57" stroke-opacity="0.35"/>
+<text x="918" y="692" class="ptitle">Reads in depth</text>
+<text x="918" y="712" class="line"><tspan class="mono">ReadDetail</tspan><tspan class="dim"> everything about a clicked read</tspan></text>
+<text x="918" y="728" class="line"><tspan class="mono">ReadTrace</tspan><tspan> + </tspan><tspan class="mono">SamTags</tspan><tspan class="dim"> mates, supplementaries,</tspan></text>
+<text x="918" y="744" class="line"><tspan class="dim">SA and XA alignments</tspan></text>
+<text x="918" y="760" class="line"><tspan class="mono">NameIndex</tspan><tspan> + </tspan><tspan class="mono">NameIndexReader</tspan></text>
+<text x="918" y="776" class="line"><tspan class="dim">.rni files: any read found by name</tspan></text>
+<text x="918" y="792" class="line"><tspan class="mono">Aggregate</tspan><tspan> · </tspan><tspan class="mono">Homology</tspan><tspan> · </tspan><tspan class="mono">UltimaTags</tspan></text>
+<text x="918" y="808" class="line"><tspan class="mono">Cigar</tspan><tspan> · </tspan><tspan class="mono">Locus</tspan><tspan> · </tspan><tspan class="mono">Coordinates</tspan></text>
+<rect x="46" y="860" width="416" height="144" rx="8" fill="#ffffff" stroke="#2f8f57" stroke-opacity="0.35"/>
+<text x="58" y="882" class="ptitle">Reference and annotation</text>
+<text x="58" y="902" class="line"><tspan class="mono">ReferenceSequence</tspan><tspan class="dim"> faidx, the visible slice only</tspan></text>
+<text x="58" y="918" class="line"><tspan class="mono">ReferenceFiles</tspan><tspan> · </tspan><tspan class="mono">ReferenceLibrary</tspan></text>
+<text x="58" y="934" class="line"><tspan class="mono">GeneCatalog</tspan><tspan> + </tspan><tspan class="mono">ExonCatalog</tspan><tspan> · </tspan><tspan class="mono">GenePlace</tspan></text>
+<text x="58" y="950" class="line"><tspan class="dim">genes, canonical transcripts, driver genes</tspan></text>
+<text x="58" y="966" class="line"><tspan class="mono">VariantTrack</tspan><tspan> · </tspan><tspan class="mono">StructuralVariant</tspan><tspan class="dim"> VCFs</tspan></text>
+<text x="58" y="982" class="line"><tspan class="mono">IsofoxFusion</tspan><tspan> · </tspan><tspan class="mono">FeatureTrack</tspan><tspan> · </tspan><tspan class="mono">TextFile</tspan></text>
+<rect x="476" y="860" width="416" height="144" rx="8" fill="#ffffff" stroke="#2f8f57" stroke-opacity="0.35"/>
+<text x="488" y="882" class="ptitle">Realignment</text>
+<text x="488" y="902" class="line"><tspan class="mono">Realigner</tspan><tspan class="dim"> one read: bwa-mem2, bwa or minimap2</tspan></text>
+<text x="488" y="918" class="line"><tspan class="mono">BatchRealigner</tspan><tspan class="dim"> pieces of many reads, a library</tspan></text>
+<text x="488" y="934" class="line"><tspan class="mono">TarsRun</tspan><tspan class="dim"> bwa-mem2 then TARS, as RNA runs</tspan></text>
+<text x="488" y="950" class="line"><tspan class="mono">Subprocess</tspan><tspan class="dim"> runs each to the end</tspan></text>
+<rect x="906" y="860" width="408" height="144" rx="8" fill="#ffffff" stroke="#2f8f57" stroke-opacity="0.35"/>
+<text x="918" y="882" class="ptitle">Writing, never over a source</text>
+<text x="918" y="902" class="line"><tspan class="mono">ReadOnly</tspan><tspan class="dim"> checked before anything is written</tspan></text>
+<text x="918" y="918" class="line"><tspan class="mono">Exporter</tspan><tspan class="dim"> reads as a BAM or a table</tspan></text>
+<text x="918" y="934" class="line"><tspan class="mono">BamWriter</tspan><tspan class="dim"> a sorted, indexed BAM</tspan></text>
+<text x="918" y="950" class="line"><tspan class="mono">Slicer</tspan><tspan class="dim"> a small BAM of regions, local or remote</tspan></text>
+<text x="918" y="966" class="line"><tspan class="mono">Session</tspan><tspan class="dim"> what a .rexsession holds</tspan></text>
+<text x="918" y="982" class="line"><tspan class="mono">Redaction</tspan><tspan class="dim"> what a screenshot must cover</tspan></text>
+<rect x="30" y="1054" width="1300" height="168" rx="14" fill="#fdf3e7" stroke="#c47a1c" stroke-width="1.5"/>
+<text x="46" y="1080" class="ltitle" fill="#c47a1c">UNDERNEATH</text>
+<text x="180.0" y="1080" class="lsub">the CLI, C libraries, bundled tools, packages</text>
+<rect x="46" y="1094" width="300" height="112" rx="8" fill="#ffffff" stroke="#c47a1c" stroke-opacity="0.35"/>
+<text x="58" y="1116" class="ptitle">rex CLI · Sources/rex</text>
+<text x="58" y="1136" class="line"><tspan class="dim">the same GBCore, from a terminal</tspan></text>
+<text x="58" y="1152" class="line"><tspan class="mono">truthset</tspan><tspan> · </tspan><tspan class="mono">bench</tspan><tspan> · </tspan><tspan class="mono">session1</tspan></text>
+<text x="58" y="1168" class="line"><tspan class="mono">window</tspan><tspan> · </tspan><tspan class="mono">fetch</tspan><tspan> · </tspan><tspan class="mono">coverage</tspan></text>
+<text x="58" y="1184" class="line"><tspan class="mono">nameindex</tspan><tspan> · </tspan><tspan class="mono">lookup</tspan><tspan> · </tspan><tspan class="mono">realign</tspan></text>
+<rect x="360" y="1094" width="306" height="112" rx="8" fill="#ffffff" stroke="#c47a1c" stroke-opacity="0.35"/>
+<text x="372" y="1116" class="ptitle">C libraries</text>
+<text x="372" y="1136" class="line"><tspan class="mono">CHTSlib</tspan><tspan class="dim"> htslib, built by build_deps.sh</tspan></text>
+<text x="372" y="1152" class="line"><tspan class="dim">for macOS 13 and bundled</tspan></text>
+<text x="372" y="1168" class="line"><tspan class="mono">CDeflate</tspan><tspan class="dim"> libdeflate</tspan></text>
+<text x="372" y="1184" class="line"><tspan class="dim">zlib, bzip2, libcurl from macOS</tspan></text>
+<rect x="680" y="1094" width="306" height="112" rx="8" fill="#ffffff" stroke="#c47a1c" stroke-opacity="0.35"/>
+<text x="692" y="1116" class="ptitle">Bundled tools</text>
+<text x="692" y="1136" class="line"><tspan class="mono">bwa-mem2</tspan><tspan class="dim"> x86_64, under Rosetta</tspan></text>
+<text x="692" y="1152" class="line"><tspan class="mono">bwa</tspan><tspan> · </tspan><tspan class="mono">minimap2</tspan><tspan class="dim"> arm64</tspan></text>
+<text x="692" y="1168" class="line"><tspan class="mono">tars.jar</tspan><tspan class="dim"> TARS from hmftools, on Java</tspan></text>
+<rect x="1000" y="1094" width="314" height="112" rx="8" fill="#ffffff" stroke="#c47a1c" stroke-opacity="0.35"/>
+<text x="1012" y="1116" class="ptitle">Swift packages</text>
+<text x="1012" y="1136" class="line"><tspan class="mono">Perception</tspan><tspan class="dim"> Observation on macOS 13</tspan></text>
+<text x="1012" y="1152" class="line"><tspan class="mono">SwiftTerm</tspan><tspan class="dim"> the terminal</tspan></text>
+<text x="1012" y="1168" class="line"><tspan class="mono">Sparkle</tspan><tspan class="dim"> updates, when switched on</tspan></text>
+<text x="1012" y="1184" class="line"><tspan class="mono">swift-testing</tspan><tspan class="dim"> the tests</tspan></text>
+<rect x="1370" y="158" width="400" height="1064" rx="14" fill="#f2f3f5" stroke="#5f6673" stroke-width="1.5"/>
+<text x="1386" y="184" class="ltitle" fill="#5f6673">DATA</text>
+<text x="1450.4" y="184" class="lsub">files, remote, disk, outside</text>
+<rect x="1386" y="198" width="368" height="208" rx="8" fill="#ffffff" stroke="#5f6673" stroke-opacity="0.35"/>
+<text x="1398" y="220" class="ptitle">REX&#x27;s own on disk</text>
+<text x="1398" y="240" class="line"><tspan class="mono">~/Library/Application Support/REX/</tspan></text>
+<text x="1398" y="256" class="line"><tspan class="mono">  settings.json</tspan><tspan class="dim"> paths, aligners, base</tspan></text>
+<text x="1398" y="272" class="line"><tspan class="mono">  Name Indexes/*.rni</tspan><tspan class="dim"> by path hash</tspan></text>
+<text x="1398" y="288" class="line"><tspan class="mono">  Sessions/Last.rexsession</tspan></text>
+<text x="1398" y="304" class="line"><tspan class="mono">REX.app/Contents/Resources/Genes/</tspan></text>
+<text x="1398" y="320" class="line"><tspan class="mono">  37, 38</tspan><tspan class="dim"> genes, canonical transcripts,</tspan></text>
+<text x="1398" y="336" class="line"><tspan class="dim">  driver panel</tspan></text>
+<text x="1398" y="352" class="line"><tspan class="mono">$TMPDIR/REX-index-&lt;pid&gt;</tspan><tspan class="dim"> gone at quit</tspan></text>
+<text x="1398" y="368" class="line"><tspan class="dim">UserDefaults: terminal and export folders,</tspan></text>
+<text x="1398" y="384" class="line"><tspan class="dim">recent sessions, hidden columns</tspan></text>
+<rect x="1386" y="670" width="368" height="144" rx="8" fill="#ffffff" stroke="#5f6673" stroke-opacity="0.35"/>
+<text x="1398" y="692" class="ptitle">Opened by the person</text>
+<text x="1398" y="712" class="line"><tspan class="dim">BAM or CRAM, its .bai or .csi beside it</tspan></text>
+<text x="1398" y="728" class="line"><tspan class="dim">a reference FASTA with its .fai</tspan></text>
+<text x="1398" y="744" class="line"><tspan class="dim">VCFs: variants, structural variants</tspan></text>
+<text x="1398" y="760" class="line"><tspan class="dim">Isofox fusions, any TSV of places</tspan></text>
+<text x="1398" y="776" class="line"><tspan class="dim">.rexsession files</tspan></text>
+<text x="1398" y="792" class="line"><tspan>opened read only, never written</tspan></text>
+<rect x="1386" y="828" width="368" height="96" rx="8" fill="#ffffff" stroke="#5f6673" stroke-opacity="0.35"/>
+<text x="1398" y="850" class="ptitle">Remote, read by region</text>
+<text x="1398" y="870" class="line"><tspan class="mono">gs://</tspan><tspan class="dim"> with the person&#x27;s own gcloud login</tspan></text>
+<text x="1398" y="886" class="line"><tspan class="mono">https</tspan><tspan class="dim"> a signed URL and its index&#x27;s URL</tspan></text>
+<text x="1398" y="902" class="line"><tspan class="dim">nothing is downloaded whole</tspan></text>
+<rect x="1386" y="1062" width="368" height="144" rx="8" fill="#ffffff" stroke="#5f6673" stroke-opacity="0.35"/>
+<text x="1398" y="1084" class="ptitle">Outside REX</text>
+<text x="1398" y="1104" class="line"><tspan class="mono">gcloud</tspan><tspan class="dim"> asked for a token, for gs://</tspan></text>
+<text x="1398" y="1120" class="line"><tspan class="dim">a login shell, in the terminal</tspan></text>
+<text x="1398" y="1136" class="line"><tspan class="dim">Java, for TARS</tspan></text>
+<text x="1398" y="1152" class="line"><tspan class="dim">no telemetry: the only traffic is reads</tspan></text>
+<text x="1398" y="1168" class="line"><tspan class="dim">of files the person opened</tspan></text>
+<text x="1398" y="1184" class="line"><tspan class="dim">an update feed: none yet</tspan></text>
+<rect x="30" y="1252" width="1740" height="200" rx="14" fill="#e9f6f7" stroke="#1f8a92" stroke-width="1.5"/>
+<text x="46" y="1278" class="ltitle" fill="#1f8a92">BUILD, CHECK, RELEASE</text>
+<text x="307.6" y="1278" class="lsub"></text>
+<rect x="46" y="1292" width="320" height="144" rx="8" fill="#ffffff" stroke="#1f8a92" stroke-opacity="0.35"/>
+<text x="58" y="1314" class="ptitle">SwiftPM · Package.swift</text>
+<text x="58" y="1334" class="line"><tspan class="dim">Swift 6.2, macOS 13 and later</tspan></text>
+<text x="58" y="1350" class="line"><tspan class="dim">targets: </tspan><tspan class="mono">REXApp</tspan><tspan>, </tspan><tspan class="mono">GBCore</tspan><tspan>, </tspan><tspan class="mono">rex</tspan></text>
+<text x="58" y="1366" class="line"><tspan class="mono">CHTSlib</tspan><tspan>, </tspan><tspan class="mono">CDeflate</tspan><tspan class="dim">, two test targets</tspan></text>
+<rect x="380" y="1292" width="450" height="144" rx="8" fill="#ffffff" stroke="#1f8a92" stroke-opacity="0.35"/>
+<text x="392" y="1314" class="ptitle">build.sh → REX.app</text>
+<text x="392" y="1334" class="line"><tspan class="mono">MacOS/REX</tspan><tspan class="dim"> the app</tspan></text>
+<text x="392" y="1350" class="line"><tspan class="mono">Helpers/</tspan><tspan class="dim"> bwa-mem2, bwa, minimap2</tspan></text>
+<text x="392" y="1366" class="line"><tspan class="mono">Resources/</tspan><tspan class="dim"> tars.jar from hmftools, Genes from</tspan></text>
+<text x="392" y="1382" class="line"><tspan class="dim">common-resources-public, cut to canonical transcripts</tspan></text>
+<text x="392" y="1398" class="line"><tspan class="mono">Frameworks/</tspan><tspan class="dim"> htslib and its libraries, Sparkle</tspan></text>
+<text x="392" y="1414" class="line"><tspan class="dim">ad hoc signed; checked self-contained, macOS 13</tspan></text>
+<rect x="844" y="1292" width="420" height="144" rx="8" fill="#ffffff" stroke="#1f8a92" stroke-opacity="0.35"/>
+<text x="856" y="1314" class="ptitle">Checks</text>
+<text x="856" y="1334" class="line"><tspan class="mono">swift test</tspan><tspan class="dim"> GBCoreTests, REXAppTests</tspan></text>
+<text x="856" y="1350" class="line"><tspan class="mono">rex truthset --full</tspan><tspan class="dim"> native engine vs htslib</tspan></text>
+<text x="856" y="1366" class="line"><tspan class="mono">tools/tour/*.tour</tspan><tspan class="dim"> scripted runs: drawcheck,</tspan></text>
+<text x="856" y="1382" class="line"><tspan class="dim">rendercheck, measurements, the GIFs</tspan></text>
+<text x="856" y="1398" class="line"><tspan class="mono">tools/git-hooks/pre-commit</tspan></text>
+<text x="856" y="1414" class="line"><tspan class="dim">no alignments, tables or sample IDs committed</tspan></text>
+<rect x="1278" y="1292" width="476" height="144" rx="8" fill="#ffffff" stroke="#1f8a92" stroke-opacity="0.35"/>
+<text x="1290" y="1314" class="ptitle">Release</text>
+<text x="1290" y="1334" class="line"><tspan class="mono">tools/release_prod.sh</tspan><tspan class="dim">, run by a person:</tspan></text>
+<text x="1290" y="1350" class="line"><tspan class="dim">/Applications/REX PROD.app and tag prod-YYYY-MM-DD</tspan></text>
+<text x="1290" y="1366" class="line"><tspan class="dim">GitHub release: </tspan><tspan class="mono">REX.zip</tspan><tspan class="dim">, built at the tag</tspan></text>
+<text x="1290" y="1382" class="line"><tspan class="dim">in a clean checkout; latest prod-2026-10-09</tspan></text>
+<text x="1290" y="1398" class="line"><tspan class="mono">tools/publish_update.sh</tspan><tspan class="dim"> Sparkle feed, not used yet</tspan></text>
+<line x1="670" y1="132" x2="670" y2="156" class="arrow" marker-end="url(#head)"/>
+<line x1="507.0" y1="580" x2="507.0" y2="628" class="arrow" marker-end="url(#head)"/>
+<text x="517.0" y="604" class="alabel" text-anchor="start">windows, reads and annotation, built off the main thread</text>
+<line x1="513.0" y1="1020" x2="513.0" y2="1052" class="arrow" marker-end="url(#head)"/>
+<text x="523.0" y="1042" class="alabel" text-anchor="start">htslib, libdeflate</text>
+<line x1="196.0" y1="1054" x2="196.0" y2="1022" class="arrow" marker-end="url(#head)"/>
+<text x="206.0" y="1042" class="alabel" text-anchor="start">the CLI uses GBCore too</text>
+<line x1="833.0" y1="1020" x2="833.0" y2="1052" class="arrow" marker-end="url(#head)"/>
+<text x="843.0" y="1042" class="alabel" text-anchor="start">runs the aligners and TARS</text>
+<line x1="1330" y1="742.0" x2="1384" y2="742.0" class="arrow" marker-end="url(#head)"/>
+<line x1="1330" y1="876.0" x2="1384" y2="876.0" class="arrow" marker-end="url(#head)"/>
+<line x1="1330" y1="258" x2="1384" y2="258" class="arrow" marker-end="url(#head)"/>
+<line x1="1330" y1="1102" x2="1384" y2="1102" class="arrow" marker-end="url(#head)"/>
+</svg>

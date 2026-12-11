@@ -1,0 +1,63 @@
+#!/usr/bin/env bash
+# Refuses a commit that would put test data into the repository. Alignments in
+# this project's workflows can carry patient data, so none of these go in:
+#   - a path .gitignore excludes, even one added with git add -f
+#   - BAM, CRAM, SAM, VCF, BAM index, gzip, BGZF or archive content, known by
+#     its first bytes whatever the file is called
+#   - a file over 10 MB
+#   - a path or added line that holds what looks like a Hartwig sample ID
+# Findings name the file and line, never the value, so no sample ID is printed.
+# build.sh turns the hook on; by hand: git config core.hooksPath tools/git-hooks
+set -euo pipefail
+
+MAX_BYTES=$((10 * 1024 * 1024))
+# A cohort prefix and its digits, in either case.
+SAMPLE_ID='(actn|cpct|drup|wide|core|coredb|gaya)[0-9]{6,}'
+
+refused=0
+refuse() {
+    echo "pre-commit: $1" | sed -E "s/${SAMPLE_ID}[a-z0-9]*/<SAMPLE_ID>/Ig" >&2
+    refused=1
+}
+
+# The first four bytes of a file as staged, in hex.
+magic() { head -c 4 < <(git cat-file blob ":$1") | od -An -tx1 | tr -d ' \n'; }
+
+# Deletions always pass; every other staged file is checked.
+while IFS= read -r -d '' path; do
+    if git check-ignore -q --no-index -- "$path"; then
+        refuse "$path is excluded by .gitignore"
+        continue
+    fi
+    if printf '%s\n' "$path" | grep -qiE "$SAMPLE_ID"; then
+        refuse "$path is named after what looks like a sample ID"
+    fi
+    if [ "$(git cat-file -s ":$path")" -gt "$MAX_BYTES" ]; then
+        refuse "$path is over 10 MB"
+    fi
+    case "$(magic "$path")" in
+        1f8b*) refuse "$path is gzip or BGZF, as BAMs, compressed VCFs and their indexes are" ;;
+        4352414d) refuse "$path is a CRAM" ;;
+        42414d01) refuse "$path is an uncompressed BAM" ;;
+        42414901) refuse "$path is a BAM index" ;;
+        40484409 | 40535109) refuse "$path is a SAM" ;;
+        23236669) refuse "$path is a VCF" ;;
+        504b0304 | 425a68* | fd377a58) refuse "$path is an archive" ;;
+    esac
+done < <(git diff --cached --name-only -z --diff-filter=ACMR)
+
+# Only added lines are read, so one already committed is not reported again.
+while IFS= read -r hit; do
+    refuse "$hit holds what looks like a sample ID"
+done < <(git diff --cached -U0 --no-color --no-ext-diff --diff-filter=ACMR |
+    awk -v id="$SAMPLE_ID" '
+        /^diff --git / { hunk = 0; next }
+        !hunk && /^\+\+\+ / { file = substr($0, 7); next }
+        /^@@ / { split($3, range, ","); line = substr(range[1], 2); hunk = 1; next }
+        hunk && /^\+/ { if (tolower(substr($0, 2)) ~ id) print file ":" line; line++ }
+    ')
+
+if [ "$refused" -ne 0 ]; then
+    echo "pre-commit: nothing was committed. Unstage what is listed (git restore --staged <file>), or take the ID out." >&2
+    exit 1
+fi

@@ -1,0 +1,22 @@
+# Realigning a MAPQ 4 read shows every place it fits, in IGV's BLAT columns.
+size 1440 900
+open test_data/true_multimappers.bam
+goto chrUn_KI270304v1:300-760
+search HISEQ1:19:H8VDAADXX:1:2212:14714:77442
+caption A MAPQ 4 read. Where else could it go?
+point read HISEQ1:19:H8VDAADXX:1:2212:14714:77442
+click
+inspect HISEQ1:19:H8VDAADXX:1:2212:14714:77442
+panel read
+frame 1.4
+scroll 0.75
+caption Realign › Run bwa-mem2
+highlight runRealign
+point runRealign
+click
+realign
+highlight off
+scroll to runRealign
+pointer off
+caption Every place it fits, in IGV's BLAT columns
+frame 4.0

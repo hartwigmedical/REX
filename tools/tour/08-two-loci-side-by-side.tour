@@ -1,0 +1,21 @@
+# A discordant pair: the read on chr1, its mate on chr18, both on screen.
+size 1440 900
+open test_data/HG002_SV_V38.redux.bam
+goto chr1:121,533,150-121,533,550
+search HISEQ1:19:H8VDAADXX:1:1204:13899:17847
+caption This read's mate is on chr18
+point read HISEQ1:19:H8VDAADXX:1:1204:13899:17847
+click
+inspect HISEQ1:19:H8VDAADXX:1:1204:13899:17847
+panel read
+frame 1.6
+caption Open Mate Beside puts both on one screen
+highlight besideMate
+point besideMate
+click
+highlight off
+beside mate
+panel none
+caption The read on chr1, its mate on chr18
+point read HISEQ1:19:H8VDAADXX:1:1204:13899:17847 right
+frame 3.4

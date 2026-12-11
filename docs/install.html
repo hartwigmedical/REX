@@ -1,0 +1,73 @@
+<!doctype html>
+<html lang="en-GB">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Install REX</title>
+<style>
+/* COMPAR GUI's look, as the manual's: Menlo, ink on white, square corners. */
+:root {
+  color-scheme: light;
+  --ink: #111;
+  --grey-800: #555;
+  --grey-600: #999;
+  --grey-500: #bbb;
+  --grey-200: #eee;
+  --brand-navy: #003c66;
+  --mono: Menlo, Consolas, 'DejaVu Sans Mono', 'Liberation Mono', monospace;
+}
+* { box-sizing: border-box; }
+body { max-width: 720px; margin: 0 auto; padding: 48px 32px; background: #fff; color: var(--ink); font: 13px/1.7 var(--mono); font-synthesis: none; -webkit-font-smoothing: antialiased; }
+header { display: flex; align-items: center; gap: 14px; padding-bottom: 14px; border-bottom: 2px solid var(--ink); }
+header img { width: 44px; height: 44px; }
+header .word { font: 800 28px/1 -apple-system, BlinkMacSystemFont, "Helvetica Neue", Helvetica, Arial, sans-serif; letter-spacing: -.02em; }
+header .sub { margin-left: auto; font-size: 11px; letter-spacing: .16em; text-transform: uppercase; color: var(--grey-800); }
+h1 { margin: 36px 0 4px; font-size: 22px; line-height: 1.25; }
+.lead { margin: 0 0 8px; color: var(--grey-800); }
+h2 { display: flex; align-items: baseline; gap: 12px; margin: 30px 0 10px; font-size: 15px; }
+h2 .num { padding: 1px 6px; background: var(--brand-navy); color: #fff; font-size: 10.5px; letter-spacing: .04em; }
+p { margin: 8px 0; }
+ol { margin: 0; padding-left: 20px; }
+li { margin: 7px 0; }
+code { background: var(--grey-200); padding: 0 3px; font: inherit; }
+pre { margin: 12px 0; padding: 12px 14px; background: var(--grey-200); border-left: 3px solid var(--ink); font: 12px/1.7 var(--mono); white-space: pre; overflow-x: auto; }
+.card { margin-top: 34px; padding: 12px 15px; border: 1px solid var(--ink); box-shadow: 2px 2px 0 var(--grey-600); }
+.card p { margin: 4px 0; }
+footer { margin-top: 44px; padding-top: 10px; border-top: 1px solid var(--grey-500); font-size: 11px; color: var(--grey-800); }
+@media print {
+  @page { size: A4; margin: 18mm 16mm; }
+  * { -webkit-print-color-adjust: exact; print-color-adjust: exact; }
+  body { max-width: none; padding: 0; }
+}
+</style>
+</head>
+<body>
+<header>
+  <img src="manual/img/rex-icon.png" alt="">
+  <span class="word">REX</span>
+  <span class="sub">Install</span>
+</header>
+
+<h1>Install REX</h1>
+<p class="lead">REX runs on a Mac with Apple silicon, on macOS 13 or later.</p>
+
+<h2><span class="num">01</span>In Finder</h2>
+<ol>
+  <li>Drag <b>REX.app</b> into <b>Applications</b>.</li>
+  <li>Open it. The first time, macOS will not open it, as it is not notarised: System Settings → Privacy &amp; Security → <b>Open Anyway</b>, then <b>Open</b> when it asks again. Just once.</li>
+</ol>
+
+<h2><span class="num">02</span>Or in Terminal</h2>
+<p>With the GitHub CLI, <code>gh</code>, signed in to an account that can see <code>hartwigmedical/REX</code>. This skips that prompt:</p>
+<pre>gh release download --repo hartwigmedical/REX --pattern REX.zip &amp;&amp;
+  unzip -oq REX.zip 'REX.app/*' -d /Applications &amp;&amp;
+  rm REX.zip</pre>
+
+<div class="card">
+  <p>After that, Settings → Updates, or Check for Updates in the REX menu, installs each new release with your own <code>gh</code> login.</p>
+  <p><b>REX-Manual.pdf</b>, beside this file, is REX's manual.</p>
+</div>
+
+<footer>Hartwig Medical Foundation</footer>
+</body>
+</html>

@@ -1,0 +1,5 @@
+module CHTSlib [system] {
+    header "shim.h"
+    link "hts"
+    export *
+}

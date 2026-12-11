@@ -1,0 +1,20 @@
+# Each tab keeps to one genome build: a GRCh37 BAM opened into a GRCh38 tab is refused, opens in a tab of its own,
+# takes an hg19-named FASTA whose chr17 matches its 17 by length, and finds TP53 where GRCh37 has it. A second
+# GRCh37 tab is given that FASTA unasked. Needs grch37.bam and grch37/hg19_tp53.fa from synthbam.py's grch37.
+size 1100 720
+open test_data/bench/aligner_a.bam
+resources check
+open test_data/bench/grch37.bam
+state
+tab new
+open test_data/bench/grch37.bam
+resources use test_data/bench/grch37/hg19_tp53.fa
+goto TP53
+state
+goto 17:7,577,000-7,577,400
+resources check hg19_tp53.fa
+frame 1
+tab new
+open test_data/bench/grch37.bam
+goto 17:7,577,000-7,577,400
+resources check hg19_tp53.fa

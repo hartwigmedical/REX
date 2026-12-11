@@ -1,0 +1,18 @@
+# A read name jumps to the read, pins it to the top with its mate and its
+# split alignment, and opens the read pane with the mate's own record.
+size 1440 900
+open test_data/true_multimappers.bam
+goto chr1:121,533,000-121,533,900
+caption Type a read name into the read box
+point field:Read
+click
+type read HISEQ1:18:H8VC6ADXX:2:1113:5039:6365
+caption Return jumps to it and pins it to the top, mate included
+enter
+frame 2.2
+caption Click a read to open it. The mate's own record is read too
+point read HISEQ1:18:H8VC6ADXX:2:1113:5039:6365
+click
+inspect HISEQ1:18:H8VC6ADXX:2:1113:5039:6365
+panel read
+frame 3.2

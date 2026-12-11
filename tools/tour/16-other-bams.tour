@@ -1,0 +1,13 @@
+# With more than one BAM open, the Read pane says where the clicked read aligned in each of the others, or that it is
+# not in one: two synthetic aligners' takes on the same reads, one read moved 40 kb in B, one left out of it.
+size 1100 720
+open test_data/bench/aligner_a.bam
+open test_data/bench/aligner_b.bam
+goto chr7:55,099,900-55,100,700
+inspect READ00000020
+alsoin 2
+frame 2
+goto chr1:27,219,500-27,220,300
+inspect READ00000025
+alsoin 0
+frame 2

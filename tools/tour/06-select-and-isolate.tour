@@ -1,0 +1,29 @@
+# Command click collects reads, each record on its own or, with the switch in
+# the Selection panel, a read with its mate, and the panel lists them.
+size 1440 900
+open test_data/true_multimappers.bam
+goto chr1:121,533,000-121,533,900
+caption ⌘-click a read to collect it, that record alone
+point read HISEQ1:18:H8VC6ADXX:1:1211:13760:67159
+click cmd
+select HISEQ1:18:H8VC6ADXX:1:1211:13760:67159
+frame 1.0
+point read HISEQ1:19:H8VDAADXX:1:1204:20544:23382
+click cmd
+select HISEQ1:19:H8VDAADXX:1:1204:20544:23382
+frame 1.4
+caption The Selection panel lists them, ready to copy
+point rail:selection
+click
+panel selection
+frame 2.0
+caption With mates and supplementaries on, the mate comes too
+highlight grabMates
+point grabMates
+click
+tap grabMates
+highlight off
+point read HISEQ1:18:H8VC6ADXX:1:1108:14027:57424
+click cmd
+select HISEQ1:18:H8VC6ADXX:1:1108:14027:57424
+frame 2.6

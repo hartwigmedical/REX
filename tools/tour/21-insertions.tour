@@ -1,0 +1,23 @@
+# Expand insertions opens a column where at least 2 reads and a twentieth of the depth insert, as wide as the longest,
+# in every track; an insertion one read alone carries stays a mark. Needs insertions.bam from synthbam.py.
+size 1100 720
+open test_data/bench/insertions.bam
+goto chr17:7,675,120-7,675,180
+frame 1
+set insertions expand
+state
+frame 2
+drawcheck
+rendercheck
+goto chr17:7,675,270-7,675,330
+state
+frame 1
+goto chr17:7,675,380-7,675,440
+state
+inspect READ00000000 after 7,675,419
+state
+frame 1
+set insertions collapse
+goto chr17:7,675,120-7,675,180
+state
+drawcheck

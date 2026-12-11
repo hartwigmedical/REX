@@ -1,0 +1,25 @@
+# Colour rules as expressions, in samtools view -e's words: which reads a rule
+# applies to, and what colour each one gets.
+size 1440 900
+open test_data/true_multimappers.bam
+goto chr1:121,532,600-121,534,600
+point rail:display
+click
+panel display
+scroll to addRule
+caption Display › Colour rules › Add Rule
+highlight addRule
+point addRule
+click
+rule mapq == 0 | gray(205)
+scroll to colourBy
+caption when  mapq == 0   colour  gray(205)
+frame 2.2
+point addRule
+click
+rule [NM] >= 2 | heat(scale([NM], 2, 8))
+scroll to colourBy
+highlight off
+pointer off
+caption when  [NM] >= 2   colour  heat(scale([NM], 2, 8)), shaded by edit distance, in samtools' words
+frame 3.2

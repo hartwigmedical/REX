@@ -1,0 +1,20 @@
+# REX carries its own genes and driver panel. With no reference genome the empty window says so, and Choose Folder
+# there finds one in whatever folder is picked, however deep it sits; a folder with none says so and keeps the one in use.
+size 1100 720
+resources none
+resources check none shown
+frame 2
+resources find tools
+resources check none shown
+frame 2
+resources fixture
+resources check genome.fa shown
+frame 2
+resources find tools
+resources check genome.fa shown
+frame 2
+open test_data/HG002_SV_V38.redux.bam
+goto chr17:7,668,402-7,687,550
+resources check genome.fa hidden
+resources genes
+frame 2

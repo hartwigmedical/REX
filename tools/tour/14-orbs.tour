@@ -1,0 +1,11 @@
+# Work under way shows a thinking orb: opening a BAM, loading its reads, counting its coverage and realigning a read.
+size 1100 700
+open test_data/HG002_SV_V38.redux.bam
+goto chr17:7,668,402-7,687,550
+panel coverage
+open test_data/true_multimappers.bam
+goto chrUn_KI270304v1:300-760
+inspect HISEQ1:19:H8VDAADXX:1:2212:14714:77442
+panel read
+realign
+orbs connecting searching solving working

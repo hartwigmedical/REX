@@ -1,0 +1,25 @@
+# One read with five other homes. The multimap panel lists them, and a click
+# draws the read where the aligner could have put it, as a dotted ghost.
+size 1440 900
+open test_data/true_multimappers.bam
+goto chr1:121,735,400-121,736,200
+search HISEQ1:18:H8VC6ADXX:2:1113:5039:6365
+select HISEQ1:18:H8VC6ADXX:2:1113:5039:6365
+caption This read fits five other places. The Multimap panel lists them
+point rail:multimap
+click
+panel multimap
+sleep 2
+frame 2.2
+caption Only these reads greys out everything else
+point isolate
+click
+isolate on
+frame 2.0
+caption Click a placement: the read is drawn there as a dotted ghost
+point multimapRow
+click
+ghost HISEQ1:18:H8VC6ADXX:2:1113:5039:6365 chr14 70482043 148M +
+frame 2.6
+ghost HISEQ1:18:H8VC6ADXX:2:1113:5039:6365 chr5 24371337 133M15S -
+frame 2.4

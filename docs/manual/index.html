@@ -1,0 +1,1039 @@
+<!doctype html>
+<html lang="en-GB">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>REX Manual</title>
+<meta name="description" content="How to use REX, the BAM and CRAM viewer for macOS.">
+<link rel="icon" href="img/rex-icon.png">
+<style>
+/* COMPAR GUI's look: Menlo, ink on white, square corners, 1px rules and hard
+   offset shadows, navy for what leads the eye. */
+:root {
+  color-scheme: light;
+  --white: #fff;
+  --ink: #111;
+  --grey-900: #333;
+  --grey-800: #555;
+  --grey-700: #777;
+  --grey-600: #999;
+  --grey-500: #bbb;
+  --grey-400: #d6d6d6;
+  --grey-300: #e5e5e5;
+  --grey-200: #eee;
+  --grey-100: #f2f2f2;
+  --grey-50: #f7f7f7;
+  --brand-navy: #003c66;
+  --brand-red: #ed2f24;
+  --highlight-bg: #ffe3a4;
+  --border: 1px solid var(--grey-500);
+  --border-ink: 1px solid var(--ink);
+  --border-ink-thick: 2px solid var(--ink);
+  --shadow-box: 2px 2px 0 var(--grey-600);
+  --shadow-frame: 4px 4px 0 var(--grey-400);
+  --fwd: #e69696;
+  --rev: #9696e6;
+  --base-c: #2f6fd8;
+  --helix-a: #009600; --helix-c: #006eff; --helix-g: #d17105; --helix-t: #ff0000;
+  --mono: Menlo, Consolas, 'DejaVu Sans Mono', 'Liberation Mono', monospace;
+  --display: -apple-system, BlinkMacSystemFont, "SF Pro Display", "Helvetica Neue", Helvetica, Arial, sans-serif;
+}
+
+* { box-sizing: border-box; }
+html { scroll-behavior: smooth; scroll-padding-top: 72px; -webkit-text-size-adjust: 100%; }
+body { margin: 0; background: var(--white); color: var(--ink); font: 13px/1.7 var(--mono); font-synthesis: none; -webkit-font-smoothing: antialiased; }
+::selection { background: var(--highlight-bg); }
+a { color: inherit; text-decoration: underline; text-decoration-color: var(--grey-500); text-underline-offset: 3px; transition: text-decoration-color .15s; }
+a:hover { text-decoration-color: var(--ink); }
+:focus-visible { outline: var(--border-ink); outline-offset: 2px; }
+p, ul, ol { max-width: 760px; }
+ul, ol { padding-left: 20px; }
+li { margin: 4px 0; }
+strong { font-weight: bold; }
+code { overflow-wrap: anywhere; font: inherit; font-size: .96em; background: var(--grey-200); padding: 0 3px; }
+pre { position: relative; max-width: 780px; margin: 14px 0; background: var(--grey-200); padding: 10px 12px; overflow-x: auto; font: 12px/1.65 var(--mono); }
+pre code { background: none; padding: 0; font-size: inherit; }
+pre .c { color: var(--grey-700); }
+kbd { display: inline-block; min-width: 1.9em; height: 1.85em; padding: 0 .45em; margin: 0 1px; text-align: center; font: bold .82em/1.75em var(--mono); color: var(--ink); background: var(--white); border: 1px solid var(--grey-800); box-shadow: 1px 1px 0 var(--grey-600); vertical-align: .08em; white-space: nowrap; }
+.combo { white-space: nowrap; }
+mark.hit { background: var(--highlight-bg); color: inherit; padding: 0 1px; }
+
+/* Top bar */
+.top { position: sticky; top: 0; z-index: 20; display: flex; align-items: center; gap: 16px; height: 54px; padding: 0 22px; background: var(--grey-200); border-bottom: var(--border-ink-thick); }
+.brand { display: flex; align-items: center; gap: 12px; color: var(--ink); text-decoration: none; }
+.brand .sub { padding-left: 12px; border-left: var(--border); font: 11px var(--mono); letter-spacing: .14em; text-transform: uppercase; color: var(--grey-800); }
+.search { position: relative; margin-left: auto; width: min(340px, 44vw); }
+.search input { width: 100%; height: 32px; padding: 0 60px 0 32px; border: 1px solid var(--grey-800); border-radius: 0; background: var(--white); color: var(--ink); font: 12px var(--mono); outline: none; }
+.search input:focus { outline: var(--border-ink); outline-offset: 1px; }
+.search svg { position: absolute; left: 11px; top: 9px; color: var(--grey-700); }
+.search .hint { position: absolute; right: 7px; top: 4px; pointer-events: none; }
+.search .found { position: absolute; right: 9px; top: 7px; font-size: 11px; color: var(--grey-800); background: var(--white); }
+.search .found:empty { display: none; }
+.dl { display: inline-flex; align-items: center; gap: 8px; height: 32px; padding: 0 14px; border: 1px solid var(--ink); background: var(--ink); color: var(--white); font: bold 12px var(--mono); text-decoration: none; white-space: nowrap; }
+.dl:hover { background: var(--grey-900); }
+
+/* Title */
+.hero { position: relative; overflow: hidden; padding: 64px 22px 52px; text-align: center; border-bottom: var(--border); }
+.hero-reads { position: absolute; inset: 0 0 auto 0; width: 100%; height: 440px; opacity: .09; pointer-events: none; -webkit-mask-image: linear-gradient(#000 10%, transparent 90%); mask-image: linear-gradient(#000 10%, transparent 90%); }
+.hero-reads .f { fill: var(--fwd); }
+.hero-reads .r { fill: var(--rev); }
+.hero-reads .m { fill: var(--base-c); }
+.hero > :not(.hero-reads) { position: relative; }
+.hero .name { margin: 14px auto 0; font: 12px var(--mono); letter-spacing: .24em; text-transform: uppercase; color: var(--grey-800); }
+.hero .name b { color: var(--brand-navy); }
+.tagline { max-width: 600px; margin: 18px auto 22px; font-size: 15px; line-height: 1.6; color: var(--grey-900); }
+.facts { display: flex; flex-wrap: wrap; justify-content: center; gap: 8px; max-width: none; padding: 0; margin: 0; list-style: none; }
+.facts li { margin: 0; padding: 2px 9px; border: 1px solid var(--grey-800); background: var(--white); font-size: 11px; }
+.showcase { max-width: 1120px; margin: 44px auto 0; }
+.themes { display: inline-flex; margin-bottom: 16px; }
+.themes button { padding: 5px 13px; border: 1px solid var(--grey-800); border-radius: 0; background: var(--white); color: var(--ink); font: 12px var(--mono); cursor: pointer; }
+.themes button + button { margin-left: -1px; }
+.themes button:hover { background: var(--grey-200); }
+.themes button[aria-pressed="true"] { background: var(--ink); border-color: var(--ink); color: var(--white); }
+.showcase figcaption { margin: 16px auto 0; text-align: center; }
+
+/* Window frames and pictures */
+.frame { overflow: hidden; border: var(--border-ink); background: var(--white); box-shadow: var(--shadow-frame); }
+.frame .bar { display: flex; align-items: center; gap: 6px; height: 26px; padding: 0 10px; background: var(--grey-200); border-bottom: var(--border-ink); }
+.frame .bar i { width: 9px; height: 9px; border-radius: 50%; border: 1px solid var(--grey-800); background: var(--white); }
+.frame .bar span { flex: 1; margin-right: 40px; font: 11px var(--mono); color: var(--grey-800); text-align: center; }
+.frame[data-theme="dark"] .bar { background: #202329; border-color: #3a3f48; }
+.frame[data-theme="dark"] .bar i { border-color: #6f7886; background: transparent; }
+.frame[data-theme="matrix"] .bar { background: #03120a; border-color: #004422; }
+.frame[data-theme="matrix"] .bar i { border-color: #00a050; background: transparent; }
+.frame[data-theme="matrix"] .bar span { color: #00a050; }
+.stack { position: relative; }
+.stack img { display: block; width: 100%; height: auto; transition: opacity .3s ease; }
+.stack img + img { position: absolute; inset: 0; }
+.stack img:not(.on) { opacity: 0; }
+.shot { display: block; width: 100%; height: auto; }
+figure { margin: 28px 0; }
+figcaption { margin-top: 12px; font-size: 11px; line-height: 1.55; color: var(--grey-800); }
+.panel-shot { overflow: hidden; border: var(--border-ink); background: var(--white); box-shadow: var(--shadow-box); }
+.panel-shot img { display: block; width: 100%; height: auto; }
+.zoomable { cursor: zoom-in; }
+
+/* Layout: contents beside the text, as COMPAR GUI's README */
+.layout { display: grid; grid-template-columns: 220px minmax(0, 1fr); gap: 44px; max-width: 1240px; margin: 0 auto; padding: 48px 24px 96px; }
+.toc { position: sticky; top: 76px; align-self: start; max-height: calc(100vh - 100px); overflow: auto; padding-right: 14px; border-right: var(--border); font-size: 12px; }
+.toc h2 { margin: 0 0 10px 8px; font: bold 10px var(--mono); letter-spacing: .16em; text-transform: uppercase; color: var(--grey-800); }
+.toc ol { margin: 0; padding: 0; list-style: none; }
+.toc li { margin: 1px 0; }
+.toc a { display: flex; gap: 10px; padding: 5px 8px; color: var(--grey-900); text-decoration: none; transition: background .12s, color .12s, opacity .12s; }
+.toc a:hover { background: var(--grey-200); color: var(--ink); }
+.toc a .n { flex: 0 0 18px; font-size: 10px; line-height: 2; color: var(--grey-700); }
+.toc a.active { background: var(--ink); color: var(--white); }
+.toc a.active .n { color: var(--grey-500); }
+.toc a.dim { opacity: .3; }
+main { min-width: 0; }
+main > section { margin-bottom: 48px; padding-bottom: 48px; border-bottom: var(--border); }
+main > section:last-of-type { border-bottom: 0; }
+main h2 { display: flex; align-items: baseline; gap: 14px; margin: 0 0 12px; font: bold 21px/1.25 var(--mono); letter-spacing: -.01em; }
+main h2 .num { padding: 1px 6px; background: var(--brand-navy); color: var(--white); font-size: 11px; letter-spacing: .04em; transform: translateY(-3px); }
+h3 { margin: 30px 0 8px; font: bold 14px/1.4 var(--mono); }
+.lead { max-width: 760px; margin: 0 0 24px; font-size: 14px; line-height: 1.65; color: var(--grey-800); }
+
+/* Tables, as COMPAR GUI's listings */
+.table-wrap { max-width: 800px; margin: 14px 0 8px; overflow-x: auto; border: 1px solid var(--grey-800); }
+table { width: 100%; border-collapse: collapse; font-size: 12px; margin: 0; }
+th { padding: 7px 10px; background: var(--grey-300); border-right: 1px solid var(--grey-600); border-bottom: var(--border); text-align: left; font-weight: bold; }
+td { padding: 8px 10px; border-right: 1px solid var(--grey-600); border-bottom: var(--border); vertical-align: top; line-height: 1.55; }
+th:last-child, td:last-child { border-right: 0; }
+td:first-child { font-weight: bold; white-space: nowrap; }
+tr:last-child td { border-bottom: 0; }
+tr:hover td { background: var(--grey-50); }
+.swatch { display: inline-block; width: 20px; height: 10px; margin-right: 8px; border: 1px solid rgba(0, 0, 0, .25); vertical-align: 0; }
+
+/* Side by side */
+.duo { display: grid; grid-template-columns: minmax(0, 1fr) 320px; gap: 36px; align-items: start; }
+.duo > :first-child > :first-child { margin-top: 0; }
+.duo figure { margin: 4px 0 0; }
+.pair { display: grid; grid-template-columns: 1fr 1fr; gap: 22px; max-width: 780px; }
+.trio { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 18px; }
+.trio figure { margin: 0; }
+.trio .frame { box-shadow: var(--shadow-box); }
+.trio .frame .bar { height: 16px; gap: 4px; padding: 0 6px; }
+.trio .frame .bar i { width: 6px; height: 6px; }
+.trio .frame .bar span { display: none; }
+
+/* Notes, as COMPAR GUI's */
+.note { max-width: 760px; margin: 20px 0; padding: 9px 13px; border-left: 3px solid var(--ink); background: var(--grey-100); font-size: 12.5px; }
+.note p { margin: 0; }
+.rail { display: inline-block; padding: 2px 5px; border: var(--border); background: var(--grey-100); font: 10.5px/1 var(--mono); letter-spacing: .04em; color: var(--grey-800); vertical-align: 1px; white-space: nowrap; }
+.rail b { color: var(--ink); }
+.rail svg { display: block; width: 12px; height: 11.5px; }
+
+/* Quick start */
+.quick { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 16px; max-width: 1120px; margin: 44px auto 0; text-align: left; }
+.quick > div { padding: 14px 16px 15px; border: var(--border-ink); background: var(--white); box-shadow: var(--shadow-box); }
+.quick .step { font: bold 10px var(--mono); letter-spacing: .14em; color: var(--brand-navy); }
+.quick h3 { margin: 6px 0 4px; font-size: 13px; }
+.quick p { margin: 0; font-size: 12px; line-height: 1.6; color: var(--grey-800); }
+
+/* Annotated window */
+.pins { position: relative; }
+.pin { position: absolute; width: 20px; height: 20px; transform: translate(-50%, -50%); border-radius: 50%; background: var(--ink); color: var(--white); font: bold 10.5px/20px var(--mono); text-align: center; box-shadow: 0 0 0 2px var(--white); cursor: default; transition: transform .15s ease, background .15s ease; }
+.pin.on { transform: translate(-50%, -50%) scale(1.3); background: var(--brand-red); z-index: 2; }
+.legend { max-width: none; margin: 22px 0 0; padding: 0; columns: 2 320px; column-gap: 28px; list-style: none; font-size: 12px; line-height: 1.55; }
+.legend li { display: flex; gap: 11px; margin: 0; padding: 6px 8px; break-inside: avoid; transition: background .15s ease; }
+.legend .n { flex: 0 0 20px; height: 20px; border-radius: 50%; background: var(--ink); color: var(--white); font: bold 10.5px/20px var(--mono); text-align: center; transition: background .15s ease; }
+.legend li.on { background: var(--grey-100); }
+.legend li.on .n { background: var(--brand-red); }
+
+/* Keys */
+.keys { display: grid; grid-template-columns: repeat(auto-fill, minmax(260px, 1fr)); gap: 16px; margin-top: 22px; }
+.keycard { padding: 13px 15px 11px; border: var(--border-ink); background: var(--white); box-shadow: var(--shadow-box); }
+.keycard h3 { margin: 0 0 10px; padding-bottom: 7px; border-bottom: var(--border); font: bold 10px var(--mono); letter-spacing: .16em; text-transform: uppercase; color: var(--grey-800); }
+.keycard dl { display: grid; grid-template-columns: auto 1fr; gap: 8px 12px; margin: 0; align-items: center; font-size: 12px; }
+.keycard dt { white-space: nowrap; }
+.keycard dd { margin: 0; }
+
+/* Copy buttons */
+pre .copy { position: absolute; top: 6px; right: 6px; padding: 2px 8px; border: 1px solid var(--grey-800); border-radius: 0; background: var(--white); color: var(--ink); font: 11px var(--mono); cursor: pointer; opacity: 0; transition: opacity .15s; }
+pre .copy:hover { background: var(--grey-200); }
+pre:hover .copy, pre .copy:focus { opacity: 1; }
+
+/* Lightbox */
+.lightbox { position: fixed; inset: 0; z-index: 50; display: flex; align-items: center; justify-content: center; padding: 28px; background: rgba(17, 17, 17, .86); cursor: zoom-out; }
+.lightbox[hidden] { display: none; }
+.lightbox img { max-width: 100%; max-height: 100%; border: 1px solid var(--grey-800); }
+
+footer { padding: 26px 24px 48px; border-top: var(--border-ink-thick); color: var(--grey-800); font-size: 11px; text-align: center; }
+footer p { max-width: none; margin: 4px 0; }
+
+/* REX's mark: RE and the helix, as the app draws them. */
+.rexmark { --h: 60px; display: inline-flex; align-items: center; gap: calc(var(--h) * .16); color: var(--ink); line-height: 1; }
+.rexmark .re { font: 800 calc(var(--h) * .86)/1 var(--display); letter-spacing: -.02em; }
+.rexmark .helix { width: calc(var(--h) * .69); height: calc(var(--h) * 1.102); flex: none; overflow: visible; }
+.brand .rexmark { --h: 22px; }
+.hero h1.rexmark { --h: clamp(72px, 12vw, 128px); display: flex; justify-content: center; margin: 0 auto; }
+.expansion { color: var(--grey-800); }
+.expansion b { color: var(--ink); }
+/* The empty window, as REX shows it. */
+.welcome { max-width: 540px; margin: 0 auto; padding: 30px 26px 20px; text-align: center; border: var(--border-ink); background: var(--white); box-shadow: var(--shadow-box); }
+.welcome .expansion { margin: 8px 0 18px; font-size: 12px; }
+.welcome .drop { padding: 16px 18px; border: 1px dashed var(--grey-800); background: var(--grey-50); }
+.welcome .drop svg { color: var(--grey-800); }
+.welcome .drop strong { display: block; margin: 6px 0 10px; font-size: 13px; color: var(--ink); }
+.welcome .drop ul { display: inline-grid; grid-template-columns: auto auto; gap: 7px 10px; margin: 0; padding: 0; list-style: none; text-align: left; font-size: 12px; color: var(--grey-800); }
+.welcome .drop li { display: contents; }
+.welcome .drop li .combo { justify-self: end; }
+.welcome .chipbtn { display: inline-block; margin-top: 14px; padding: 3px 11px; border: 1px solid var(--grey-800); background: var(--white); color: var(--ink); font: 11.5px var(--mono); }
+.welcome .org { margin: 18px 0 0; font-size: 11px; color: var(--grey-800); }
+
+@media (max-width: 1000px) {
+  .layout { grid-template-columns: minmax(0, 1fr); gap: 28px; padding: 30px 16px 80px; }
+  .toc { position: static; max-height: none; padding: 10px 8px; border: var(--border); }
+  .toc ol { columns: 2 200px; column-gap: 8px; }
+  .duo { grid-template-columns: minmax(0, 1fr); gap: 20px; }
+  .duo figure { max-width: 380px; }
+  .quick { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .pin { width: 17px; height: 17px; font-size: 9.5px; line-height: 17px; }
+}
+@media (max-width: 600px) {
+  .top { gap: 10px; padding: 0 14px; }
+  .brand .sub, .dl span, .search .hint { display: none; }
+  .dl { padding: 0 10px; }
+  .search { width: auto; flex: 1; min-width: 0; }
+  .search input { padding-right: 12px; }
+  .hero { padding: 46px 16px 34px; }
+  .quick, .pair { grid-template-columns: minmax(0, 1fr); }
+  .trio { gap: 8px; }
+  .pin { width: 14px; height: 14px; font-size: 8px; line-height: 14px; box-shadow: 0 0 0 1.5px var(--white); }
+  .legend { columns: 1; }
+  td:first-child { white-space: normal; }
+}
+@media (prefers-reduced-motion: reduce) {
+  html { scroll-behavior: auto; }
+  *, *::before, *::after { transition: none !important; }
+}
+@media print {
+  @page { size: A4; margin: 15mm 14mm 16mm; }
+  :root { --shadow-box: none; --shadow-frame: none; }
+  * { -webkit-print-color-adjust: exact; print-color-adjust: exact; }
+  html, body { background: var(--white); font-size: 11px; }
+  header.top, .search, .dl, .themes, .lightbox, .copy, .hero-reads { display: none !important; }
+  .hero { padding: 26mm 0 0; border: 0; }
+  .quick { break-before: page; }
+  .toc { margin-top: 30px; }
+  .showcase { margin-top: 26px; }
+  .stack img { opacity: 1 !important; transition: none; }
+  .stack img + img { display: none !important; }
+  .quick { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .quick > div { break-inside: avoid; }
+  .layout { display: block; max-width: none; padding: 0; }
+  .toc { position: static; max-height: none; overflow: visible; border: 0; break-after: page; }
+  .toc a { color: var(--ink); }
+  .toc a.active { background: none; color: var(--ink); }
+  .toc a.active .n { color: var(--grey-700); }
+  main section { break-before: page; }
+  h2, h3 { break-after: avoid; }
+  figure, pre, .note, .keycard, .table-wrap, .pair, .duo, .trio, .panel-shot, .frame, ol.legend li { break-inside: avoid; }
+  pre { white-space: pre-wrap; overflow: visible; }
+  .zoomable { cursor: default; }
+  a { color: inherit; text-decoration: none; }
+  footer { break-before: avoid; border-top: var(--border); }
+  .welcome { max-width: 420px; padding: 18px 18px 12px; }
+  .welcome .rexmark { --h: 42px !important; }
+  .welcome .expansion { margin: 6px 0 12px; }
+  .welcome .drop { padding: 12px 14px; }
+  .welcome .org { margin-top: 12px; }
+}
+</style>
+</head>
+<body>
+<svg width="0" height="0" style="position: absolute" aria-hidden="true"><symbol id="rex-helix" viewBox="-5.10 -5.10 69.02 110.20"><line x1="30.95" y1="74.17" x2="29.41" y2="75.00" stroke="currentColor" stroke-opacity="0.660" stroke-width="6.63" stroke-linecap="round"/><line x1="29.41" y1="75.00" x2="27.87" y2="75.83" stroke="currentColor" stroke-opacity="0.660" stroke-width="6.63" stroke-linecap="round"/><line x1="30.95" y1="24.17" x2="29.41" y2="25.00" stroke="currentColor" stroke-opacity="0.660" stroke-width="6.63" stroke-linecap="round"/><line x1="29.41" y1="25.00" x2="27.87" y2="25.83" stroke="currentColor" stroke-opacity="0.660" stroke-width="6.63" stroke-linecap="round"/><line x1="32.49" y1="73.33" x2="30.95" y2="74.17" stroke="currentColor" stroke-opacity="0.661" stroke-width="6.63" stroke-linecap="round"/><line x1="27.87" y1="75.83" x2="26.34" y2="76.67" stroke="currentColor" stroke-opacity="0.661" stroke-width="6.63" stroke-linecap="round"/><line x1="32.49" y1="23.33" x2="30.95" y2="24.17" stroke="currentColor" stroke-opacity="0.661" stroke-width="6.63" stroke-linecap="round"/><line x1="27.87" y1="25.83" x2="26.34" y2="26.67" stroke="currentColor" stroke-opacity="0.661" stroke-width="6.63" stroke-linecap="round"/><line x1="26.34" y1="26.67" x2="24.81" y2="27.50" stroke="currentColor" stroke-opacity="0.662" stroke-width="6.64" stroke-linecap="round"/><line x1="26.34" y1="76.67" x2="24.81" y2="77.50" stroke="currentColor" stroke-opacity="0.662" stroke-width="6.64" stroke-linecap="round"/><line x1="34.01" y1="22.50" x2="32.49" y2="23.33" stroke="currentColor" stroke-opacity="0.662" stroke-width="6.64" stroke-linecap="round"/><line x1="34.01" y1="72.50" x2="32.49" y2="73.33" stroke="currentColor" stroke-opacity="0.662" stroke-width="6.64" stroke-linecap="round"/><line x1="24.81" y1="77.50" x2="23.30" y2="78.33" stroke="currentColor" stroke-opacity="0.663" stroke-width="6.65" stroke-linecap="round"/><line x1="35.53" y1="21.67" x2="34.01" y2="22.50" stroke="currentColor" stroke-opacity="0.663" stroke-width="6.65" stroke-linecap="round"/><line x1="24.81" y1="27.50" x2="23.30" y2="28.33" stroke="currentColor" stroke-opacity="0.663" stroke-width="6.65" stroke-linecap="round"/><line x1="35.53" y1="71.67" x2="34.01" y2="72.50" stroke="currentColor" stroke-opacity="0.663" stroke-width="6.65" stroke-linecap="round"/><line x1="37.02" y1="70.83" x2="35.53" y2="71.67" stroke="currentColor" stroke-opacity="0.665" stroke-width="6.66" stroke-linecap="round"/><line x1="23.30" y1="78.33" x2="21.80" y2="79.17" stroke="currentColor" stroke-opacity="0.665" stroke-width="6.66" stroke-linecap="round"/><line x1="37.02" y1="20.83" x2="35.53" y2="21.67" stroke="currentColor" stroke-opacity="0.665" stroke-width="6.66" stroke-linecap="round"/><line x1="23.30" y1="28.33" x2="21.80" y2="29.17" stroke="currentColor" stroke-opacity="0.665" stroke-width="6.66" stroke-linecap="round"/><line x1="21.80" y1="79.17" x2="20.32" y2="80.00" stroke="currentColor" stroke-opacity="0.667" stroke-width="6.67" stroke-linecap="round"/><line x1="38.50" y1="70.00" x2="37.02" y2="70.83" stroke="currentColor" stroke-opacity="0.667" stroke-width="6.67" stroke-linecap="round"/><line x1="38.50" y1="20.00" x2="37.02" y2="20.83" stroke="currentColor" stroke-opacity="0.667" stroke-width="6.67" stroke-linecap="round"/><line x1="21.80" y1="29.17" x2="20.32" y2="30.00" stroke="currentColor" stroke-opacity="0.667" stroke-width="6.67" stroke-linecap="round"/><line x1="39.95" y1="69.17" x2="38.50" y2="70.00" stroke="currentColor" stroke-opacity="0.670" stroke-width="6.68" stroke-linecap="round"/><line x1="20.32" y1="80.00" x2="18.87" y2="80.83" stroke="currentColor" stroke-opacity="0.670" stroke-width="6.68" stroke-linecap="round"/><line x1="39.95" y1="19.17" x2="38.50" y2="20.00" stroke="currentColor" stroke-opacity="0.670" stroke-width="6.68" stroke-linecap="round"/><line x1="20.32" y1="30.00" x2="18.87" y2="30.83" stroke="currentColor" stroke-opacity="0.670" stroke-width="6.68" stroke-linecap="round"/><line x1="18.87" y1="80.83" x2="17.45" y2="81.67" stroke="currentColor" stroke-opacity="0.673" stroke-width="6.70" stroke-linecap="round"/><line x1="18.87" y1="30.83" x2="17.45" y2="31.67" stroke="currentColor" stroke-opacity="0.673" stroke-width="6.70" stroke-linecap="round"/><line x1="41.37" y1="68.33" x2="39.95" y2="69.17" stroke="currentColor" stroke-opacity="0.673" stroke-width="6.70" stroke-linecap="round"/><line x1="41.37" y1="18.33" x2="39.95" y2="19.17" stroke="currentColor" stroke-opacity="0.673" stroke-width="6.70" stroke-linecap="round"/><line x1="17.45" y1="81.67" x2="16.06" y2="82.50" stroke="currentColor" stroke-opacity="0.677" stroke-width="6.72" stroke-linecap="round"/><line x1="17.45" y1="31.67" x2="16.06" y2="32.50" stroke="currentColor" stroke-opacity="0.677" stroke-width="6.72" stroke-linecap="round"/><line x1="42.76" y1="67.50" x2="41.37" y2="68.33" stroke="currentColor" stroke-opacity="0.677" stroke-width="6.72" stroke-linecap="round"/><line x1="42.76" y1="17.50" x2="41.37" y2="18.33" stroke="currentColor" stroke-opacity="0.677" stroke-width="6.72" stroke-linecap="round"/><line x1="16.06" y1="82.50" x2="14.71" y2="83.33" stroke="currentColor" stroke-opacity="0.681" stroke-width="6.74" stroke-linecap="round"/><line x1="16.06" y1="32.50" x2="14.71" y2="33.33" stroke="currentColor" stroke-opacity="0.681" stroke-width="6.74" stroke-linecap="round"/><line x1="44.12" y1="66.67" x2="42.76" y2="67.50" stroke="currentColor" stroke-opacity="0.681" stroke-width="6.74" stroke-linecap="round"/><line x1="44.12" y1="16.67" x2="42.76" y2="17.50" stroke="currentColor" stroke-opacity="0.681" stroke-width="6.74" stroke-linecap="round"/><line x1="14.71" y1="83.33" x2="13.39" y2="84.17" stroke="currentColor" stroke-opacity="0.685" stroke-width="6.77" stroke-linecap="round"/><line x1="14.71" y1="33.33" x2="13.39" y2="34.17" stroke="currentColor" stroke-opacity="0.685" stroke-width="6.77" stroke-linecap="round"/><line x1="45.43" y1="65.83" x2="44.12" y2="66.67" stroke="currentColor" stroke-opacity="0.685" stroke-width="6.77" stroke-linecap="round"/><line x1="45.43" y1="15.83" x2="44.12" y2="16.67" stroke="currentColor" stroke-opacity="0.685" stroke-width="6.77" stroke-linecap="round"/><line x1="13.39" y1="84.17" x2="12.12" y2="85.00" stroke="currentColor" stroke-opacity="0.690" stroke-width="6.79" stroke-linecap="round"/><line x1="46.70" y1="65.00" x2="45.43" y2="65.83" stroke="currentColor" stroke-opacity="0.690" stroke-width="6.79" stroke-linecap="round"/><line x1="13.39" y1="34.17" x2="12.12" y2="35.00" stroke="currentColor" stroke-opacity="0.690" stroke-width="6.79" stroke-linecap="round"/><line x1="46.70" y1="15.00" x2="45.43" y2="15.83" stroke="currentColor" stroke-opacity="0.690" stroke-width="6.79" stroke-linecap="round"/><line x1="12.12" y1="85.00" x2="10.90" y2="85.83" stroke="currentColor" stroke-opacity="0.695" stroke-width="6.82" stroke-linecap="round"/><line x1="47.92" y1="64.17" x2="46.70" y2="65.00" stroke="currentColor" stroke-opacity="0.695" stroke-width="6.82" stroke-linecap="round"/><line x1="12.12" y1="35.00" x2="10.90" y2="35.83" stroke="currentColor" stroke-opacity="0.695" stroke-width="6.82" stroke-linecap="round"/><line x1="47.92" y1="14.17" x2="46.70" y2="15.00" stroke="currentColor" stroke-opacity="0.695" stroke-width="6.82" stroke-linecap="round"/><line x1="10.90" y1="35.83" x2="9.73" y2="36.67" stroke="currentColor" stroke-opacity="0.701" stroke-width="6.85" stroke-linecap="round"/><line x1="49.09" y1="63.33" x2="47.92" y2="64.17" stroke="currentColor" stroke-opacity="0.701" stroke-width="6.85" stroke-linecap="round"/><line x1="10.90" y1="85.83" x2="9.73" y2="86.67" stroke="currentColor" stroke-opacity="0.701" stroke-width="6.85" stroke-linecap="round"/><line x1="49.09" y1="13.33" x2="47.92" y2="14.17" stroke="currentColor" stroke-opacity="0.701" stroke-width="6.85" stroke-linecap="round"/><line x1="9.73" y1="36.67" x2="8.61" y2="37.50" stroke="currentColor" stroke-opacity="0.707" stroke-width="6.89" stroke-linecap="round"/><line x1="50.21" y1="62.50" x2="49.09" y2="63.33" stroke="currentColor" stroke-opacity="0.707" stroke-width="6.89" stroke-linecap="round"/><line x1="9.73" y1="86.67" x2="8.61" y2="87.50" stroke="currentColor" stroke-opacity="0.707" stroke-width="6.89" stroke-linecap="round"/><line x1="50.21" y1="12.50" x2="49.09" y2="13.33" stroke="currentColor" stroke-opacity="0.707" stroke-width="6.89" stroke-linecap="round"/><line x1="8.61" y1="87.50" x2="7.55" y2="88.33" stroke="currentColor" stroke-opacity="0.713" stroke-width="6.92" stroke-linecap="round"/><line x1="51.27" y1="61.67" x2="50.21" y2="62.50" stroke="currentColor" stroke-opacity="0.713" stroke-width="6.92" stroke-linecap="round"/><line x1="51.27" y1="11.67" x2="50.21" y2="12.50" stroke="currentColor" stroke-opacity="0.713" stroke-width="6.92" stroke-linecap="round"/><line x1="8.61" y1="37.50" x2="7.55" y2="38.33" stroke="currentColor" stroke-opacity="0.713" stroke-width="6.92" stroke-linecap="round"/><line x1="7.55" y1="88.33" x2="6.55" y2="89.17" stroke="currentColor" stroke-opacity="0.720" stroke-width="6.96" stroke-linecap="round"/><line x1="52.27" y1="10.83" x2="51.27" y2="11.67" stroke="currentColor" stroke-opacity="0.720" stroke-width="6.96" stroke-linecap="round"/><line x1="7.55" y1="38.33" x2="6.55" y2="39.17" stroke="currentColor" stroke-opacity="0.720" stroke-width="6.96" stroke-linecap="round"/><line x1="52.27" y1="60.83" x2="51.27" y2="61.67" stroke="currentColor" stroke-opacity="0.720" stroke-width="6.96" stroke-linecap="round"/><line x1="6.55" y1="39.17" x2="5.62" y2="40.00" stroke="currentColor" stroke-opacity="0.727" stroke-width="7.00" stroke-linecap="round"/><line x1="53.21" y1="10.00" x2="52.27" y2="10.83" stroke="currentColor" stroke-opacity="0.727" stroke-width="7.00" stroke-linecap="round"/><line x1="53.21" y1="60.00" x2="52.27" y2="60.83" stroke="currentColor" stroke-opacity="0.727" stroke-width="7.00" stroke-linecap="round"/><line x1="6.55" y1="89.17" x2="5.62" y2="90.00" stroke="currentColor" stroke-opacity="0.727" stroke-width="7.00" stroke-linecap="round"/><line x1="54.08" y1="59.17" x2="53.21" y2="60.00" stroke="currentColor" stroke-opacity="0.734" stroke-width="7.04" stroke-linecap="round"/><line x1="5.62" y1="90.00" x2="4.74" y2="90.83" stroke="currentColor" stroke-opacity="0.734" stroke-width="7.04" stroke-linecap="round"/><line x1="5.62" y1="40.00" x2="4.74" y2="40.83" stroke="currentColor" stroke-opacity="0.734" stroke-width="7.04" stroke-linecap="round"/><line x1="54.08" y1="9.17" x2="53.21" y2="10.00" stroke="currentColor" stroke-opacity="0.734" stroke-width="7.04" stroke-linecap="round"/><line x1="54.88" y1="58.33" x2="54.08" y2="59.17" stroke="currentColor" stroke-opacity="0.741" stroke-width="7.08" stroke-linecap="round"/><line x1="4.74" y1="90.83" x2="3.94" y2="91.67" stroke="currentColor" stroke-opacity="0.741" stroke-width="7.08" stroke-linecap="round"/><line x1="54.88" y1="8.33" x2="54.08" y2="9.17" stroke="currentColor" stroke-opacity="0.741" stroke-width="7.08" stroke-linecap="round"/><line x1="4.74" y1="40.83" x2="3.94" y2="41.67" stroke="currentColor" stroke-opacity="0.741" stroke-width="7.08" stroke-linecap="round"/><line x1="3.94" y1="91.67" x2="3.21" y2="92.50" stroke="currentColor" stroke-opacity="0.749" stroke-width="7.12" stroke-linecap="round"/><line x1="55.62" y1="57.50" x2="54.88" y2="58.33" stroke="currentColor" stroke-opacity="0.749" stroke-width="7.12" stroke-linecap="round"/><line x1="55.62" y1="7.50" x2="54.88" y2="8.33" stroke="currentColor" stroke-opacity="0.749" stroke-width="7.12" stroke-linecap="round"/><line x1="3.94" y1="41.67" x2="3.21" y2="42.50" stroke="currentColor" stroke-opacity="0.749" stroke-width="7.12" stroke-linecap="round"/><line x1="3.21" y1="92.50" x2="2.54" y2="93.33" stroke="currentColor" stroke-opacity="0.757" stroke-width="7.16" stroke-linecap="round"/><line x1="3.21" y1="42.50" x2="2.54" y2="43.33" stroke="currentColor" stroke-opacity="0.757" stroke-width="7.16" stroke-linecap="round"/><line x1="56.28" y1="6.67" x2="55.62" y2="7.50" stroke="currentColor" stroke-opacity="0.757" stroke-width="7.16" stroke-linecap="round"/><line x1="56.28" y1="56.67" x2="55.62" y2="57.50" stroke="currentColor" stroke-opacity="0.757" stroke-width="7.16" stroke-linecap="round"/><line x1="2.54" y1="93.33" x2="1.95" y2="94.17" stroke="currentColor" stroke-opacity="0.765" stroke-width="7.21" stroke-linecap="round"/><line x1="2.54" y1="43.33" x2="1.95" y2="44.17" stroke="currentColor" stroke-opacity="0.765" stroke-width="7.21" stroke-linecap="round"/><line x1="56.87" y1="55.83" x2="56.28" y2="56.67" stroke="currentColor" stroke-opacity="0.765" stroke-width="7.21" stroke-linecap="round"/><line x1="56.87" y1="5.83" x2="56.28" y2="6.67" stroke="currentColor" stroke-opacity="0.765" stroke-width="7.21" stroke-linecap="round"/><line x1="57.38" y1="55.00" x2="56.87" y2="55.83" stroke="currentColor" stroke-opacity="0.773" stroke-width="7.25" stroke-linecap="round"/><line x1="1.95" y1="94.17" x2="1.44" y2="95.00" stroke="currentColor" stroke-opacity="0.773" stroke-width="7.25" stroke-linecap="round"/><line x1="1.95" y1="44.17" x2="1.44" y2="45.00" stroke="currentColor" stroke-opacity="0.773" stroke-width="7.25" stroke-linecap="round"/><line x1="57.38" y1="5.00" x2="56.87" y2="5.83" stroke="currentColor" stroke-opacity="0.773" stroke-width="7.25" stroke-linecap="round"/><line x1="57.82" y1="54.17" x2="57.38" y2="55.00" stroke="currentColor" stroke-opacity="0.782" stroke-width="7.30" stroke-linecap="round"/><line x1="1.44" y1="95.00" x2="1.00" y2="95.83" stroke="currentColor" stroke-opacity="0.782" stroke-width="7.30" stroke-linecap="round"/><line x1="1.44" y1="45.00" x2="1.00" y2="45.83" stroke="currentColor" stroke-opacity="0.782" stroke-width="7.30" stroke-linecap="round"/><line x1="57.82" y1="4.17" x2="57.38" y2="5.00" stroke="currentColor" stroke-opacity="0.782" stroke-width="7.30" stroke-linecap="round"/><line x1="1.00" y1="95.83" x2="0.64" y2="96.67" stroke="currentColor" stroke-opacity="0.790" stroke-width="7.35" stroke-linecap="round"/><line x1="58.18" y1="3.33" x2="57.82" y2="4.17" stroke="currentColor" stroke-opacity="0.790" stroke-width="7.35" stroke-linecap="round"/><line x1="1.00" y1="45.83" x2="0.64" y2="46.67" stroke="currentColor" stroke-opacity="0.790" stroke-width="7.35" stroke-linecap="round"/><line x1="58.18" y1="53.33" x2="57.82" y2="54.17" stroke="currentColor" stroke-opacity="0.790" stroke-width="7.35" stroke-linecap="round"/><line x1="0.64" y1="96.67" x2="0.36" y2="97.50" stroke="currentColor" stroke-opacity="0.799" stroke-width="7.39" stroke-linecap="round"/><line x1="58.46" y1="2.50" x2="58.18" y2="3.33" stroke="currentColor" stroke-opacity="0.799" stroke-width="7.39" stroke-linecap="round"/><line x1="0.64" y1="46.67" x2="0.36" y2="47.50" stroke="currentColor" stroke-opacity="0.799" stroke-width="7.39" stroke-linecap="round"/><line x1="58.46" y1="52.50" x2="58.18" y2="53.33" stroke="currentColor" stroke-opacity="0.799" stroke-width="7.39" stroke-linecap="round"/><line x1="0.36" y1="97.50" x2="0.16" y2="98.33" stroke="currentColor" stroke-opacity="0.808" stroke-width="7.44" stroke-linecap="round"/><line x1="0.36" y1="47.50" x2="0.16" y2="48.33" stroke="currentColor" stroke-opacity="0.808" stroke-width="7.44" stroke-linecap="round"/><line x1="58.66" y1="51.67" x2="58.46" y2="52.50" stroke="currentColor" stroke-opacity="0.808" stroke-width="7.44" stroke-linecap="round"/><line x1="58.66" y1="1.67" x2="58.46" y2="2.50" stroke="currentColor" stroke-opacity="0.808" stroke-width="7.44" stroke-linecap="round"/><line x1="0.16" y1="48.33" x2="0.04" y2="49.17" stroke="currentColor" stroke-opacity="0.817" stroke-width="7.49" stroke-linecap="round"/><line x1="0.16" y1="98.33" x2="0.04" y2="99.17" stroke="currentColor" stroke-opacity="0.817" stroke-width="7.49" stroke-linecap="round"/><line x1="58.78" y1="50.83" x2="58.66" y2="51.67" stroke="currentColor" stroke-opacity="0.817" stroke-width="7.49" stroke-linecap="round"/><line x1="58.78" y1="0.83" x2="58.66" y2="1.67" stroke="currentColor" stroke-opacity="0.817" stroke-width="7.49" stroke-linecap="round"/><line x1="0.04" y1="49.17" x2="0.00" y2="50.00" stroke="currentColor" stroke-opacity="0.826" stroke-width="7.54" stroke-linecap="round"/><line x1="58.82" y1="0.00" x2="58.78" y2="0.83" stroke="currentColor" stroke-opacity="0.826" stroke-width="7.54" stroke-linecap="round"/><line x1="0.04" y1="99.17" x2="0.00" y2="100.00" stroke="currentColor" stroke-opacity="0.826" stroke-width="7.54" stroke-linecap="round"/><line x1="58.82" y1="50.00" x2="58.78" y2="50.83" stroke="currentColor" stroke-opacity="0.826" stroke-width="7.54" stroke-linecap="round"/><line x1="4.68" y1="50.00" x2="54.15" y2="50.00" style="stroke: var(--helix-c)" stroke-width="3.20"/><line x1="25.00" y1="30.00" x2="33.83" y2="30.00" style="stroke: var(--helix-t)" stroke-width="3.20"/><line x1="10.29" y1="40.00" x2="48.53" y2="40.00" style="stroke: var(--helix-a)" stroke-width="3.20"/><line x1="10.29" y1="60.00" x2="48.53" y2="60.00" style="stroke: var(--helix-g)" stroke-width="3.20"/><line x1="25.00" y1="20.00" x2="33.83" y2="20.00" style="stroke: var(--helix-g)" stroke-width="3.20"/><line x1="25.00" y1="70.00" x2="33.83" y2="70.00" style="stroke: var(--helix-t)" stroke-width="3.20"/><line x1="25.00" y1="80.00" x2="33.83" y2="80.00" style="stroke: var(--helix-a)" stroke-width="3.20"/><line x1="10.29" y1="10.00" x2="48.53" y2="10.00" style="stroke: var(--helix-c)" stroke-width="3.20"/><line x1="10.29" y1="90.00" x2="48.53" y2="90.00" style="stroke: var(--helix-c)" stroke-width="3.20"/><line x1="4.68" y1="0.00" x2="54.15" y2="0.00" style="stroke: var(--helix-a)" stroke-width="3.20"/><line x1="4.68" y1="100.00" x2="54.15" y2="100.00" style="stroke: var(--helix-g)" stroke-width="3.20"/><line x1="0.00" y1="50.00" x2="0.04" y2="50.83" stroke="currentColor" stroke-opacity="0.834" stroke-width="7.59" stroke-linecap="round"/><line x1="58.78" y1="99.17" x2="58.82" y2="100.00" stroke="currentColor" stroke-opacity="0.834" stroke-width="7.59" stroke-linecap="round"/><line x1="0.00" y1="0.00" x2="0.04" y2="0.83" stroke="currentColor" stroke-opacity="0.834" stroke-width="7.59" stroke-linecap="round"/><line x1="58.78" y1="49.17" x2="58.82" y2="50.00" stroke="currentColor" stroke-opacity="0.834" stroke-width="7.59" stroke-linecap="round"/><line x1="0.04" y1="0.83" x2="0.16" y2="1.67" stroke="currentColor" stroke-opacity="0.843" stroke-width="7.64" stroke-linecap="round"/><line x1="0.04" y1="50.83" x2="0.16" y2="51.67" stroke="currentColor" stroke-opacity="0.843" stroke-width="7.64" stroke-linecap="round"/><line x1="58.66" y1="48.33" x2="58.78" y2="49.17" stroke="currentColor" stroke-opacity="0.843" stroke-width="7.64" stroke-linecap="round"/><line x1="58.66" y1="98.33" x2="58.78" y2="99.17" stroke="currentColor" stroke-opacity="0.843" stroke-width="7.64" stroke-linecap="round"/><line x1="0.16" y1="1.67" x2="0.36" y2="2.50" stroke="currentColor" stroke-opacity="0.852" stroke-width="7.69" stroke-linecap="round"/><line x1="0.16" y1="51.67" x2="0.36" y2="52.50" stroke="currentColor" stroke-opacity="0.852" stroke-width="7.69" stroke-linecap="round"/><line x1="58.46" y1="47.50" x2="58.66" y2="48.33" stroke="currentColor" stroke-opacity="0.852" stroke-width="7.69" stroke-linecap="round"/><line x1="58.46" y1="97.50" x2="58.66" y2="98.33" stroke="currentColor" stroke-opacity="0.852" stroke-width="7.69" stroke-linecap="round"/><line x1="0.36" y1="52.50" x2="0.64" y2="53.33" stroke="currentColor" stroke-opacity="0.861" stroke-width="7.74" stroke-linecap="round"/><line x1="58.18" y1="46.67" x2="58.46" y2="47.50" stroke="currentColor" stroke-opacity="0.861" stroke-width="7.74" stroke-linecap="round"/><line x1="0.36" y1="2.50" x2="0.64" y2="3.33" stroke="currentColor" stroke-opacity="0.861" stroke-width="7.74" stroke-linecap="round"/><line x1="58.18" y1="96.67" x2="58.46" y2="97.50" stroke="currentColor" stroke-opacity="0.861" stroke-width="7.74" stroke-linecap="round"/><line x1="0.64" y1="53.33" x2="1.00" y2="54.17" stroke="currentColor" stroke-opacity="0.870" stroke-width="7.78" stroke-linecap="round"/><line x1="0.64" y1="3.33" x2="1.00" y2="4.17" stroke="currentColor" stroke-opacity="0.870" stroke-width="7.78" stroke-linecap="round"/><line x1="57.82" y1="45.83" x2="58.18" y2="46.67" stroke="currentColor" stroke-opacity="0.870" stroke-width="7.78" stroke-linecap="round"/><line x1="57.82" y1="95.83" x2="58.18" y2="96.67" stroke="currentColor" stroke-opacity="0.870" stroke-width="7.78" stroke-linecap="round"/><line x1="1.00" y1="54.17" x2="1.44" y2="55.00" stroke="currentColor" stroke-opacity="0.878" stroke-width="7.83" stroke-linecap="round"/><line x1="1.00" y1="4.17" x2="1.44" y2="5.00" stroke="currentColor" stroke-opacity="0.878" stroke-width="7.83" stroke-linecap="round"/><line x1="57.38" y1="45.00" x2="57.82" y2="45.83" stroke="currentColor" stroke-opacity="0.878" stroke-width="7.83" stroke-linecap="round"/><line x1="57.38" y1="95.00" x2="57.82" y2="95.83" stroke="currentColor" stroke-opacity="0.878" stroke-width="7.83" stroke-linecap="round"/><line x1="1.44" y1="55.00" x2="1.95" y2="55.83" stroke="currentColor" stroke-opacity="0.887" stroke-width="7.88" stroke-linecap="round"/><line x1="1.44" y1="5.00" x2="1.95" y2="5.83" stroke="currentColor" stroke-opacity="0.887" stroke-width="7.88" stroke-linecap="round"/><line x1="56.87" y1="44.17" x2="57.38" y2="45.00" stroke="currentColor" stroke-opacity="0.887" stroke-width="7.88" stroke-linecap="round"/><line x1="56.87" y1="94.17" x2="57.38" y2="95.00" stroke="currentColor" stroke-opacity="0.887" stroke-width="7.88" stroke-linecap="round"/><line x1="1.95" y1="55.83" x2="2.54" y2="56.67" stroke="currentColor" stroke-opacity="0.895" stroke-width="7.92" stroke-linecap="round"/><line x1="1.95" y1="5.83" x2="2.54" y2="6.67" stroke="currentColor" stroke-opacity="0.895" stroke-width="7.92" stroke-linecap="round"/><line x1="56.28" y1="43.33" x2="56.87" y2="44.17" stroke="currentColor" stroke-opacity="0.895" stroke-width="7.92" stroke-linecap="round"/><line x1="56.28" y1="93.33" x2="56.87" y2="94.17" stroke="currentColor" stroke-opacity="0.895" stroke-width="7.92" stroke-linecap="round"/><line x1="2.54" y1="56.67" x2="3.21" y2="57.50" stroke="currentColor" stroke-opacity="0.903" stroke-width="7.97" stroke-linecap="round"/><line x1="55.62" y1="42.50" x2="56.28" y2="43.33" stroke="currentColor" stroke-opacity="0.903" stroke-width="7.97" stroke-linecap="round"/><line x1="2.54" y1="6.67" x2="3.21" y2="7.50" stroke="currentColor" stroke-opacity="0.903" stroke-width="7.97" stroke-linecap="round"/><line x1="55.62" y1="92.50" x2="56.28" y2="93.33" stroke="currentColor" stroke-opacity="0.903" stroke-width="7.97" stroke-linecap="round"/><line x1="3.21" y1="57.50" x2="3.94" y2="58.33" stroke="currentColor" stroke-opacity="0.911" stroke-width="8.01" stroke-linecap="round"/><line x1="3.21" y1="7.50" x2="3.94" y2="8.33" stroke="currentColor" stroke-opacity="0.911" stroke-width="8.01" stroke-linecap="round"/><line x1="54.88" y1="41.67" x2="55.62" y2="42.50" stroke="currentColor" stroke-opacity="0.911" stroke-width="8.01" stroke-linecap="round"/><line x1="54.88" y1="91.67" x2="55.62" y2="92.50" stroke="currentColor" stroke-opacity="0.911" stroke-width="8.01" stroke-linecap="round"/><line x1="3.94" y1="58.33" x2="4.74" y2="59.17" stroke="currentColor" stroke-opacity="0.919" stroke-width="8.05" stroke-linecap="round"/><line x1="3.94" y1="8.33" x2="4.74" y2="9.17" stroke="currentColor" stroke-opacity="0.919" stroke-width="8.05" stroke-linecap="round"/><line x1="54.08" y1="40.83" x2="54.88" y2="41.67" stroke="currentColor" stroke-opacity="0.919" stroke-width="8.05" stroke-linecap="round"/><line x1="54.08" y1="90.83" x2="54.88" y2="91.67" stroke="currentColor" stroke-opacity="0.919" stroke-width="8.05" stroke-linecap="round"/><line x1="4.74" y1="59.17" x2="5.62" y2="60.00" stroke="currentColor" stroke-opacity="0.926" stroke-width="8.09" stroke-linecap="round"/><line x1="4.74" y1="9.17" x2="5.62" y2="10.00" stroke="currentColor" stroke-opacity="0.926" stroke-width="8.09" stroke-linecap="round"/><line x1="53.21" y1="40.00" x2="54.08" y2="40.83" stroke="currentColor" stroke-opacity="0.926" stroke-width="8.09" stroke-linecap="round"/><line x1="53.21" y1="90.00" x2="54.08" y2="90.83" stroke="currentColor" stroke-opacity="0.926" stroke-width="8.09" stroke-linecap="round"/><line x1="5.62" y1="60.00" x2="6.55" y2="60.83" stroke="currentColor" stroke-opacity="0.933" stroke-width="8.13" stroke-linecap="round"/><line x1="5.62" y1="10.00" x2="6.55" y2="10.83" stroke="currentColor" stroke-opacity="0.933" stroke-width="8.13" stroke-linecap="round"/><line x1="52.27" y1="39.17" x2="53.21" y2="40.00" stroke="currentColor" stroke-opacity="0.933" stroke-width="8.13" stroke-linecap="round"/><line x1="52.27" y1="89.17" x2="53.21" y2="90.00" stroke="currentColor" stroke-opacity="0.933" stroke-width="8.13" stroke-linecap="round"/><line x1="51.27" y1="38.33" x2="52.27" y2="39.17" stroke="currentColor" stroke-opacity="0.940" stroke-width="8.17" stroke-linecap="round"/><line x1="6.55" y1="10.83" x2="7.55" y2="11.67" stroke="currentColor" stroke-opacity="0.940" stroke-width="8.17" stroke-linecap="round"/><line x1="6.55" y1="60.83" x2="7.55" y2="61.67" stroke="currentColor" stroke-opacity="0.940" stroke-width="8.17" stroke-linecap="round"/><line x1="51.27" y1="88.33" x2="52.27" y2="89.17" stroke="currentColor" stroke-opacity="0.940" stroke-width="8.17" stroke-linecap="round"/><line x1="7.55" y1="11.67" x2="8.61" y2="12.50" stroke="currentColor" stroke-opacity="0.947" stroke-width="8.21" stroke-linecap="round"/><line x1="50.21" y1="37.50" x2="51.27" y2="38.33" stroke="currentColor" stroke-opacity="0.947" stroke-width="8.21" stroke-linecap="round"/><line x1="7.55" y1="61.67" x2="8.61" y2="62.50" stroke="currentColor" stroke-opacity="0.947" stroke-width="8.21" stroke-linecap="round"/><line x1="50.21" y1="87.50" x2="51.27" y2="88.33" stroke="currentColor" stroke-opacity="0.947" stroke-width="8.21" stroke-linecap="round"/><line x1="8.61" y1="62.50" x2="9.73" y2="63.33" stroke="currentColor" stroke-opacity="0.953" stroke-width="8.24" stroke-linecap="round"/><line x1="49.09" y1="86.67" x2="50.21" y2="87.50" stroke="currentColor" stroke-opacity="0.953" stroke-width="8.24" stroke-linecap="round"/><line x1="8.61" y1="12.50" x2="9.73" y2="13.33" stroke="currentColor" stroke-opacity="0.953" stroke-width="8.24" stroke-linecap="round"/><line x1="49.09" y1="36.67" x2="50.21" y2="37.50" stroke="currentColor" stroke-opacity="0.953" stroke-width="8.24" stroke-linecap="round"/><line x1="9.73" y1="13.33" x2="10.90" y2="14.17" stroke="currentColor" stroke-opacity="0.959" stroke-width="8.28" stroke-linecap="round"/><line x1="9.73" y1="63.33" x2="10.90" y2="64.17" stroke="currentColor" stroke-opacity="0.959" stroke-width="8.28" stroke-linecap="round"/><line x1="47.92" y1="35.83" x2="49.09" y2="36.67" stroke="currentColor" stroke-opacity="0.959" stroke-width="8.28" stroke-linecap="round"/><line x1="47.92" y1="85.83" x2="49.09" y2="86.67" stroke="currentColor" stroke-opacity="0.959" stroke-width="8.28" stroke-linecap="round"/><line x1="10.90" y1="14.17" x2="12.12" y2="15.00" stroke="currentColor" stroke-opacity="0.965" stroke-width="8.31" stroke-linecap="round"/><line x1="46.70" y1="35.00" x2="47.92" y2="35.83" stroke="currentColor" stroke-opacity="0.965" stroke-width="8.31" stroke-linecap="round"/><line x1="10.90" y1="64.17" x2="12.12" y2="65.00" stroke="currentColor" stroke-opacity="0.965" stroke-width="8.31" stroke-linecap="round"/><line x1="46.70" y1="85.00" x2="47.92" y2="85.83" stroke="currentColor" stroke-opacity="0.965" stroke-width="8.31" stroke-linecap="round"/><line x1="12.12" y1="15.00" x2="13.39" y2="15.83" stroke="currentColor" stroke-opacity="0.970" stroke-width="8.34" stroke-linecap="round"/><line x1="45.43" y1="34.17" x2="46.70" y2="35.00" stroke="currentColor" stroke-opacity="0.970" stroke-width="8.34" stroke-linecap="round"/><line x1="12.12" y1="65.00" x2="13.39" y2="65.83" stroke="currentColor" stroke-opacity="0.970" stroke-width="8.34" stroke-linecap="round"/><line x1="45.43" y1="84.17" x2="46.70" y2="85.00" stroke="currentColor" stroke-opacity="0.970" stroke-width="8.34" stroke-linecap="round"/><line x1="13.39" y1="65.83" x2="14.71" y2="66.67" stroke="currentColor" stroke-opacity="0.975" stroke-width="8.36" stroke-linecap="round"/><line x1="13.39" y1="15.83" x2="14.71" y2="16.67" stroke="currentColor" stroke-opacity="0.975" stroke-width="8.36" stroke-linecap="round"/><line x1="44.12" y1="33.33" x2="45.43" y2="34.17" stroke="currentColor" stroke-opacity="0.975" stroke-width="8.36" stroke-linecap="round"/><line x1="44.12" y1="83.33" x2="45.43" y2="84.17" stroke="currentColor" stroke-opacity="0.975" stroke-width="8.36" stroke-linecap="round"/><line x1="14.71" y1="66.67" x2="16.06" y2="67.50" stroke="currentColor" stroke-opacity="0.979" stroke-width="8.39" stroke-linecap="round"/><line x1="14.71" y1="16.67" x2="16.06" y2="17.50" stroke="currentColor" stroke-opacity="0.979" stroke-width="8.39" stroke-linecap="round"/><line x1="42.76" y1="32.50" x2="44.12" y2="33.33" stroke="currentColor" stroke-opacity="0.979" stroke-width="8.39" stroke-linecap="round"/><line x1="42.76" y1="82.50" x2="44.12" y2="83.33" stroke="currentColor" stroke-opacity="0.979" stroke-width="8.39" stroke-linecap="round"/><line x1="16.06" y1="67.50" x2="17.45" y2="68.33" stroke="currentColor" stroke-opacity="0.983" stroke-width="8.41" stroke-linecap="round"/><line x1="16.06" y1="17.50" x2="17.45" y2="18.33" stroke="currentColor" stroke-opacity="0.983" stroke-width="8.41" stroke-linecap="round"/><line x1="41.37" y1="31.67" x2="42.76" y2="32.50" stroke="currentColor" stroke-opacity="0.983" stroke-width="8.41" stroke-linecap="round"/><line x1="41.37" y1="81.67" x2="42.76" y2="82.50" stroke="currentColor" stroke-opacity="0.983" stroke-width="8.41" stroke-linecap="round"/><line x1="17.45" y1="68.33" x2="18.87" y2="69.17" stroke="currentColor" stroke-opacity="0.987" stroke-width="8.43" stroke-linecap="round"/><line x1="17.45" y1="18.33" x2="18.87" y2="19.17" stroke="currentColor" stroke-opacity="0.987" stroke-width="8.43" stroke-linecap="round"/><line x1="39.95" y1="30.83" x2="41.37" y2="31.67" stroke="currentColor" stroke-opacity="0.987" stroke-width="8.43" stroke-linecap="round"/><line x1="39.95" y1="80.83" x2="41.37" y2="81.67" stroke="currentColor" stroke-opacity="0.987" stroke-width="8.43" stroke-linecap="round"/><line x1="18.87" y1="69.17" x2="20.32" y2="70.00" stroke="currentColor" stroke-opacity="0.990" stroke-width="8.45" stroke-linecap="round"/><line x1="18.87" y1="19.17" x2="20.32" y2="20.00" stroke="currentColor" stroke-opacity="0.990" stroke-width="8.45" stroke-linecap="round"/><line x1="38.50" y1="30.00" x2="39.95" y2="30.83" stroke="currentColor" stroke-opacity="0.990" stroke-width="8.45" stroke-linecap="round"/><line x1="38.50" y1="80.00" x2="39.95" y2="80.83" stroke="currentColor" stroke-opacity="0.990" stroke-width="8.45" stroke-linecap="round"/><line x1="20.32" y1="20.00" x2="21.80" y2="20.83" stroke="currentColor" stroke-opacity="0.993" stroke-width="8.46" stroke-linecap="round"/><line x1="37.02" y1="29.17" x2="38.50" y2="30.00" stroke="currentColor" stroke-opacity="0.993" stroke-width="8.46" stroke-linecap="round"/><line x1="20.32" y1="70.00" x2="21.80" y2="70.83" stroke="currentColor" stroke-opacity="0.993" stroke-width="8.46" stroke-linecap="round"/><line x1="37.02" y1="79.17" x2="38.50" y2="80.00" stroke="currentColor" stroke-opacity="0.993" stroke-width="8.46" stroke-linecap="round"/><line x1="21.80" y1="20.83" x2="23.30" y2="21.67" stroke="currentColor" stroke-opacity="0.995" stroke-width="8.47" stroke-linecap="round"/><line x1="35.53" y1="28.33" x2="37.02" y2="29.17" stroke="currentColor" stroke-opacity="0.995" stroke-width="8.47" stroke-linecap="round"/><line x1="21.80" y1="70.83" x2="23.30" y2="71.67" stroke="currentColor" stroke-opacity="0.995" stroke-width="8.47" stroke-linecap="round"/><line x1="35.53" y1="78.33" x2="37.02" y2="79.17" stroke="currentColor" stroke-opacity="0.995" stroke-width="8.47" stroke-linecap="round"/><line x1="23.30" y1="71.67" x2="24.81" y2="72.50" stroke="currentColor" stroke-opacity="0.997" stroke-width="8.48" stroke-linecap="round"/><line x1="23.30" y1="21.67" x2="24.81" y2="22.50" stroke="currentColor" stroke-opacity="0.997" stroke-width="8.48" stroke-linecap="round"/><line x1="34.01" y1="27.50" x2="35.53" y2="28.33" stroke="currentColor" stroke-opacity="0.997" stroke-width="8.48" stroke-linecap="round"/><line x1="34.01" y1="77.50" x2="35.53" y2="78.33" stroke="currentColor" stroke-opacity="0.997" stroke-width="8.48" stroke-linecap="round"/><line x1="32.49" y1="26.67" x2="34.01" y2="27.50" stroke="currentColor" stroke-opacity="0.998" stroke-width="8.49" stroke-linecap="round"/><line x1="24.81" y1="72.50" x2="26.34" y2="73.33" stroke="currentColor" stroke-opacity="0.998" stroke-width="8.49" stroke-linecap="round"/><line x1="24.81" y1="22.50" x2="26.34" y2="23.33" stroke="currentColor" stroke-opacity="0.998" stroke-width="8.49" stroke-linecap="round"/><line x1="32.49" y1="76.67" x2="34.01" y2="77.50" stroke="currentColor" stroke-opacity="0.998" stroke-width="8.49" stroke-linecap="round"/><line x1="26.34" y1="23.33" x2="27.87" y2="24.17" stroke="currentColor" stroke-opacity="0.999" stroke-width="8.50" stroke-linecap="round"/><line x1="30.95" y1="25.83" x2="32.49" y2="26.67" stroke="currentColor" stroke-opacity="0.999" stroke-width="8.50" stroke-linecap="round"/><line x1="26.34" y1="73.33" x2="27.87" y2="74.17" stroke="currentColor" stroke-opacity="0.999" stroke-width="8.50" stroke-linecap="round"/><line x1="30.95" y1="75.83" x2="32.49" y2="76.67" stroke="currentColor" stroke-opacity="0.999" stroke-width="8.50" stroke-linecap="round"/><line x1="27.87" y1="24.17" x2="29.41" y2="25.00" stroke="currentColor" stroke-opacity="1.000" stroke-width="8.50" stroke-linecap="round"/><line x1="29.41" y1="25.00" x2="30.95" y2="25.83" stroke="currentColor" stroke-opacity="1.000" stroke-width="8.50" stroke-linecap="round"/><line x1="27.87" y1="74.17" x2="29.41" y2="75.00" stroke="currentColor" stroke-opacity="1.000" stroke-width="8.50" stroke-linecap="round"/><line x1="29.41" y1="75.00" x2="30.95" y2="75.83" stroke="currentColor" stroke-opacity="1.000" stroke-width="8.50" stroke-linecap="round"/></symbol></svg>
+
+<header class="top">
+  <a class="brand" href="#top"><span class="rexmark" role="img" aria-label="REX"><span class="re">RE</span><svg class="helix" aria-hidden="true"><use href="#rex-helix"/></svg></span><span class="sub">Manual</span></a>
+  <div class="search" role="search">
+    <svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><circle cx="7" cy="7" r="5.2"/><path d="M11 11l3.6 3.6" stroke-linecap="round"/></svg>
+    <input id="q" type="search" placeholder="Search the manual" autocomplete="off" aria-label="Search the manual">
+    <span class="hint"><kbd>/</kbd></span>
+    <span class="found" aria-live="polite"></span>
+  </div>
+  <a class="dl" href="https://github.com/hartwigmedical/REX/releases/latest/download/REX.zip" aria-label="Download REX">
+    <svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M8 2v8M4.5 6.8L8 10.3l3.5-3.5M3 13.5h10" stroke-linecap="round" stroke-linejoin="round"/></svg>
+    <span>Download<span class="long"> REX</span></span>
+  </a>
+</header>
+
+<section class="hero" id="top">
+  <svg class="hero-reads" viewBox="0 0 1600 470" preserveAspectRatio="xMidYMin slice" aria-hidden="true"></svg>
+  <h1 class="rexmark" aria-label="REX"><span class="re">RE</span><svg class="helix" aria-hidden="true"><use href="#rex-helix"/></svg></h1>
+  <p class="name"><b>R</b>ead <b>EX</b>aminer</p>
+  <p class="tagline">A BAM and CRAM viewer for macOS, for files on your Mac, in Google Cloud and in Amazon S3.</p>
+  <ul class="facts">
+    <li>macOS 13 or later</li>
+    <li>Apple silicon</li>
+    <li>Never writes to a BAM</li>
+    <li>No telemetry</li>
+  </ul>
+
+  <figure class="showcase">
+    <div class="themes" role="group" aria-label="Theme of the screenshot">
+      <button type="button" data-theme="light" aria-pressed="true">Light</button>
+      <button type="button" data-theme="dark" aria-pressed="false">Dark</button>
+      <button type="button" data-theme="matrix" aria-pressed="false">Matrix</button>
+    </div>
+    <div class="frame" data-theme="light">
+      <div class="bar"><i></i><i></i><i></i><span>REX</span></div>
+      <div class="stack">
+        <img class="on zoomable" data-theme="light" src="img/hero-light.webp" width="2560" height="1536" alt="REX showing a 1 kb deletion in GIAB HG002, light theme">
+        <img class="zoomable" data-theme="dark" src="img/hero-dark.webp" width="2560" height="1536" alt="The same deletion in the dark theme" loading="lazy">
+        <img class="zoomable" data-theme="matrix" src="img/hero-matrix.webp" width="2560" height="1536" alt="The same deletion in the Matrix theme" loading="lazy">
+      </div>
+    </div>
+    <figcaption>A 1 kb deletion in GIAB HG002, coloured by insert size. Pairs that span it are red: their inserts are over 1,000 bp.</figcaption>
+  </figure>
+
+  <div class="quick">
+    <div><span class="step">1 · OPEN</span><h3>Drop a BAM on the window</h3><p>Or <span class="combo"><kbd>⌘</kbd><kbd>O</kbd></span>. Its index sits beside it. <span class="combo"><kbd>⇧</kbd><kbd>⌘</kbd><kbd>O</kbd></span> for a bucket.</p></div>
+    <div><span class="step">2 · GO</span><h3>Type a gene or a region</h3><p><code>TP53</code>, <code>chr17:7,668,000-7,688,000</code> or <code>chr17:7675088+200</code>.</p></div>
+    <div><span class="step">3 · CLICK</span><h3>Click a read</h3><p>The Read pane opens its record. <span class="combo"><kbd>⌘</kbd>-click</span> picks several.</p></div>
+    <div><span class="step">4 · HOVER</span><h3>Press <kbd>H</kbd></h3><p>A card follows the pointer with the read under it.</p></div>
+  </div>
+</section>
+
+<div class="layout">
+  <nav class="toc" aria-label="Contents">
+    <h2>Contents</h2>
+    <ol>
+      <li><a href="#start"><span class="n">01</span>Get started</a></li>
+      <li><a href="#window"><span class="n">02</span>The window</a></li>
+      <li><a href="#move"><span class="n">03</span>Move around</a></li>
+      <li><a href="#picture"><span class="n">04</span>Read the picture</a></li>
+      <li><a href="#read"><span class="n">05</span>One read up close</a></li>
+      <li><a href="#find"><span class="n">06</span>Find and pick reads</a></li>
+      <li><a href="#filter"><span class="n">07</span>Filter and colour</a></li>
+      <li><a href="#compare"><span class="n">08</span>Compare BAMs</a></li>
+      <li><a href="#realign"><span class="n">09</span>Realign a read</a></li>
+      <li><a href="#svs"><span class="n">10</span>SVs and fusions</a></li>
+      <li><a href="#tracks"><span class="n">11</span>Genes, tracks, coverage</a></li>
+      <li><a href="#export"><span class="n">12</span>Export and slice</a></li>
+      <li><a href="#sessions"><span class="n">13</span>Sessions</a></li>
+      <li><a href="#cli"><span class="n">14</span>Command line</a></li>
+      <li><a href="#settings"><span class="n">15</span>Settings</a></li>
+      <li><a href="#keys"><span class="n">16</span>Keys</a></li>
+      <li><a href="#privacy"><span class="n">17</span>Privacy and limits</a></li>
+    </ol>
+  </nav>
+
+  <main>
+
+    <section id="start">
+      <h2><span class="num">01</span>Get started</h2>
+      <p class="lead">REX needs a Mac with Apple silicon on macOS 13 or later. Nothing else is needed to open a BAM.</p>
+
+      <h3>Install</h3>
+      <ol>
+        <li>Download <a href="https://github.com/hartwigmedical/REX/releases/latest/download/REX.zip">REX.zip</a> from the latest release. The repository is private: ask for access to <code>hartwigmedical/REX</code> first.</li>
+        <li>Unzip it and move <code>REX.app</code> to Applications. This manual and <code>Install REX.pdf</code> come with it.</li>
+        <li>Open it. The first time, macOS stops it, as it is not notarised: System Settings → Privacy &amp; Security → <strong>Open Anyway</strong>, then <strong>Open</strong> when it asks again. Just once.</li>
+      </ol>
+      <p>Or in Terminal, which skips that prompt:</p>
+      <pre><code>gh release download --repo hartwigmedical/REX --pattern REX.zip &amp;&amp; unzip -oq REX.zip 'REX.app/*' -d /Applications &amp;&amp; rm REX.zip</code></pre>
+      <p>The first time REX starts, a short onboarding shows it around in five pages: opening files, moving around, the panels with their keys, and the reference genome. File → <strong>Re-run Onboarding</strong> shows it again.</p>
+
+      <h3>Open files</h3>
+      <div class="table-wrap"><table>
+        <tr><th>What</th><th>How</th></tr>
+        <tr><td>BAM or CRAM on your Mac</td><td>Drop it on the window, or File → Open BAM or CRAM, <span class="combo"><kbd>⌘</kbd><kbd>O</kbd></span>. Its index, <code>.bai</code>, <code>.csi</code> or <code>.crai</code>, sits beside it.</td></tr>
+        <tr><td>In a bucket or at a URL</td><td>File → Open URL, <span class="combo"><kbd>⇧</kbd><kbd>⌘</kbd><kbd>O</kbd></span>: a <code>gs://</code> or <code>s3://</code> path, or an https URL. <code>gs://</code> uses your gcloud login, <code>s3://</code> the AWS profile in Settings. Requester-pays buckets work.</td></tr>
+        <tr><td>Anything else</td><td>File → Open Track, <span class="combo"><kbd>⌥</kbd><kbd>⌘</kbd><kbd>O</kbd></span>: a VCF, BED, TSV or CSV, an Isofox fusions file, a FASTA or a session.</td></tr>
+      </table></div>
+      <figure>
+        <div class="welcome">
+          <span class="rexmark" role="img" aria-label="REX" style="--h: 56px"><span class="re">RE</span><svg class="helix" aria-hidden="true"><use href="#rex-helix"/></svg></span>
+          <p class="expansion"><b>R</b>ead <b>EX</b>aminer</p>
+          <div class="drop">
+            <svg width="22" height="26" viewBox="0 0 22 26" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linejoin="round" stroke-linecap="round" aria-hidden="true"><path d="M13 1.5H4.5a3 3 0 0 0-3 3v17a3 3 0 0 0 3 3h13a3 3 0 0 0 3-3V9z"/><path d="M13 1.5V9h7.5"/><path d="M11 12v8M7.8 17l3.2 3.2 3.2-3.2"/></svg>
+            <strong>Drop a file here</strong>
+            <ul>
+              <li><span class="combo"><kbd>⌘</kbd><kbd>O</kbd></span><span>A BAM or CRAM, its index beside it</span></li>
+              <li><span class="combo"><kbd>⌥</kbd><kbd>⌘</kbd><kbd>O</kbd></span><span>Variants, BEDs, tables, fusions or a reference FASTA</span></li>
+              <li><span class="combo"><kbd>⇧</kbd><kbd>⌘</kbd><kbd>O</kbd></span><span>A file in a bucket or at a URL</span></li>
+            </ul>
+          </div>
+          <span class="chipbtn">Reopen Last Session</span>
+          <p class="org">Hartwig Medical Foundation</p>
+        </div>
+        <figcaption>A new window: drop a file on it, or use the keys. Reopen Last Session brings back the tabs from last time.</figcaption>
+      </figure>
+
+      <h3>The reference genome</h3>
+      <p>REX carries its own genes. To show bases and mismatches it needs the reference FASTA, with its <code>.fai</code> beside it. Choose Folder on the empty window finds one in the folder you pick, or any folder below. REX keeps one for GRCh37 and one for GRCh38, and gives each BAM the one its chromosomes match. File → Load Genome from URL takes one from a bucket.</p>
+      <p>To download Hartwig's GRCh38, 3.2 GB:</p>
+      <pre><code>mkdir -p ~/hmf-resources/ref_genome/38 &amp;&amp; cd ~/hmf-resources/ref_genome/38
+curl -O https://data.oncoanalyser.com/r2/reference/dist/v1/genomes/GRCh38_hmf/26.1/GRCh38_masked_exclusions_alts_hlas.fasta
+curl -O https://data.oncoanalyser.com/r2/reference/dist/v1/genomes/GRCh38_hmf/26.1/samtools_index-1.16/GRCh38_masked_exclusions_alts_hlas.fasta.fai</code></pre>
+      <div class="note"><p>The genome build is read from the BAM's header, never asked. A tab holds one build; open GRCh37 and GRCh38 BAMs in tabs of their own.</p></div>
+    </section>
+
+    <section id="window">
+      <h2><span class="num">02</span>The window</h2>
+      <p class="lead">Each tab stacks its BAMs on one locus: a coverage track and a reads track for each, then the reference and genes. Panels open from the rail on the right.</p>
+
+      <figure>
+        <div class="frame">
+          <div class="bar"><i></i><i></i><i></i><span>REX</span></div>
+          <div class="pins">
+            <img class="shot zoomable" src="img/window.webp" width="2560" height="1536" alt="REX at TP53 codon 72, with numbered labels" loading="lazy">
+            <span class="pin" data-pin="1" style="left:24.9%;top:2.6%">1</span>
+            <span class="pin" data-pin="2" style="left:42.2%;top:2.6%">2</span>
+            <span class="pin" data-pin="3" style="left:50.5%;top:2.6%">3</span>
+            <span class="pin" data-pin="4" style="left:54.4%;top:2.6%">4</span>
+            <span class="pin" data-pin="5" style="left:78.7%;top:2.6%">5</span>
+            <span class="pin" data-pin="6" style="left:91.6%;top:2.6%">6</span>
+            <span class="pin" data-pin="7" style="left:98%;top:2.6%">7</span>
+            <span class="pin" data-pin="8" style="left:30%;top:6.3%">8</span>
+            <span class="pin" data-pin="9" style="left:30%;top:15.6%">9</span>
+            <span class="pin" data-pin="10" style="left:55.1%;top:42%">10</span>
+            <span class="pin" data-pin="11" style="left:30%;top:80.6%">11</span>
+            <span class="pin" data-pin="12" style="left:5.4%;top:14.3%">12</span>
+            <span class="pin" data-pin="13" style="left:98.5%;top:32%">13</span>
+            <span class="pin" data-pin="14" style="left:20%;top:97.6%">14</span>
+          </div>
+        </div>
+        <figcaption>TP53 codon 72 in HG002. Point at a number, or at its line below.</figcaption>
+      </figure>
+
+      <ol class="legend">
+        <li data-pin="1"><span class="n">1</span><span><strong>Gene or region box.</strong> A gene or a region, however it was copied. <span class="combo"><kbd>⌘</kbd><kbd>L</kbd></span> puts the keyboard here.</span></li>
+        <li data-pin="2"><span class="n">2</span><span><strong>Read name box.</strong> Finds a read, pins it to the top and opens it.</span></li>
+        <li data-pin="3"><span class="n">3</span><span><strong>Split.</strong> A second locus beside the first, with its own zoom.</span></li>
+        <li data-pin="4"><span class="n">4</span><span><strong>Hover</strong>, <kbd>H</kbd>. A card at the pointer for the read under it. The chevron beside it holds Read Pane Follows the Pointer, Depth Counts at the Pointer, Pointer Line and Mark the Selected Base.</span></li>
+        <li data-pin="5"><span class="n">5</span><span><strong>Zoom.</strong> Out, a track from the whole chromosome to 40 bp, and in. Reads show over the darker stretch; the knob gives the width.</span></li>
+        <li data-pin="6"><span class="n">6</span><span><strong>Screenshot.</strong> Saves the window to Downloads with names covered.</span></li>
+        <li data-pin="7"><span class="n">7</span><span><strong>Health square.</strong> Green when idle, orange while working, red when something failed. Click it for Problems.</span></li>
+        <li data-pin="8"><span class="n">8</span><span><strong>Chromosome bar and ruler.</strong> Click the bar to jump; drag across it or the ruler to zoom to that stretch. The chip names the base at the centre.</span></li>
+        <li data-pin="9"><span class="n">9</span><span><strong>Coverage.</strong> Depth over the view, its scale beside the BAM's name. A column takes base colours where the reads disagree with the reference.</span></li>
+        <li data-pin="10"><span class="n">10</span><span><strong>Reads.</strong> Pink forward, lavender reverse. Here every read carries C where the reference has G.</span></li>
+        <li data-pin="11"><span class="n">11</span><span><strong>Reference and genes.</strong> Bases once zoomed in. Each gene's MANE Select transcript, with its amino acids: P&gt;R here.</span></li>
+        <li data-pin="12"><span class="n">12</span><span><strong>Track names.</strong> Each BAM's name with a button that copies where it is, arrows that move it and × that closes it.</span></li>
+        <li data-pin="13"><span class="n">13</span><span><strong>Rail.</strong> The panels, by three letters. Click one, or press its key.</span></li>
+        <li data-pin="14"><span class="n">14</span><span><strong>Status bar.</strong> Whether the wheel zooms or scrolls, the threads REX reads with, the genome build and the reference in use.</span></li>
+      </ol>
+
+      <h3>The panels</h3>
+      <div class="table-wrap"><table>
+        <tr><th>Rail</th><th>Panel</th><th>Key</th><th>What it holds</th></tr>
+        <tr><td><span class="rail" title="A read under a lens"><svg viewBox="0 0 24 23" fill="none" stroke="currentColor" stroke-width="2.2" aria-hidden="true"><circle cx="10" cy="10" r="7"/><path d="M15.5 15.5L22 22" stroke-linecap="round"/><path d="M6 10h8" stroke-linecap="round"/></svg></span></td><td>Read</td><td><kbd>R</kbd></td><td>The read clicked, its mate and where it aligned in other BAMs</td></tr>
+        <tr><td><span class="rail"><b>F</b>IL</span></td><td>Filter</td><td><kbd>F</kbd></td><td>Which reads show</td></tr>
+        <tr><td><span class="rail"><b>D</b>IS</span></td><td>Display</td><td><kbd>D</kbd></td><td>How they look: rows, colour, bases</td></tr>
+        <tr><td><span class="rail">F<b>U</b>S</span></td><td>Fusions</td><td><kbd>U</kbd></td><td>Isofox fusions, and fusions made up by hand</td></tr>
+        <tr><td><span class="rail">S<b>V</b>s</span></td><td>Structural variants</td><td><kbd>V</kbd></td><td>An SV caller's VCF as a table; grouping reads</td></tr>
+        <tr><td><span class="rail"><b>B</b>ED</span></td><td>Tracks</td><td><kbd>B</kbd></td><td>Any BED, TSV or CSV as a track</td></tr>
+        <tr><td><span class="rail"><b>C</b>OV</span></td><td>Coverage</td><td><kbd>C</kbd></td><td>Depth, base counts, exons, reads per chromosome, sashimi</td></tr>
+        <tr><td><span class="rail"><b>S</b>EL</span></td><td>Selection</td><td><kbd>S</kbd></td><td>The reads picked with <span class="combo"><kbd>⌘</kbd>-click</span></td></tr>
+        <tr><td><span class="rail">RA<b>L</b></span></td><td>Realign</td><td><kbd>L</kbd></td><td>Many reads aligned against references you add</td></tr>
+        <tr><td><span class="rail"><b>E</b>XP</span></td><td>Export</td><td><kbd>E</kbd></td><td>Reads written to a BAM or a TSV</td></tr>
+        <tr><td><span class="rail">⚠</span></td><td>Problems</td><td><kbd>P</kbd></td><td>Warnings and notes, newest first</td></tr>
+        <tr><td><span class="rail">⚙</span></td><td>Settings</td><td><span class="combo"><kbd>⌘</kbd><kbd>,</kbd></span></td><td>Paths, indexes, logins and the interface</td></tr>
+      </table></div>
+    </section>
+
+    <section id="move">
+      <h2><span class="num">03</span>Move around</h2>
+      <p class="lead">Trackpad, mouse or keys. Every move is drawn at once from the reads already read, and the rest follow.</p>
+      <div class="table-wrap"><table>
+        <tr><th>To</th><th>Do</th></tr>
+        <tr><td>Go to a gene or region</td><td>Type it in the box and press Return. <span class="combo"><kbd>⌘</kbd><kbd>L</kbd></span> puts the keyboard there.</td></tr>
+        <tr><td>Pan</td><td>Drag any track, or swipe sideways.</td></tr>
+        <tr><td>Zoom</td><td>Pinch, <span class="combo"><kbd>⌘</kbd><kbd>=</kbd></span> and <span class="combo"><kbd>⌘</kbd><kbd>−</kbd></span>, or the zoom in the toolbar. Each keeps the base under the pointer where it is.</td></tr>
+        <tr><td>Zoom to a stretch</td><td>Drag across the ruler or the chromosome bar.</td></tr>
+        <tr><td>Jump along the chromosome</td><td>Click the chromosome bar.</td></tr>
+        <tr><td>Go back or forward</td><td><span class="combo"><kbd>⌘</kbd><kbd>[</kbd></span> and <span class="combo"><kbd>⌘</kbd><kbd>]</kbd></span>, or the arrows.</td></tr>
+        <tr><td>Stop a slow read</td><td>Escape over the reads, or Stop on its card. The view goes back to the last it showed whole.</td></tr>
+        <tr><td>Read the view again</td><td>View → Reload, <span class="combo"><kbd>⌘</kbd><kbd>R</kbd></span>, when a view is stuck.</td></tr>
+      </table></div>
+      <ul>
+        <li>The box reads a region however it was copied: with commas, a semicolon for the colon, spaces, or <code>chr 17</code>. <code>chr17:7675088+200</code> is 200 bp from that base.</li>
+        <li>Reads show in views up to 150 kb wide. Wider, out to a whole chromosome, the coverage track estimates depth from the index alone, marked ≈.</li>
+        <li>The <strong>Wheel zooms</strong> chip in the status bar sets whether a mouse wheel zooms or scrolls.</li>
+      </ul>
+    </section>
+
+    <section id="picture">
+      <h2><span class="num">04</span>Read the picture</h2>
+      <p class="lead">What a colour, a shade or a mark on a read means. Display, <span class="rail"><b>D</b>IS</span>, changes all of it.</p>
+
+      <figure>
+        <div class="panel-shot"><img class="zoomable" src="img/codon.webp" width="1580" height="1130" alt="Reads at TP53 codon 72, each with C, over the reference and the gene's amino acids" loading="lazy"></div>
+        <figcaption>Every read at TP53 codon 72 carries C, in blue, where GRCh38 has G. Below the reads, the reference bases and the gene's amino acids.</figcaption>
+      </figure>
+
+      <div class="duo">
+        <div>
+          <h3>Colour by</h3>
+          <div class="table-wrap"><table>
+            <tr><th>Colour by</th><th>A read takes</th></tr>
+            <tr><td>Strand</td><td>Its own strand: pink forward, lavender reverse. As REX starts.</td></tr>
+            <tr><td>Fragment strand</td><td>Its fragment's strand, R1's, so both mates match.</td></tr>
+            <tr><td>Insert size</td><td><span class="swatch" style="background:#0000a0"></span>under 150 bp, <span class="swatch" style="background:#d00000"></span>over 1,000 bp, teal for mates on one strand, another chromosome's colour for a mate there. Both limits can be changed.</td></tr>
+            <tr><td>Pair orientation</td><td>A colour each for RL, facing out, RR and LL. FR, facing in, stays grey.</td></tr>
+            <tr><td>Consensus</td><td>Duplex apart from simplex reads, by Redux's UT tag or fgbio's aD and bD.</td></tr>
+            <tr><td>Group</td><td>The group it is in, once reads are grouped.</td></tr>
+            <tr><td>None</td><td>Grey.</td></tr>
+          </table></div>
+          <p>Insert size, pair orientation and consensus come with a key that says what each colour means.</p>
+          <h3>Shade by</h3>
+          <p><strong>Mapping quality</strong>, as REX starts, fades a read as its MAPQ falls, whatever its colour: MAPQ 0 is the palest shade of the read's own colour. Its range is set on a strip of the MAPQs in view. <strong>Mapping quality, low stands out</strong> runs the other way. <strong>None</strong> draws every read solid.</p>
+        </div>
+        <figure>
+          <div class="panel-shot"><img class="zoomable" src="img/display.webp" width="724" height="1344" alt="The Display panel, coloured by insert size, with its key" loading="lazy"></div>
+          <figcaption>Display, coloured by insert size, with its key.</figcaption>
+        </figure>
+      </div>
+
+      <h3>Marks</h3>
+      <div class="table-wrap"><table>
+        <tr><th>Mark</th><th>Means</th></tr>
+        <tr><td>A base in colour</td><td>A mismatch, in its base's colour. A whole column in colour is a base most reads disagree on.</td></tr>
+        <tr><td>Soft clip</td><td>Drawn as the rest of the read, its mismatches coloured. Display → Bases → Clips shows every base, the mismatches or a band.</td></tr>
+        <tr><td>Purple mark</td><td>An insertion. Display → Bases → Insertions → Opened out opens a column for it across every track.</td></tr>
+        <tr><td>Line across the read</td><td>A deletion. A thin line between blocks is a spliced gap.</td></tr>
+        <tr><td>Point at one end</td><td>The way the read faces.</td></tr>
+        <tr><td>Tick or bar on an indel</td><td>Its quality on an Ultima read, blue at Q0 to red at Q40.</td></tr>
+      </table></div>
+      <p>Duplicates and unmapped mates are hidden as REX starts; Filter shows them.</p>
+
+      <h3>Themes</h3>
+      <p>Light, Dark and Matrix colour the whole window, reads too. Settings → Interface, or <span class="combo"><kbd>⇧</kbd><kbd>⌘</kbd><kbd>D</kbd></span> goes round them.</p>
+      <div class="trio">
+        <figure><div class="frame" data-theme="light"><div class="bar"><i></i><i></i><i></i><span></span></div><img class="shot zoomable" src="img/hero-light.webp" width="2560" height="1536" alt="Light theme" loading="lazy"></div><figcaption>Light</figcaption></figure>
+        <figure><div class="frame" data-theme="dark"><div class="bar"><i></i><i></i><i></i><span></span></div><img class="shot zoomable" src="img/hero-dark.webp" width="2560" height="1536" alt="Dark theme" loading="lazy"></div><figcaption>Dark</figcaption></figure>
+        <figure><div class="frame" data-theme="matrix"><div class="bar"><i></i><i></i><i></i><span></span></div><img class="shot zoomable" src="img/hero-matrix.webp" width="2560" height="1536" alt="Matrix theme" loading="lazy"></div><figcaption>Matrix</figcaption></figure>
+      </div>
+    </section>
+
+    <section id="read">
+      <h2><span class="num">05</span>One read up close</h2>
+      <p class="lead">Click a read to open it in the Read pane. Or press <kbd>H</kbd>, and a card follows the pointer instead.</p>
+      <div class="pair">
+        <figure>
+          <div class="panel-shot"><img class="zoomable" src="img/read-pane.webp" width="724" height="1344" alt="The Read pane for a read whose mate is on chr18" loading="lazy"></div>
+          <figcaption>The Read pane. This read's mate is on chr18.</figcaption>
+        </figure>
+        <figure>
+          <div class="panel-shot"><img class="zoomable" src="img/hover.webp" width="800" height="820" alt="Hover's card over a read" loading="lazy"></div>
+          <figcaption>Hover's card, at the pointer.</figcaption>
+        </figure>
+      </div>
+      <h3>The Read pane holds</h3>
+      <ul>
+        <li>MAPQ, strand, R1 or R2, pair orientation such as F1R2, and insert size, large at the top, with the CIGAR under them in its operations' colours.</li>
+        <li>What was clicked: the base and its quality, or an insertion's bases each with its quality, with tp and t0 on an Ultima read.</li>
+        <li>The mate: <strong>Go to Mate</strong>, <strong>Open Mate Beside</strong>, and its supplementary when it has one.</li>
+        <li>Its tags, its flags in words, its other alignments from SA and XA, its sequence and qualities, and its SAM line.</li>
+        <li>With more than one BAM open, a card for each of the others: where the read aligned there, each place a click away, or that it is not in it.</li>
+        <li>Realign, to ask where it belongs: see <a href="#realign">Realign a read</a>.</li>
+      </ul>
+      <div class="note"><p>Every word copies. Drag across lines, double-click a value, triple-click a line, then <span class="combo"><kbd>⌘</kbd><kbd>C</kbd></span>.</p></div>
+    </section>
+
+    <section id="find">
+      <h2><span class="num">06</span>Find and pick reads</h2>
+      <p class="lead">Find one read by name, or collect several by clicking, then sort the rows around them.</p>
+      <div class="table-wrap"><table>
+        <tr><th>To</th><th>Do</th></tr>
+        <tr><td>Find a read</td><td>Paste its name in the read name box and press Return. REX goes to it, pins it to the top with its mate, and follows it to its supplementaries.</td></tr>
+        <tr><td>Pick reads</td><td><span class="combo"><kbd>⌘</kbd>-click</span> each. The Selection panel, <span class="rail"><b>S</b>EL</span>, lists them; <strong>With mates and supplementaries</strong> picks a pair together; <strong>Isolate</strong> greys out the rest.</td></tr>
+        <tr><td>Clear them</td><td>Edit → Clear Selected Reads, <span class="combo"><kbd>⇧</kbd><kbd>⌘</kbd><kbd>K</kbd></span>.</td></tr>
+        <tr><td>Sort the rows</td><td>Right-click a base: <strong>Sort by Base Here</strong>. Display → Rows → Sort by takes start, strand, fragment strand, clip, orientation, junction, base, MAPQ, insert size or any tag. <span class="combo"><kbd>⇧</kbd><kbd>⌘</kbd><kbd>R</kbd></span> sorts again. The reads the line crosses take the top rows in that order, and every other read fills the first row free for it, from the line outwards, so the rows fill from the top wherever there is coverage.</td></tr>
+        <tr><td>Mark a base</td><td>Right-click: <strong>Pin a Line Here</strong> draws a line down every row.</td></tr>
+        <tr><td>Lay bases side by side</td><td>Right-click a read: <strong>Select Bases</strong>, and drag across it. The bases float in a strip; dropped on the reference, each base they do not share is outlined.</td></tr>
+      </table></div>
+      <div class="note"><p>On a BAM on your Mac, a read name is found anywhere in the file, through an index REX builds in the background in its own folder. One over 4 GB waits for a yes in Settings → Read name indexes. On a remote BAM, the search covers the view.</p></div>
+    </section>
+
+    <section id="filter">
+      <h2><span class="num">07</span>Filter and colour</h2>
+      <p class="lead">Filter, <span class="rail"><b>F</b>IL</span>, decides which reads show. Each chip at its top is something hidden now, and its × undoes it.</p>
+      <figure>
+        <div class="frame">
+          <div class="bar"><i></i><i></i><i></i><span>REX</span></div>
+          <img class="shot zoomable" src="img/filter.webp" width="2560" height="1536" alt="Filter with an expression that keeps only clipped and split reads" loading="lazy">
+        </div>
+        <figcaption>The expression <code>sclen &gt; 0 || exists([SA])</code> at the deletion: only clipped and split reads are left, at its two ends.</figcaption>
+      </figure>
+      <div class="table-wrap"><table>
+        <tr><th>Card</th><th>Shows or hides</th></tr>
+        <tr><td>Kinds of read</td><td>Duplicates, secondary, supplementary, unmapped mates, clipped, split and mate elsewhere: each <strong>Show</strong>, <strong>Hide</strong> or <strong>Only</strong>, with its count in view.</td></tr>
+        <tr><td>Mapping quality</td><td>A MAPQ at least, on a slider to 60 or typed to 255.</td></tr>
+        <tr><td>Size</td><td>An insert size and a read length, at least and at most.</td></tr>
+        <tr><td>Bases</td><td>A motif in IUPAC letters, anywhere in the read, at its start or at its end.</td></tr>
+        <tr><td>Expression</td><td>Anything <code>samtools view -e</code> takes, written the same way.</td></tr>
+        <tr><td>Thin</td><td>Downsample, off until chosen. It keeps the same reads each time, marks every thinned stretch, and coverage still counts every read.</td></tr>
+      </table></div>
+      <h3>Expressions</h3>
+      <pre><code>sclen &gt; 0 || exists([SA])     <span class="c"># clipped or split</span>
+!flag.proper_pair             <span class="c"># pairs that are not proper</span>
+[NM] &gt;= 3 &amp;&amp; !flag.dup        <span class="c"># three or more edits, no duplicates</span>
+mapq &lt; 20                     <span class="c"># placed with little certainty</span></code></pre>
+      <p>The (i) beside Expression lists every word it knows, and the tags the reads in view carry. An expression REX cannot read hides nothing and says why.</p>
+      <h3>Colour rules</h3>
+      <p>Display → Colour → <strong>Add Rule</strong> colours the reads an expression picks: <code>[NM] &gt;= 3</code> in orange, say. The colour can be worked out too: <code>heat(scale([NM], 0, 8))</code> shades reads by NM.</p>
+      <div class="note"><p>Filters and the look hold for every tab, and a new tab keeps them.</p></div>
+    </section>
+
+    <section id="compare">
+      <h2><span class="num">08</span>Compare BAMs</h2>
+      <p class="lead">Open several BAMs to stack them on one locus, local and remote together.</p>
+      <ul>
+        <li>Each BAM brings its coverage and reads tracks. Its × closes it.</li>
+        <li>The Read pane gives a card for each other BAM open: every alignment of the clicked read there, or that it is not in it. A BAM on your Mac is searched whole; a remote one, over the view.</li>
+      </ul>
+      <h3>Split</h3>
+      <p>Split, in the toolbar or View → Split, puts a second view beside the first, each with its own locus and zoom. <strong>Open Mate Beside</strong> in the Read pane does it for a read's mate. An SV or a fusion with its ends far apart opens across it.</p>
+      <figure>
+        <div class="frame">
+          <div class="bar"><i></i><i></i><i></i><span>REX</span></div>
+          <img class="shot zoomable" src="img/split.webp" width="2560" height="1536" alt="A read on chr1 and its mate on chr18 in a split view" loading="lazy">
+        </div>
+        <figcaption>Open Mate Beside: the read on chr1, its mate on chr18.</figcaption>
+      </figure>
+      <h3>Tabs</h3>
+      <p>Up to nine tabs in one window. <span class="combo"><kbd>⌘</kbd><kbd>T</kbd></span> opens one, <span class="combo"><kbd>⌥</kbd><kbd>1</kbd></span> to <span class="combo"><kbd>⌥</kbd><kbd>9</kbd></span> go to one, <span class="combo"><kbd>⌘</kbd><kbd>W</kbd></span> closes one. Each has its own BAMs, locus and genome build, so GRCh37 and GRCh38 BAMs can be open at once.</p>
+      <figure>
+        <div class="panel-shot"><img class="zoomable" src="img/tabs.webp" width="2560" height="560" alt="Two tabs in REX" loading="lazy"></div>
+        <figcaption>Two tabs, each at its own locus.</figcaption>
+      </figure>
+      <div class="note"><p>A BAM written over while open keeps the reads it had, named with when it changed. Open it again and the new file opens as a track of its own.</p></div>
+    </section>
+
+    <section id="realign">
+      <h2><span class="num">09</span>Realign a read</h2>
+      <p class="lead">Ask where a read belongs, on your Mac. REX runs bwa against the pipeline's own genome, downloaded once.</p>
+      <div class="duo">
+        <div>
+          <ol>
+            <li>Click a read, and find <strong>Realign</strong> in the Read pane.</li>
+            <li>The first time, <strong>Download</strong> the index for the BAM's build: 7.7 GB for GRCh38, 7.6 GB for GRCh37. It goes in REX's own folder.</li>
+            <li>Pick the <strong>Sequence</strong>: Full read, Aligned bases, Left clip or Right clip.</li>
+            <li>Set <strong>Min score</strong>, bwa's <code>-T</code>: 20 unless changed. An exact 20 bp clip is placed; one with a mismatch needs about 15.</li>
+            <li>Tick <strong>Use mate</strong> to align the full read with its mate as a pair, so a place at the expected distance scores higher. The insert size comes from the pairs in view.</li>
+            <li><strong>Run bwa</strong>. Each place it fits is listed as BLAT lists them.</li>
+          </ol>
+          <h3>BWA and BWA + TARS</h3>
+          <p>Two buttons in the Read pane run a read and its mate through Hartwig's pipelines. <strong>BWA</strong> aligns them as the DNA pipeline does. <strong>BWA + TARS</strong> runs bwa-mem2 then TARS against the RNA pipeline's genome with transcripts, about 24 GB, from the pipeline resources' DVC buckets named in Settings → Google Cloud, with your gcloud login; it needs samtools and Java. Its dialog runs again with <code>-T</code> and <code>-h</code> changed.</p>
+          <h3>Many reads</h3>
+          <p>The Realign panel, <span class="rail">RA<b>L</b></span>, aligns the reads in view or those picked against references you add, with bwa-mem2, bwa or minimap2, chosen in Settings. <strong>Colour by Realignment verdict</strong> then shows where each landed.</p>
+        </div>
+        <figure>
+          <div class="panel-shot"><img class="zoomable" src="img/realign.webp" width="724" height="1344" alt="The Realign card in the Read pane" loading="lazy"></div>
+          <figcaption>Realign, before the GRCh38 index is downloaded.</figcaption>
+        </figure>
+      </div>
+      <div class="note"><p>Settings → Pipeline indexes shows each index with its size, and downloads, stops or deletes it.</p></div>
+    </section>
+
+    <section id="svs">
+      <h2><span class="num">10</span>SVs and fusions</h2>
+      <p class="lead">Open an SV caller's VCF, from Esvee, GRIDSS or Manta, to see its calls as a track and a table.</p>
+      <figure>
+        <div class="frame">
+          <div class="bar"><i></i><i></i><i></i><span>REX</span></div>
+          <img class="shot zoomable" src="img/svs.webp" width="2560" height="1536" alt="Esvee calls on HG002 in the SV panel and track" loading="lazy">
+        </div>
+        <figcaption>Esvee's calls on HG002, with the deletion open: its card in the panel and the events in the track below.</figcaption>
+      </figure>
+      <ul>
+        <li>File → Open Track, <span class="combo"><kbd>⌥</kbd><kbd>⌘</kbd><kbd>O</kbd></span>, the VCF. Its breakends are joined into events.</li>
+        <li>The SV panel, <span class="rail">S<b>V</b>s</span>, lists them. A row opens one; <strong>Group</strong> sorts its reads by junction, clips, strand or orientation.</li>
+        <li>A click on an event in the track gives its card: both ends, ID, length, homology, inserted bases, support, CIPOS, CIEND and every INFO field. <strong>Open</strong> shows both ends, across the split when they are far apart.</li>
+        <li>The Fusions panel, <span class="rail">F<b>U</b>S</span>, reads an Isofox <code>fusions.tsv</code> or <code>pass_fusions.tsv</code> into a table that sorts and filters. A fusion opens across the split. <strong>New</strong> makes one up from two breakends, and each BAM says how many fragments have a read at both.</li>
+      </ul>
+    </section>
+
+    <section id="tracks">
+      <h2><span class="num">11</span>Genes, tracks and coverage</h2>
+      <p class="lead">Genes come with REX. Add your own tracks, and count what the reads say.</p>
+      <div class="duo">
+        <div>
+          <h3>Genes</h3>
+          <p>Ensembl's genes for GRCh37 and GRCh38: each gene's MANE Select transcript, else its canonical one, with its MANE Plus Clinical one below. Driver genes are marked. A click on a gene opens its card: IDs, cytoband and exons, and where you clicked, exon or intron, with its c. and p. positions, codon and amino acid. Right-click → <strong>Expand VDJ Genes</strong> adds IMGT's IG and TR genes.</p>
+          <h3>Tracks</h3>
+          <p>The Tracks panel, <span class="rail"><b>B</b>ED</span>, lays out any BED, TSV or CSV of places on the genome as a track, by picking its columns. A VCF opens as a track of positions, types and filters. Tracks, a FASTA and fusions open without a BAM too.</p>
+          <h3>Coverage</h3>
+          <p>The Coverage panel, <span class="rail"><b>C</b>OV</span>, gives depth over the view and over the gene in view, the share of bases at 1×, 10×, 20× and 30×, each base called at the pointer, forward and reverse apart, and each exon's depth. Its chart counts mapped reads per chromosome from the index alone, and a sashimi plot draws the spliced reads in view.</p>
+        </div>
+        <figure>
+          <div class="panel-shot"><img class="zoomable" src="img/coverage.webp" width="724" height="1344" alt="The Coverage panel at TP53" loading="lazy"></div>
+          <figcaption>Coverage at TP53: the view, the gene, the base at the pointer and each exon.</figcaption>
+        </figure>
+      </div>
+    </section>
+
+    <section id="export">
+      <h2><span class="num">12</span>Export and slice</h2>
+      <p class="lead">Write reads out, cut a region from a BAM, or take a screenshot.</p>
+      <div class="table-wrap"><table>
+        <tr><th>To</th><th>Do</th></tr>
+        <tr><td>Export reads</td><td>The Export panel, <span class="rail"><b>E</b>XP</span> or <span class="combo"><kbd>⇧</kbd><kbd>⌘</kbd><kbd>E</kbd></span>, writes a BAM with its index, or a TSV: the reads in view, those <span class="combo"><kbd>⌘</kbd>-click</span>ed, or a list of names, with their mates and supplementaries if asked. The samtools command that does the same is a click away.</td></tr>
+        <tr><td>Slice a BAM</td><td>File → Slice a BAM cuts regions out of a BAM, on your Mac or in a bucket, into a new BAM with its index, mates and supplementaries included.</td></tr>
+        <tr><td>Take a screenshot</td><td>The camera in the toolbar saves the window to Downloads with sample names, paths and read names covered as best REX can, so look before sharing. <span class="combo"><kbd>⌥</kbd>-click</span> it, or right-click, for one uncovered.</td></tr>
+      </table></div>
+      <div class="note"><p>A CRAM's reads export as BAM, which travels without its reference. Nothing REX writes can land on a BAM, a CRAM or an index.</p></div>
+    </section>
+
+    <section id="sessions">
+      <h2><span class="num">13</span>Sessions</h2>
+      <p class="lead">Save every tab and open it again later, here or on another Mac.</p>
+      <ul>
+        <li>File → Save Session, <span class="combo"><kbd>⌘</kbd><kbd>S</kbd></span>, keeps every tab: its files, place, split, tracks, filters, colours, selection and the read open.</li>
+        <li>The file is an IGV session, <code>.xml</code>, with REX's part inside it, so IGV opens it too.</li>
+        <li>File → Open Session, or Open Recent Session. <strong>Reopen Last Session</strong> brings back the tabs as REX last quit.</li>
+        <li>IGV's own sessions open as a tab: a desktop <code>.xml</code> from any version, or IGV-Web's <code>.json</code>.</li>
+        <li>A file no longer where it was is looked for beside the session. Signed URLs are left out.</li>
+      </ul>
+    </section>
+
+    <section id="cli">
+      <h2><span class="num">14</span>Command line</h2>
+      <p class="lead"><code>REX view</code> opens BAMs at a place from Terminal or a script. It starts REX if needed, and returns at once.</p>
+      <pre><code>REX=/Applications/REX.app/Contents/MacOS/REX
+$REX view tumour.bam normal.bam chr17:7,668,000-7,688,000
+$REX view tumour.bam chr17:7675088 --sort base --shade-by mapq --mapq 1
+$REX view tumour.bam TP53 --rule "mapq &lt; 20 | orange" --group clips
+$REX view -g hg38 -l chr17:7675038-7675138 -i tumour.bai tumour.bam   <span class="c"># as igv.sh</span>
+$REX view --help</code></pre>
+      <ul>
+        <li>The BAMs open in a tab of their own. A tab already showing just those BAMs goes to the place instead.</li>
+        <li><code>--sort</code>, <code>--line</code>, <code>--group</code>, <code>--colour-by</code>, <code>--shade-by</code>, <code>--mapq</code>, <code>--rule</code>, <code>--duplicates</code> and <code>--pairs</code> each change only what they name, in every tab.</li>
+        <li>igv.sh's <code>-l</code>, <code>-i</code> and <code>-g</code> work as they are.</li>
+        <li>A signed URL is refused: its signature is a credential.</li>
+      </ul>
+      <h3>A terminal in REX</h3>
+      <p>File → Open Terminal, or press <kbd>⇧</kbd> twice, opens a terminal along the bottom of the window. The first time, it asks which folder to start in.</p>
+    </section>
+
+    <section id="settings">
+      <h2><span class="num">15</span>Settings</h2>
+      <p class="lead">REX → Settings, <span class="combo"><kbd>⌘</kbd><kbd>,</kbd></span>, or the gear on the rail.</p>
+      <div class="table-wrap"><table>
+        <tr><th>Card</th><th>Sets</th></tr>
+        <tr><td>Paths</td><td>The reference for each build, the genes, the driver panel and a resource root.</td></tr>
+        <tr><td>Pipeline indexes</td><td>The indexes Realign uses: download, stop or delete each.</td></tr>
+        <tr><td>Realign panel aligner</td><td>The aligner the Realign panel runs, with its settings.</td></tr>
+        <tr><td>Realign panel indexes</td><td>Where that aligner finds an index of each reference.</td></tr>
+        <tr><td>Google Cloud</td><td>Which gcloud REX uses, if it is not where REX looks; the project requester-pays buckets bill, else gcloud's own; the DVC buckets BWA + TARS downloads from.</td></tr>
+        <tr><td>AWS</td><td>The profile and endpoint <code>s3://</code> is read with.</td></tr>
+        <tr><td>Read name indexes</td><td>How much room they take, the yes for a big one, and Delete.</td></tr>
+        <tr><td>Interface</td><td>The theme, and the size: 100%, 115% or 130%.</td></tr>
+        <tr><td>Coordinates</td><td>Positions counted from 1, or from 0.</td></tr>
+        <tr><td>Region box</td><td>Whether a paste replaces what the box holds.</td></tr>
+        <tr><td>Base quality</td><td>The quality below which a base counts as low.</td></tr>
+        <tr><td>Updates</td><td>Looks for a newer release on GitHub when you ask.</td></tr>
+      </table></div>
+      <p><strong>Keybindings</strong>, in the REX menu after Settings, gives any command another key, or none, and turns the single keys off.</p>
+    </section>
+
+    <section id="keys">
+      <h2><span class="num">16</span>Keys</h2>
+      <p class="lead">These are the keys as REX comes. Keybindings changes any of them.</p>
+      <div class="keys">
+        <div class="keycard">
+          <h3>Files</h3>
+          <dl>
+            <dt><span class="combo"><kbd>⌘</kbd><kbd>O</kbd></span></dt><dd>Open BAM or CRAM</dd>
+            <dt><span class="combo"><kbd>⌥</kbd><kbd>⌘</kbd><kbd>O</kbd></span></dt><dd>Open Track</dd>
+            <dt><span class="combo"><kbd>⇧</kbd><kbd>⌘</kbd><kbd>O</kbd></span></dt><dd>Open URL</dd>
+            <dt><span class="combo"><kbd>⇧</kbd><kbd>⌘</kbd><kbd>G</kbd></span></dt><dd>Load Genome</dd>
+            <dt><span class="combo"><kbd>⇧</kbd><kbd>⌘</kbd><kbd>E</kbd></span></dt><dd>Export Reads</dd>
+            <dt><span class="combo"><kbd>⌘</kbd><kbd>S</kbd></span></dt><dd>Save Session</dd>
+            <dt><span class="combo"><kbd>⇧</kbd><kbd>⌘</kbd><kbd>S</kbd></span></dt><dd>Save Session As</dd>
+          </dl>
+        </div>
+        <div class="keycard">
+          <h3>Move</h3>
+          <dl>
+            <dt><span class="combo"><kbd>⌘</kbd><kbd>L</kbd></span></dt><dd>Go to Region</dd>
+            <dt><span class="combo"><kbd>⌘</kbd><kbd>[</kbd></span></dt><dd>Back</dd>
+            <dt><span class="combo"><kbd>⌘</kbd><kbd>]</kbd></span></dt><dd>Forward</dd>
+            <dt><span class="combo"><kbd>⌘</kbd><kbd>=</kbd></span></dt><dd>Zoom In</dd>
+            <dt><span class="combo"><kbd>⌘</kbd><kbd>−</kbd></span></dt><dd>Zoom Out</dd>
+            <dt><span class="combo"><kbd>⌘</kbd><kbd>R</kbd></span></dt><dd>Reload</dd>
+            <dt><kbd>esc</kbd></dt><dd>Stop a slow read</dd>
+          </dl>
+        </div>
+        <div class="keycard">
+          <h3>Tabs and reads</h3>
+          <dl>
+            <dt><span class="combo"><kbd>⌘</kbd><kbd>T</kbd></span></dt><dd>New Tab</dd>
+            <dt><span class="combo"><kbd>⌥</kbd><kbd>1</kbd></span>…<kbd>9</kbd></dt><dd>Go to that tab</dd>
+            <dt><span class="combo"><kbd>⌘</kbd><kbd>W</kbd></span></dt><dd>Close Tab</dd>
+            <dt><span class="combo"><kbd>⇧</kbd><kbd>⌘</kbd><kbd>W</kbd></span></dt><dd>Close Window</dd>
+            <dt><span class="combo"><kbd>⇧</kbd><kbd>⌘</kbd><kbd>K</kbd></span></dt><dd>Clear Selected Reads</dd>
+            <dt><span class="combo"><kbd>⇧</kbd><kbd>⌘</kbd><kbd>R</kbd></span></dt><dd>Sort Again</dd>
+            <dt><span class="combo"><kbd>⇧</kbd><kbd>⌘</kbd><kbd>D</kbd></span></dt><dd>Next Theme</dd>
+          </dl>
+        </div>
+        <div class="keycard">
+          <h3>Single keys</h3>
+          <dl>
+            <dt><kbd>R</kbd></dt><dd>Read</dd>
+            <dt><kbd>F</kbd></dt><dd>Filter</dd>
+            <dt><kbd>D</kbd></dt><dd>Display</dd>
+            <dt><kbd>U</kbd></dt><dd>Fusions</dd>
+            <dt><kbd>V</kbd></dt><dd>Structural variants</dd>
+            <dt><kbd>B</kbd></dt><dd>Tracks</dd>
+            <dt><kbd>C</kbd></dt><dd>Coverage</dd>
+          </dl>
+        </div>
+        <div class="keycard">
+          <h3>More single keys</h3>
+          <dl>
+            <dt><kbd>S</kbd></dt><dd>Selection</dd>
+            <dt><kbd>L</kbd></dt><dd>Realign</dd>
+            <dt><kbd>E</kbd></dt><dd>Export</dd>
+            <dt><kbd>P</kbd></dt><dd>Problems</dd>
+            <dt><kbd>H</kbd></dt><dd>Hover on or off</dd>
+          </dl>
+        </div>
+        <div class="keycard">
+          <h3>Always</h3>
+          <dl>
+            <dt><kbd>esc</kbd></dt><dd>Leave a text box</dd>
+            <dt><kbd>⇧</kbd> <kbd>⇧</kbd></dt><dd>Open or hide the terminal</dd>
+            <dt><span class="combo"><kbd>⌘</kbd>-click</span></dt><dd>Pick a read</dd>
+          </dl>
+        </div>
+      </div>
+      <p>A single key opens its panel, or closes it, only while the reads have the keyboard: never while you type in a box, the terminal or a sheet.</p>
+      <figure>
+        <div class="panel-shot" style="max-width:640px;margin:0 auto"><img class="zoomable" src="img/keybindings.webp" width="1680" height="1380" alt="The Keybindings window" loading="lazy"></div>
+        <figcaption>Keybindings, from the REX menu.</figcaption>
+      </figure>
+    </section>
+
+    <section id="privacy">
+      <h2><span class="num">17</span>Privacy and limits</h2>
+      <p class="lead">What REX never does, and what it does not do yet.</p>
+      <h3>Never</h3>
+      <ul>
+        <li>REX never writes to a BAM, a CRAM or an index, and puts nothing beside one. Read name indexes go in <code>~/Library/Application Support/REX/Name Indexes</code>.</li>
+        <li>No telemetry. REX goes online only for files you open, and for GitHub when you ask for an update.</li>
+        <li><code>gs://</code> is read with your own gcloud login and <code>s3://</code> with your AWS profile. Tokens are never logged or saved.</li>
+        <li>A signed URL is never saved or logged, and shows as host and file name only.</li>
+        <li>No read names, sample IDs or loci go in REX's log.</li>
+      </ul>
+      <h3>Limits</h3>
+      <ul>
+        <li>Human GRCh37 and GRCh38 only, one build to a tab.</li>
+        <li>No BigWig, BigBed or TDF tracks.</li>
+        <li>A VCF gives positions, types, filters and SV events; no genotypes.</li>
+        <li>A remote BAM is read by region, so a read name search covers the view.</li>
+        <li>No karyotype view.</li>
+      </ul>
+    </section>
+
+  </main>
+</div>
+
+<footer>
+  <p>REX is free software under the GNU General Public License v3.0.</p>
+  <p>Every picture here is REX's own window, on GIAB HG002, public benchmark data. Updated 10 December 2026.</p>
+</footer>
+
+<div class="lightbox" hidden><img alt=""></div>
+
+<script>
+(() => {
+  // Reads behind the title: rows of forward and reverse reads, and one column
+  // where every read carries another base.
+  const field = document.querySelector('.hero-reads');
+  if (field) {
+    let seed = 2026;
+    const rand = () => (seed = (seed * 16807) % 2147483647) / 2147483647;
+    const column = 1010, height = 9, tip = 5;
+    let shapes = '';
+    for (let row = 0; row < 30; row++) {
+      const y = row * 15 + 6;
+      let x = -rand() * 140;
+      while (x < 1600) {
+        const length = 92 + rand() * 58;
+        const forward = rand() < 0.5;
+        const points = forward
+          ? `${x},${y} ${x + length - tip},${y} ${x + length},${y + height / 2} ${x + length - tip},${y + height} ${x},${y + height}`
+          : `${x + tip},${y} ${x + length},${y} ${x + length},${y + height} ${x + tip},${y + height} ${x},${y + height / 2}`;
+        shapes += `<polygon class="${forward ? 'f' : 'r'}" points="${points}"/>`;
+        if (x < column && x + length > column + 7) shapes += `<rect class="m" x="${column}" y="${y}" width="7" height="${height}"/>`;
+        x += length + 5 + rand() * 34;
+      }
+    }
+    field.innerHTML = shapes;
+  }
+
+  // The showcase's theme switch, starting in the page's own appearance.
+  const showcase = document.querySelector('.showcase');
+  const pick = theme => {
+    showcase.querySelectorAll('.themes button').forEach(b => b.setAttribute('aria-pressed', String(b.dataset.theme === theme)));
+    showcase.querySelectorAll('.stack img').forEach(img => img.classList.toggle('on', img.dataset.theme === theme));
+    showcase.querySelector('.frame').dataset.theme = theme;
+  };
+  showcase.querySelectorAll('.themes button').forEach(b => b.addEventListener('click', () => pick(b.dataset.theme)));
+  if (matchMedia('(prefers-color-scheme: dark)').matches) pick('dark');
+
+  // Numbers on the window and their lines light up together.
+  document.querySelectorAll('[data-pin]').forEach(el => {
+    const all = document.querySelectorAll(`[data-pin="${el.dataset.pin}"]`);
+    el.addEventListener('mouseenter', () => all.forEach(x => x.classList.add('on')));
+    el.addEventListener('mouseleave', () => all.forEach(x => x.classList.remove('on')));
+  });
+
+  // Any picture opens full size.
+  const box = document.querySelector('.lightbox');
+  const big = box.querySelector('img');
+  document.querySelectorAll('.zoomable').forEach(img => img.addEventListener('click', () => {
+    big.src = img.currentSrc || img.src;
+    big.alt = img.alt;
+    box.hidden = false;
+  }));
+  box.addEventListener('click', () => { box.hidden = true; });
+
+  // Copy on every block of code.
+  document.querySelectorAll('pre').forEach(pre => {
+    const button = document.createElement('button');
+    button.type = 'button';
+    button.className = 'copy';
+    button.textContent = 'Copy';
+    button.addEventListener('click', async () => {
+      const text = pre.querySelector('code').innerText;
+      try {
+        await navigator.clipboard.writeText(text);
+      } catch {
+        const area = Object.assign(document.createElement('textarea'), { value: text });
+        document.body.append(area);
+        area.select();
+        document.execCommand('copy');
+        area.remove();
+      }
+      button.textContent = 'Copied';
+      setTimeout(() => { button.textContent = 'Copy'; }, 1400);
+    });
+    pre.append(button);
+  });
+
+  // Contents follow the reading.
+  const sections = [...document.querySelectorAll('main > section')];
+  const links = new Map([...document.querySelectorAll('.toc a')].map(a => [a.hash.slice(1), a]));
+  const spy = new IntersectionObserver(entries => {
+    entries.forEach(entry => {
+      if (!entry.isIntersecting) return;
+      links.forEach(a => a.classList.remove('active'));
+      links.get(entry.target.id)?.classList.add('active');
+    });
+  }, { rootMargin: '-40% 0px -55% 0px' });
+  sections.forEach(s => spy.observe(s));
+
+  // Search: sections without the words step aside, and the words are marked.
+  const input = document.getElementById('q');
+  const found = document.querySelector('.search .found');
+  const unmark = root => {
+    root.querySelectorAll('mark.hit').forEach(m => m.replaceWith(m.textContent));
+    root.normalize();
+  };
+  const mark = (root, term) => {
+    const walker = document.createTreeWalker(root, NodeFilter.SHOW_TEXT, {
+      acceptNode: n => n.parentElement.closest('button, .pin, .n, svg') ? NodeFilter.FILTER_REJECT : NodeFilter.FILTER_ACCEPT,
+    });
+    const nodes = [];
+    while (walker.nextNode()) nodes.push(walker.currentNode);
+    const lower = term.toLowerCase();
+    nodes.forEach(node => {
+      const text = node.nodeValue;
+      let at = text.toLowerCase().indexOf(lower);
+      if (at < 0) return;
+      const pieces = document.createDocumentFragment();
+      let from = 0;
+      while (at >= 0) {
+        pieces.append(text.slice(from, at));
+        const hit = document.createElement('mark');
+        hit.className = 'hit';
+        hit.textContent = text.slice(at, at + term.length);
+        pieces.append(hit);
+        from = at + term.length;
+        at = text.toLowerCase().indexOf(lower, from);
+      }
+      pieces.append(text.slice(from));
+      node.replaceWith(pieces);
+    });
+  };
+  input.addEventListener('input', () => {
+    const term = input.value.trim();
+    let shown = 0;
+    sections.forEach(section => {
+      unmark(section);
+      const hit = !term || section.textContent.toLowerCase().includes(term.toLowerCase());
+      section.hidden = !hit;
+      links.get(section.id)?.classList.toggle('dim', !hit);
+      if (hit) shown++;
+      if (hit && term.length > 1) mark(section, term);
+    });
+    found.textContent = term ? (shown ? `${shown} found` : 'none') : '';
+    if (term && window.scrollY < document.querySelector('.layout').offsetTop - 60) {
+      document.querySelector('.layout').scrollIntoView();
+    }
+  });
+
+  document.addEventListener('keydown', event => {
+    const typing = /^(input|textarea)$/i.test(document.activeElement.tagName);
+    if ((event.key === '/' && !typing) || (event.key.toLowerCase() === 'k' && (event.metaKey || event.ctrlKey))) {
+      event.preventDefault();
+      input.focus();
+      input.select();
+    } else if (event.key === 'Escape') {
+      if (!box.hidden) {
+        box.hidden = true;
+      } else if (document.activeElement === input) {
+        input.value = '';
+        input.dispatchEvent(new Event('input'));
+        input.blur();
+      }
+    }
+  });
+})();
+</script>
+</body>
+</html>

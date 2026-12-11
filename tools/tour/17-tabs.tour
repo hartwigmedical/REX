@@ -1,0 +1,18 @@
+# Tabs open and close without taking REX down: a new tab closed at once by its own X, as the tester did, a tab
+# closed in front of the one shown, and REX stays one window throughout.
+size 1100 720
+open test_data/bench/aligner_a.bam
+goto chr7:55,099,900-55,100,700
+tab new
+realclick closeTab:2
+state
+tab new
+tab new
+tab 3
+tab close 1
+state
+tab new
+open test_data/bench/aligner_b.bam
+tab close 1
+state
+frame 1

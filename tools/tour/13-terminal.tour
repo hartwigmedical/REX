@@ -1,0 +1,34 @@
+# One terminal for the whole app, along the bottom of the window: File, Open Terminal or Shift pressed twice opens it,
+# in the folder chosen the first time, and Shift pressed twice again hides it. Hiding it keeps the shell; ending the
+# shell hides it, and the next starts there.
+size 1100 700
+menu File
+terminal ask
+set terminalfolder tools
+key shift
+terminal check
+key shift 2
+terminal check tools
+terminal focused
+terminal type pwd
+terminal shows tools
+terminal type cd tour
+terminal check tools/tour
+terminal close
+terminal check tools/tour
+tab new
+key shift 2
+terminal check tools/tour
+terminal focused
+terminal open
+terminal check tools/tour
+key shift 2
+terminal hidden
+terminal check tools/tour
+key shift 2
+terminal focused
+terminal type exit
+terminal gone
+key shift 2
+terminal check tools
+terminal focused

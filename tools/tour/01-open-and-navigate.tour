@@ -1,0 +1,20 @@
+# A fresh BAM opens on its first mapped read, then the one box takes a gene
+# name or a region.
+size 1440 900
+caption Open a BAM with ⌘O. It lands on the first read, not an empty chromosome start
+point open
+click
+open test_data/HG002_SV_V38.redux.bam
+frame 2.6
+caption One box takes a gene name…
+point field:Gene or region
+click
+type locus TP53
+enter
+frame 2.4
+caption …or a region, however it was copied
+point field:Gene or region
+click
+type locus chr17:7,675,050-7,675,250
+enter
+frame 2.6

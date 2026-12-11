@@ -1,0 +1,12 @@
+# A BAM row's X closes the BAM, both its rows, and the read it had open in the Read pane; option-click takes one row.
+size 1100 720
+open test_data/bench/aligner_a.bam
+open test_data/bench/aligner_b.bam
+goto chr7:55,099,900-55,100,700
+inspect READ00000020
+state
+removetrack 1
+state
+open test_data/bench/aligner_b.bam
+removetrack 1 row
+state

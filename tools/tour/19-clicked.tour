@@ -1,0 +1,10 @@
+# The Read pane says what was clicked: the base and its quality, or each inserted base with its quality, and on an
+# Ultima read its tp and t0 too. Needs ultima.bam from synthbam.py's ultima scenario.
+size 1100 720
+open test_data/bench/ultima.bam
+goto chr17:7,673,040-7,673,110
+inspect READ00000000 at 7,673,010
+state
+inspect READ00000000 after 7,673,070
+state
+frame 1

@@ -85,25 +85,64 @@ private func program(_ relative: String, under folder: URL, body: String = "exit
     #expect(CloudStorage.host(of: "gs://bucket/sample.bam") == "bucket.storage-download.googleapis.com")
 }
 
-/// A requester-pays bucket's project, the one chosen in Settings or else
-/// gcloud's own, rides on each path htslib opens; other buckets' paths do not
-/// change. A project chosen later bills the buckets in use at once.
-@Test func aRequesterPaysBucketIsBilledToTheChosenProject() async {
-    RequesterPays.bill("billed-test-bucket", to: "first-test-project")
-    #expect(RequesterPays.buckets.contains("billed-test-bucket"))
-    #expect(RequesterPays.billed("gs://billed-test-bucket/CLAUDETESTSAMPLE1.cram")
-            == "gs://billed-test-bucket/CLAUDETESTSAMPLE1.cram?userProject=first-test-project")
-    #expect(RequesterPays.billed("gs://billed-test-bucket/CLAUDETESTSAMPLE1.cram.crai")
-            == "gs://billed-test-bucket/CLAUDETESTSAMPLE1.cram.crai?userProject=first-test-project")
-    #expect(RequesterPays.billed("gs://other-bucket/CLAUDETESTSAMPLE1.cram") == "gs://other-bucket/CLAUDETESTSAMPLE1.cram")
-    #expect(RequesterPays.billed("https://billed-test-bucket.storage.googleapis.com/CLAUDETESTSAMPLE1.cram")
-            == "https://billed-test-bucket.storage.googleapis.com/CLAUDETESTSAMPLE1.cram")
-    #expect(RequesterPays.bucket(of: "gs://billed-test-bucket") == "billed-test-bucket")
-    #expect(RequesterPays.bucket(of: "gs://") == nil)
+/// Requester-pays billing is one state for the whole app, so its tests run one
+/// at a time.
+@Suite(.serialized)
+struct RequesterPaysBilling {
+    /// A requester-pays bucket's project, the one chosen in Settings or else
+    /// gcloud's own, rides on each path htslib opens; other buckets' paths do
+    /// not change. A project chosen later bills the buckets in use at once.
+    @Test func aRequesterPaysBucketIsBilledToTheChosenProject() async {
+        RequesterPays.bill("billed-test-bucket", to: "first-test-project")
+        #expect(RequesterPays.buckets.contains("billed-test-bucket"))
+        #expect(RequesterPays.billed("gs://billed-test-bucket/CLAUDETESTSAMPLE1.cram")
+                == "gs://billed-test-bucket/CLAUDETESTSAMPLE1.cram?userProject=first-test-project")
+        #expect(RequesterPays.billed("gs://billed-test-bucket/CLAUDETESTSAMPLE1.cram.crai")
+                == "gs://billed-test-bucket/CLAUDETESTSAMPLE1.cram.crai?userProject=first-test-project")
+        #expect(RequesterPays.billed("gs://other-bucket/CLAUDETESTSAMPLE1.cram") == "gs://other-bucket/CLAUDETESTSAMPLE1.cram")
+        #expect(RequesterPays.billed("https://billed-test-bucket.storage.googleapis.com/CLAUDETESTSAMPLE1.cram")
+                == "https://billed-test-bucket.storage.googleapis.com/CLAUDETESTSAMPLE1.cram")
+        #expect(RequesterPays.bucket(of: "gs://billed-test-bucket") == "billed-test-bucket")
+        #expect(RequesterPays.bucket(of: "gs://") == nil)
 
-    await CloudStorage.shared.rebill(choosing: " second-test-project ")
-    #expect(RequesterPays.billed("gs://billed-test-bucket/CLAUDETESTSAMPLE1.cram")
-            == "gs://billed-test-bucket/CLAUDETESTSAMPLE1.cram?userProject=second-test-project")
+        await CloudStorage.shared.rebill(choosing: " second-test-project ")
+        #expect(RequesterPays.billed("gs://billed-test-bucket/CLAUDETESTSAMPLE1.cram")
+                == "gs://billed-test-bucket/CLAUDETESTSAMPLE1.cram?userProject=second-test-project")
+    }
+
+    /// A requester-pays bucket opened with no project to bill, none chosen in
+    /// Settings and none in gcloud, is asked about again at its next open, so
+    /// a project chosen meanwhile bills it without a restart.
+    @Test func aRequesterPaysBucketOpenedWithNoProjectIsBilledOnceOneIsChosen() async throws {
+        let folder = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: folder) }
+        // gcloud as for a requester-pays bucket, with no project of its own;
+        // a listing prints the arguments it was given.
+        let gcloud = try program("gcloud", under: folder, body: """
+            case "$1 $2" in
+            "storage buckets") echo "ERROR: HTTPError 400: Bucket is a requester pays bucket but no user project provided." >&2; exit 1 ;;
+            "storage ls") printf '%s\\n' "$@" ;;
+            esac
+            exit 0
+
+            """)
+        let chosen = Realigner.chosenExecutables.withLock { $0["gcloud"] }
+        Realigner.chosenExecutables.withLock { $0["gcloud"] = gcloud.path }
+        defer {
+            Realigner.chosenExecutables.withLock { $0["gcloud"] = chosen }
+            CloudStorage.chosenBillingProject.withLock { $0 = "" }
+        }
+
+        CloudStorage.chosenBillingProject.withLock { $0 = "" }
+        let unbilled = try await CloudStorage.shared.list("gs://unbilled-test-bucket/reads")
+        #expect(!unbilled.contains { $0.hasPrefix("--billing-project") })
+
+        CloudStorage.chosenBillingProject.withLock { $0 = "chosen-test-project" }
+        let billed = try await CloudStorage.shared.list("gs://unbilled-test-bucket/reads")
+        #expect(billed.contains("--billing-project=chosen-test-project"))
+        #expect(RequesterPays.billed("gs://unbilled-test-bucket/CLAUDETESTSAMPLE1.bam")
+                == "gs://unbilled-test-bucket/CLAUDETESTSAMPLE1.bam?userProject=chosen-test-project")
+    }
 }
 
 /// `aws s3 ls`'s lines become the folder's paths, a folder by its PRE line and

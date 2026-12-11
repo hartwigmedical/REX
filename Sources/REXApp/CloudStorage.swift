@@ -200,7 +200,8 @@ actor CloudStorage {
     }
 
     /// Each bucket's asking whether it bills its readers, once a run, which
-    /// a second open in the same bucket waits on rather than asks again.
+    /// a second open in the same bucket waits on rather than asks again. A
+    /// requester-pays bucket left with no project to bill is asked again.
     private var billingAsked: [String: Task<Void, Never>] = [:]
 
     /// Bills a gs:// path's bucket's reads to a project, when the bucket is
@@ -224,6 +225,10 @@ actor CloudStorage {
         }
         if let project = await billingProject(choosing: Self.chosenBillingProject.withLock { $0 }) {
             RequesterPays.bill(bucket, to: project)
+        } else {
+            // Nothing to bill yet: the next open asks again, by when a project
+            // may be chosen in Settings or set in gcloud.
+            billingAsked[bucket] = nil
         }
     }
 

@@ -1,8 +1,8 @@
 # REX changelog
 
-What each released tag changed, newest first. At each release, TASKS.md's Done list becomes that
-tag's release notes and its section here, and leaves TASKS.md. Work not yet released is in
-TASKS.md.
+What each released tag changed, newest first. At each release, the issues closed since the last
+one become that tag's release notes and its section here. Work not yet released is in the
+repository's issues and on its develop branch.
 
 ## v0.5.0 (2026-12-11)
 
@@ -381,7 +381,7 @@ TASKS.md.
 - Native BAM reads, query plans and windows match htslib, including all 759,595,665 records in the GIAB HG002 file.
 - Small and large drawing checks are identical; banded rendering stays within one shade. Unmapped halves, clipping, patterns, interface scaling and numeric-height session restoration are included.
 
-Manual checks remain for authenticated remote requests, full-size aligner index builds and macOS 13. The known limitation for repeated unplaced-tail searches on BAMs with no placed reads remains tracked in TASKS.md.
+Manual checks remain for authenticated remote requests, full-size aligner index builds and macOS 13. The known limitation for repeated unplaced-tail searches on BAMs with no placed reads remains tracked in #10.
 
 ## v0.3.2 (2026-10-14)
 

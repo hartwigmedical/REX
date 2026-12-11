@@ -4,6 +4,34 @@ What each released tag changed, newest first. At each release, TASKS.md's Done l
 tag's release notes and its section here, and leaves TASKS.md. Work not yet released is in
 TASKS.md.
 
+## v0.5.0 (2026-12-11)
+
+### Functional
+
+- Requester-pays buckets bill the project in Settings, Google Cloud, Billing, else gcloud's own
+- BWA + TARS downloads its index from the DVC buckets named in Settings, Google Cloud, DVC
+- Load Genome from URL opens with its box empty and offers no preset genome folders
+
+### Feature
+
+- The Realign card's Min score places short soft clips; Use mate aligns the read with its mate
+- An onboarding window shows REX around on first launch; File, Re-run Onboarding shows it again
+- A user manual, docs/manual/index.html, also as REX-Manual.pdf
+- REX.zip holds the manual and Install REX.pdf beside REX.app
+
+### Improvement
+
+- An empty window shows where to drop files, the three ways to open one, and their keys
+
+### Bug
+
+- Zoomed out, rows had holes, and a shallow stretch beside a deep one looked empty
+- Zooming out near a contig's start lost width; the zoom slider's left end now shows the whole contig
+
+### Nice to have
+
+- REX's code and docs no longer name Hartwig's own buckets or projects
+
 ## v0.4.11 (2026-12-09)
 
 ### Functional

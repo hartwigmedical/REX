@@ -12,17 +12,29 @@
 
 ## Features
 
-- **Follow the read.** Find it by name, then jump to its mate and everywhere else it landed.
-- **Fast.** Local views in tens of milliseconds, even 150 kb wide.
-- **Compare BAMs.** Stack several on one locus, local, `gs://` or https.
-- **Both ends at once.** Fusions and SVs open across a split view.
-- **Realign on the spot.** Ask where a read really belongs.
-- **Colour by anything.** Any tag, any value, any rule.
-- **Your own tracks.** VCF, BED, TSV or CSV.
-- **Independent tracks.** Open a reference FASTA, variants, tables or fusions without a BAM, and save or split the view.
-- **Export.** Reads as BAM or TSV, or a slice of a remote BAM.
-- **One-click screenshots.** Names and paths blacked out. Check before sharing.
-- **Read only.** Never changes your files. No tracking.
+- Loads local or remote BAMs & CRAMs (Google Cloud and Amazon S3 buckets integrated, requester-pays included)
+- Opens BAMs in tabs, each with its own locus, reference and genes, so GRCh37 and GRCh38 BAMs can be open at once; a session saves every tab
+- Runs from the [command line](DETAILS.md#command-line): `REX view <bam> [locus]` opens BAMs at a region, position or gene, and igv.sh's arguments (`-l`, `-i`, `-g`) work as they are
+- Shows the base, base quality, inserted bases' qualities and insert size in a card at the pointer
+- Supports data from different sequencing technologies, including per-base platform tags (such as tp and t0) and indel qualities
+- Shows where a read aligned in each other open BAM (whole file when local, the view when remote)
+- Realigns reads locally on your Mac (bwa-mem2, bwa or minimap2), against the genome or references you add
+- Filters and colours reads with `samtools view -e` expressions
+- Cuts a region into a new BAM, with every read's mates and supplementary alignments (local or remote)
+- Opens SV breakends from a VCF and Isofox fusions with both sides next to each other
+- Opens and saves IGV sessions (IGV 2.16 included)
+- Never writes to a BAM and sends no telemetry
+
+## Compared with IGV
+
+- 21× faster over 196 views of a public GIAB HG002 BAM: 7.8 s against 161.8 s in IGV 2.19.7, and 14× faster than IGV's 110.2 s with its drawing time left out
+- Views up to 150 kb wide in under 90 ms, where IGV 2.19.7 takes up to 3 s
+- Tabs, each with its own genome; IGV 2.19.9 and 3.0 Beta 9 hold one genome at a time, and switching clears every track
+- Realigns with bwa-mem2, bwa or minimap2, with your own settings and references; IGV 2.19.9 and 3.0 Beta 9 use BLAT, sending the read to UCSC's server by default
+- Filters with `samtools view -e` expressions; IGV 2.19.9 and 3.0 Beta 9 have fixed filters by flag, MAPQ, AS and read group
+- Native macOS app; IGV 2.19.9 and 3.0 Beta 9 run on Java
+
+<sub>Speed: the same session replayed in REX and IGV 2.19.7 on one Mac on 2026-10-02, medians by view width ([method and figures](docs/native-engine.md#against-igv)); IGV's notes for 2.19.8 and 2.19.9 list no speed changes. The rest was checked in December 2026 against IGV's [2.19](https://igv.org/doc/desktop/ReleaseNotes/2.19.x/) and [3.0 Beta](https://igv.org/doc/desktop/ReleaseNotes/3.0.x/) release notes, [Quick Start](https://igv.org/doc/desktop/QuickStart/), [BLAT guide](https://igv.org/doc/desktop/UserGuide/tools/blat/), [download page](https://igv.org/doc/desktop/DownloadPage/) and [preferences](https://github.com/igvteam/igv/blob/v2.19.9/src/main/resources/org/broad/igv/prefs/preferences.tab).</sub>
 
 ## Install
 
@@ -31,7 +43,7 @@
 **Or in Terminal**, which skips the macOS prompt:
 
 ```bash
-gh release download --repo hartwigmedical/REX --pattern REX.zip && unzip -oq REX.zip -d /Applications && rm REX.zip
+gh release download --repo hartwigmedical/REX --pattern REX.zip && unzip -oq REX.zip 'REX.app/*' -d /Applications && rm REX.zip
 ```
 
 **Or build it:**

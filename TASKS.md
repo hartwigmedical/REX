@@ -226,16 +226,8 @@ Others:
 Signal tracks (bigWig, TDF), VCF genotypes, other genomes and a whole-genome view stay out, as
 FUNCTIONAL_SPEC.md excludes them, and so does IGV's online BLAT: a read never leaves the Mac.
 
-## Done since v0.4.11
+## Done since v0.5.0
 
-- **B** Reads fill the rows from the top wherever there is coverage, at every zoom: rows are packed outward from the line, where putting them in order there after packing left holes and emptied shallow stretches zoomed out
-- **B** The zoom slider's left end shows the whole contig: zooming out near a contig's start cut the view there, so from 73 kb on a 172 kb contig it reached 92%, each drag after part of the rest; its last points now hold the ends
-- **C** Load a Genome by URL opens with its box empty and offers none of Hartwig's own genomes, whose buckets are not public
-- **C** A requester-pays bucket's reads are billed to the project in Settings, Google Cloud, Billing, else gcloud's own, and a new choice bills the buckets in use at once
-- **C** BWA + TARS downloads its index from the DVC buckets named in Settings, Google Cloud, DVC, none built in, and asks for them while none are named
-- **C** REX's code, tests and docs name none of Hartwig's own buckets, projects or partners' systems
-- **C** The Read pane's Realign card places short soft clips and can use the mate: Min score, bwa's -T, 20 unless changed, and Use mate, which aligns the read as part of its pair
-- **C** An empty window shows REX's mark over Read EXaminer, a place to drop files that lights up as they are dragged over and lists the three ways to open one with their keys, Reopen Last Session, and Hartwig Medical Foundation
-- **C** An onboarding window shows REX around the first time it starts on a Mac, in five pages, and File, Re-run Onboarding shows it again
-- **C** A user manual, docs/manual/index.html: every area of REX in 17 short sections, with REX's own screenshots on GIAB HG002, REX's own mark, the empty window and onboarding, a labelled window, and search, in COMPAR GUI's look; REX-Manual.pdf beside it, printed from it
-- **C** REX.zip holds the manual and Install REX.pdf, how to install REX by Finder or by Terminal, beside REX.app
+- **B** README's Features and Compared with IGV say plainly what REX does, each IGV claim with its version and source, and its Terminal install unzips only REX.app into Applications
+- **D** The manual opens with REX's subtitle, A viewer that follows the read, as the README does
+- **D** The repository no longer tracks assistant notes; they stay on disk, ignored

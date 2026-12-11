@@ -4,8 +4,6 @@ For a Mac with nothing on it. REX runs on macOS 13 or later.
 
 ## 1. Get REX
 
-The repository is private, so ask for access to `hartwigmedical/REX` first.
-
 **The app:** download `REX.zip` from the
 [latest release](https://github.com/hartwigmedical/REX/releases/latest), unzip
 it and move `REX.app` to Applications. Open it; macOS stops it once, since it

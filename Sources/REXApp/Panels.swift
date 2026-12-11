@@ -1307,11 +1307,10 @@ struct SettingsPanel: View {
                     .tourTarget("lowQuality")
             }
 
-            panelCard("Updates", info: "REX looks for its newest release on GitHub with your own gh login, as the "
-                      + "repository is Hartwig's. Installing one checks it against GitHub's digest and its signature, "
-                      + "keeps this copy aside, and opens REX again with its tabs.") {
+            panelCard("Updates", info: "REX looks for its newest release on GitHub, where it is public, with no login. "
+                      + "Installing one checks it against GitHub's digest and its signature, keeps this copy aside, "
+                      + "and opens REX again with its tabs.") {
                 UpdatesRow()
-                executableRow("gh")
             }
 
         }

@@ -174,7 +174,7 @@ point at each file directly. Environment variables override both:
 
 No telemetry, ever. The only outbound traffic is a range request to a URL you
 opened, and, when you ask for updates, GitHub asked for its newest release of
-REX, with your own gh login. With another app in front, REX watches for
+REX, with no login. With another app in front, REX watches for
 pinches, and nothing else, so one over its reads still zooms them. A signed URL is treated as a credential: never saved, never logged, shown
 as host and object name only. A `gs://` path opens with your own gcloud login
 (`gcloud auth login` once): REX asks gcloud for a token every few minutes and
@@ -197,9 +197,8 @@ The first `./build.sh` takes a few minutes over it. Homebrew's htslib is still
 what `swift test` and the `rex` CLI link against.
 
 A release updates itself from GitHub when asked: **Install Latest** in
-Settings, Updates, finds the newest release with your own `gh` login
-(`brew install gh`, then `gh auth login` once) and, when it is newer, fetches
-it, checks it against GitHub's SHA-256 and its own signature, puts it in place
+Settings, Updates, asks GitHub for the newest release, with no login, and,
+when it is newer, fetches it, checks it against GitHub's SHA-256 and its own signature, puts it in place
 of the copy running, which is kept in `~/Library/Caches/REX/Updates/previous`,
 and opens REX again with its tabs. **Check for Updates…** in the REX menu asks
 before it installs. Releases are signed ad hoc and not notarised, so an update

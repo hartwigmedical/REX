@@ -18,23 +18,29 @@ func runZoomBenchmark(_ arguments: [String]) throws {
     while let word = words.next() {
         guard let value = words.next() else { fail(help) }
         switch word {
-        case "--to": to = Int(value) ?? to
-        case "--step": step = Double(value) ?? step
-        case "--hz": hz = Double(value) ?? hz
-        case "--runs": runs = max(1, Int(value) ?? runs)
-        case "--rest": rest = Double(value) ?? rest
+        case "--to": guard let n = Int(value) else { fail(help) }; to = n
+        case "--step": guard let n = Double(value) else { fail(help) }; step = n
+        case "--hz": guard let n = Double(value) else { fail(help) }; hz = n
+        case "--runs": guard let n = Int(value) else { fail(help) }; runs = n
+        case "--rest": guard let n = Double(value) else { fail(help) }; rest = n
         default: fail(help)
         }
     }
+    guard to > 0, runs > 0, step.isFinite, step > 1, hz.isFinite, hz > 0,
+          hz < Double(Int.max), (1 / hz).isFinite, rest.isFinite, rest >= 0,
+          rest < Double(Int.max) else { fail(help) }
     let probe = try BamReader(path: path, threads: 4)
     let lengths = Dictionary(uniqueKeysWithValues: probe.referenceNames.enumerated().map {
         ($0.element, probe.referenceLength(Int32($0.offset)))
     })
     guard let start = Locus.parse(arguments[2], contigLength: { lengths[$0] }),
           let contigLength = lengths[start.contig] else { fail("could not read '\(arguments[2])' as a locus") }
-    var views: [Locus] = [start]
-    while let last = views.last, last.length < to {
-        views.append(last.zoomed(by: step, around: last.centre).clamped(to: contigLength))
+    let target = min(to, contigLength)
+    var views = [start.clamped(to: contigLength)]
+    while let last = views.last, last.length < target {
+        let width = Int(min(Double(contigLength), Double(last.length) * step))
+        guard width > last.length else { fail("--step is too small to advance this view") }
+        views.append(last.zoomed(toLength: width).clamped(to: contigLength))
     }
     let setup = ZoomSetup(key: ReaderPool.Key(path: path, indexPath: nil, referenceFasta: nil),
                           views: views, interval: 1 / hz, rest: rest, contigLength: contigLength)
@@ -54,7 +60,6 @@ func runZoomBenchmark(_ arguments: [String]) throws {
             results[policy, default: []].append(blockOn { await ZoomRun(setup, policy).run() })
         }
     }
-    func median(_ values: [Double]) -> Double { values.sorted()[values.count / 2] }
     print("                                    stood still   settled   all done  reads  stopped  decoded reads    CPU")
     for policy in ZoomPolicy.allCases {
         let each = results[policy] ?? []

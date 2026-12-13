@@ -7,12 +7,8 @@ private struct RequestMeasurement: Codable {
     let reads: Int
     let windowBytes: Int
     let milliseconds: [Double]
-    var median: Double { percentile(0.5) }
-    var p95: Double { percentile(0.95) }
-    private func percentile(_ fraction: Double) -> Double {
-        let sorted = milliseconds.sorted()
-        return sorted[max(0, Int(ceil(Double(sorted.count) * fraction)) - 1)]
-    }
+    var p50: Double { median(milliseconds) }
+    var p95: Double { percentile(milliseconds, 0.95) }
 }
 
 private struct RequestBenchmark: Codable {
@@ -28,16 +24,23 @@ private struct RequestBenchmark: Codable {
 /// Block and OS caches stay warm; cached-return timings are reported separately.
 func runRequestBenchmark(_ arguments: [String]) throws {
     func invalid(_ message: String) -> HtsError { .ioFailed(message) }
-    guard arguments.count >= 3 else { throw invalid("usage: rex benchmark <bam> <locus> [locus ...] --out report.json [--flamegraph trace.json] [--baseline report.json] [--iterations 20] [--warmup 3] [--tolerance 0.20]") }
+    guard arguments.count >= 3 else { throw invalid("usage: rex benchmark <bam> <locus> [locus ...] --out report.json [--flamegraph trace.json] [--baseline report.json] [--downsample depth] [--iterations 20] [--warmup 3] [--tolerance 0.20]") }
     let path = arguments[1]
     var regions: [String] = [], output: String?, flamegraph: String?, baseline: String?
+    var rules = ReadRules()
     var iterations = 20, warmup = 3, tolerance = 0.20
     var words = arguments.dropFirst(2).makeIterator()
     while let word = words.next() {
         switch word {
-        case "--out", "--flamegraph", "--baseline", "--iterations", "--warmup", "--tolerance":
-            guard let next = words.next() else { throw invalid("missing value for \(word)") }
+        case "--downsample", "--out", "--flamegraph", "--baseline", "--iterations", "--warmup", "--tolerance":
+            guard let next = words.next(), !next.hasPrefix("--") else { throw invalid("missing value for \(word)") }
             switch word {
+            case "--downsample":
+                guard let depth = Int(next), depth > 0, depth <= Int.max / Downsampling.window else {
+                    throw invalid("downsample depth must be positive and fit in a window")
+                }
+                rules.filter.downsample = true
+                rules.filter.downsampleDepth = depth
             case "--out": output = next
             case "--flamegraph": flamegraph = next
             case "--baseline": baseline = next
@@ -48,7 +51,7 @@ func runRequestBenchmark(_ arguments: [String]) throws {
                 guard let n = Int(next), n >= 1 else { throw invalid("warmup must be at least 1") }
                 warmup = n
             default:
-                guard let n = Double(next), n.isFinite, n >= 0 else { throw invalid("tolerance must be finite and nonnegative") }
+                guard let n = Double(next), n.isFinite, n >= 0, n * 100 < Double(Int.max) else { throw invalid("tolerance must be finite and nonnegative") }
                 tolerance = n
             }
         default:
@@ -76,55 +79,72 @@ func runRequestBenchmark(_ arguments: [String]) throws {
     #else
     let configuration = "release"
     #endif
-    let modes = reader.engine == .native ? ["rebuild", "cached"] : ["rebuild", "repeat (uncached)"]
+    let version = 2
+    let uncached = "repeat (uncached)"
     let environment = ["configuration": configuration,
-        "maximumPerformance": String(UserDefaults.standard.bool(forKey: "NativeMaximumPerformance")),
+        "maximumPerformance": String(NativeThreads.maximumPerformance),
         "engine": reader.engine.rawValue, "htslib": ReadEngine.htslibVersion,
         "os": ProcessInfo.processInfo.operatingSystemVersionString,
         "cores": String(ProcessInfo.processInfo.activeProcessorCount),
         "physicalMemory": String(ProcessInfo.processInfo.physicalMemory),
         "threads": env["REX_NATIVE_THREADS"] ?? "default",
+        "interactiveThreads": String(NativeThreads.interactive),
+        "downsampleDepth": rules.filter.downsample ? String(rules.filter.downsampleDepth) : "off",
+        "windowCacheMB": env["REX_NATIVE_WINDOW_CACHE_MB"] ?? "default",
         "blockCacheMB": env["REX_NATIVE_CACHE_MB"] ?? "default",
         "sourceDevice": String(describing: attributes[.systemNumber] ?? "unknown"),
         "sourceInode": String(describing: attributes[.systemFileNumber] ?? "unknown"),
         "sourceBytes": String(describing: attributes[.size] ?? "unknown"),
         "sourceModified": String(describing: attributes[.modificationDate] ?? "unknown")]
     if let previous {
-        guard previous.version == 1, previous.environment == environment,
+        guard previous.version == version, previous.peakResidentBytes >= 0, previous.environment == environment,
               previous.iterations == iterations, previous.warmup == warmup,
               previous.measurements.allSatisfy({ $0.reads >= 0 && $0.windowBytes >= 0
                   && $0.milliseconds.count == iterations && $0.milliseconds.allSatisfy { $0.isFinite && $0 >= 0 } }),
               previous.measurements.map(\.locus) == loci.flatMap({ [$0.regionString, $0.regionString] }),
-              previous.measurements.map(\.mode) == loci.flatMap({ _ in modes }) else {
+              previous.measurements.enumerated().allSatisfy({ i, sample in
+                  i.isMultiple(of: 2) ? sample.mode == "rebuild" : [uncached, "cached"].contains(sample.mode)
+              }) else {
             throw invalid("baseline workload/environment differs; use the same BAM, loci, engine, machine settings, warmup and iterations")
         }
     }
     var measurements: [RequestMeasurement] = []
     for locus in loci {
         for _ in 0..<warmup {
-            _ = try AlignmentWindow.fetch(reader: reader, locus: locus, cacheWindow: false, prefetch: false)
+            _ = try AlignmentWindow.fetch(reader: reader, locus: locus, rules: rules, cacheWindow: false, prefetch: false)
         }
-        for mode in modes {
-            // Populate the whole-window cache outside the measured interval.
-            if mode == "cached" { _ = try AlignmentWindow.fetch(reader: reader, locus: locus, prefetch: false) }
-            var values: [Double] = [], reads = 0, bytes = 0
-            for _ in 0..<iterations {
+        for repeatRequest in [false, true] {
+            // A native window can exceed the cache budget. A hit must return
+            // the exact window primed before timing, including its serial.
+            let primed = repeatRequest && reader.engine == .native
+                ? try AlignmentWindow.fetch(reader: reader, locus: locus, rules: rules, prefetch: false).serial : nil
+            var values: [Double] = [], reads = 0, bytes = 0, hits = 0
+            for iteration in 0..<iterations {
                 let began = DispatchTime.now().uptimeNanoseconds
-                let window = try AlignmentWindow.fetch(reader: reader, locus: locus,
-                    cacheWindow: mode == "cached", prefetch: false)
+                let window = try AlignmentWindow.fetch(reader: reader, locus: locus, rules: rules,
+                    cacheWindow: repeatRequest, prefetch: false)
                 values.append(Double(DispatchTime.now().uptimeNanoseconds - began) / 1e6)
+                if window.serial == primed { hits += 1 }
+                if iteration > 0, reads != window.count || bytes != window.approximateBytes {
+                    throw invalid("unstable window across repeated measurements")
+                }
                 reads = window.count
                 bytes = window.approximateBytes
+            }
+            guard hits == 0 || hits == iterations else { throw invalid("mixed cache hits and misses") }
+            let mode = repeatRequest ? (hits == iterations ? "cached" : uncached) : "rebuild"
+            if let previous, previous.measurements[measurements.count].mode != mode {
+                throw invalid("baseline cache behaviour differs")
             }
             let result = RequestMeasurement(locus: locus.regionString, mode: mode, reads: reads,
                 windowBytes: bytes, milliseconds: values)
             measurements.append(result)
             print(String(format: "%@ %@: %d reads, median %.3f ms, p95 %.3f ms, %@ window",
-                result.locus, mode, reads, result.median, result.p95, formatBytes(bytes)))
+                result.locus, mode, reads, result.p50, result.p95, formatBytes(bytes)))
         }
     }
     // Save uninstrumented measurements before capturing a separate request.
-    let report = RequestBenchmark(version: 1, environment: environment, iterations: iterations,
+    let report = RequestBenchmark(version: version, environment: environment, iterations: iterations,
         warmup: warmup, peakResidentBytes: peakResidentBytes(), measurements: measurements)
     let encoder = JSONEncoder()
     encoder.outputFormatting = [.prettyPrinted, .sortedKeys]
@@ -132,9 +152,9 @@ func runRequestBenchmark(_ arguments: [String]) throws {
     if let flamegraph {
         let profile = RequestProfile()
         for locus in loci {
-            _ = try AlignmentWindow.fetch(reader: reader, locus: locus, profile: profile,
+            _ = try AlignmentWindow.fetch(reader: reader, locus: locus, rules: rules, profile: profile,
                 cacheWindow: false, prefetch: false)
-            _ = try AlignmentWindow.fetch(reader: reader, locus: locus, profile: profile, prefetch: false)
+            _ = try AlignmentWindow.fetch(reader: reader, locus: locus, rules: rules, profile: profile, prefetch: false)
         }
         try profile.write(to: flamegraph, against: [path, baseline, output])
     }
@@ -143,7 +163,7 @@ func runRequestBenchmark(_ arguments: [String]) throws {
         var failures: [String] = []
         for (before, after) in zip(previous.measurements, measurements) {
             if before.reads != after.reads { failures.append("\(after.locus) \(after.mode): read count changed") }
-            for (name, old, new, floor) in [("median ms", before.median, after.median, 0.2),
+            for (name, old, new, floor) in [("median ms", before.p50, after.p50, 0.2),
                                            ("p95 ms", before.p95, after.p95, 0.2),
                                            ("window bytes", Double(before.windowBytes), Double(after.windowBytes), 0.0)] {
                 if new > old * (1 + tolerance) + floor {

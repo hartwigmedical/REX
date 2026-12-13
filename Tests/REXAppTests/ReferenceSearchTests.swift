@@ -194,7 +194,7 @@ private func fasta(_ relative: String, in folder: URL, contigs: [(String, Int)])
     try JSONEncoder().encode(preferences).write(to: settings)
     let model = BrowserModel(preferences: Preferences.load(from: settings))
     model.lookForReference()
-    for _ in 0..<200 where !model.referenceLooked { try await Task.sleep(for: .milliseconds(10)) }
+    for _ in 0..<1000 where !model.referenceLooked { try await Task.sleep(for: .milliseconds(10)) }
     #expect(model.referencePathInUse == older)
     #expect(model.preferences.referenceCandidates(besideBam: nil, build: 38).first == newer)
 

@@ -126,6 +126,9 @@ struct RequesterPaysBilling {
             exit 0
 
             """)
+        // The shared settings set gcloud's path when first read. Read them now,
+        // so they cannot put the real gcloud back in the middle of this test.
+        _ = await MainActor.run { PreferencesStore.shared }
         let chosen = Realigner.chosenExecutables.withLock { $0["gcloud"] }
         Realigner.chosenExecutables.withLock { $0["gcloud"] = gcloud.path }
         defer {

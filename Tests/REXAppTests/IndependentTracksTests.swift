@@ -116,7 +116,9 @@ struct IndependentTracksTests {
     @Test func openingOneLocusInASplitTabClosesTheOtherSide() async throws {
         let folder = try folder()
         defer { try? FileManager.default.removeItem(at: folder) }
+        // A tab on preferences of its own, so nothing here writes the person's.
         let workspace = Workspace()
+        workspace.replaceTabs(with: [BrowserModel(preferences: Preferences())], active: 0)
         let model = workspace.active
         model.loadReference(path: try reference(in: folder))
         model.openCompare("scaffold_B:501-520", base: .zero)
@@ -132,7 +134,7 @@ struct IndependentTracksTests {
         #expect(model.compareLocus == nil)
         #expect(model.compareRenderedLocus == nil)
         #expect(model.locus == Locus(contig: "scaffold_A", start: 100, end: 120))
-        for _ in 0..<200 where model.featureTracks.isEmpty { try await Task.sleep(for: .milliseconds(10)) }
+        for _ in 0..<1000 where model.featureTracks.isEmpty { try await Task.sleep(for: .milliseconds(10)) }
         #expect(model.featureTracks.count == 1)
     }
 

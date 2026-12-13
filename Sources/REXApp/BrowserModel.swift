@@ -3404,17 +3404,15 @@ final class BrowserModel {
                 // Reporting a guess in its place sends people to rebuild an
                 // index that was never the problem.
                 Result {
-                    let window = try ReaderPool.shared.withReader(key) { reader in
+                    try ReaderPool.shared.withReader(key) { reader in
                         try AlignmentWindow.fetch(reader: reader, locus: locus,
                                                   viewAsPairs: viewAsPairs,
                                                   pinned: pinned, loadSequence: loadSequence,
                                                   rules: rules, sortAt: line, sortReference: sortReference,
                                                   includeUnmapped: includeUnmapped, junctions: junctions,
-                                                  junction: junction, progress: progress, shouldStop: stopped)
+                                                  junction: junction, alleleMinimumQuality: lowQuality,
+                                                  progress: progress, shouldStop: stopped)
                     }
-                    if stopped() { throw CancellationError() }
-                    progress?.step("Counting the bases each column's reads call")
-                    return window.withAlleles(minimumQuality: lowQuality)
                 }
             }
         }

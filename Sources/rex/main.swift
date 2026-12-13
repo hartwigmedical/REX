@@ -87,7 +87,7 @@ rex, the Read EXaminer command line harness
 
   rex benchmark <bam> <locus> [locus ...] --out report.json
         [--flamegraph trace.json] [--baseline report.json]
-        [--downsample depth] [--iterations 20] [--warmup 3] [--tolerance 0.20]
+        [--alleles minQuality] [--downsample depth] [--iterations 20] [--warmup 3] [--tolerance 0.20]
         Benchmark rebuilds and cached returns, export request flame graphs,
         and fail on latency or window-memory regressions against a baseline.
 

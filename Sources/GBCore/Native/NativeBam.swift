@@ -484,6 +484,7 @@ final class NativeWindowCache: @unchecked Sendable {
         let includeUnmapped: Bool
         let junctions: [Int]
         let junction: ReadRules.JunctionContext
+        let alleleMinimumQuality: Int?
     }
 
     private struct Entry {

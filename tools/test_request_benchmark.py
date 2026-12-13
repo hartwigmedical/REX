@@ -51,6 +51,13 @@ def main():
             assert f'median {statistics.median(sample["milliseconds"]):.3f} ms' in summary
             assert f'p95 {max(sample["milliseconds"]):.3f} ms' in summary
         run(["--out", str(output), "--downsample", "100", "--baseline", str(baseline)], False, "differs")
+        run(["--out", str(output), "--alleles", "20"])
+        counted = json.loads(output.read_text())
+        assert counted["environment"]["alleleMinimumQuality"] == "20"
+        for old, new in zip(original["measurements"], counted["measurements"]):
+            assert old["reads"] == new["reads"] and new["windowBytes"] > old["windowBytes"]
+        run(["--out", str(output), "--alleles", "20", "--baseline", str(baseline)], False, "differs")
+        run(["--out", str(output), "--alleles", "255"], False, "quality")
         # The trace must contain sorted, balanced event stacks on every thread.
         profiles = json.loads(trace.read_text())["profiles"]
         assert profiles and all(lane["events"] for lane in profiles)

@@ -504,6 +504,7 @@ public struct AlignmentWindow: Sendable {
                              includeUnmapped: Bool = false,
                              junctions: [Int] = [],
                              junction: ReadRules.JunctionContext = .init(),
+                             alleleMinimumQuality: Int? = nil,
                              profile: RequestProfile? = nil,
                              progress: LoadProgress? = nil,
                              cacheWindow: Bool = true,
@@ -517,14 +518,15 @@ public struct AlignmentWindow: Sendable {
                                         includeSecondary: includeSecondary, viewAsPairs: viewAsPairs,
                                         pinned: pinned, loadSequence: loadSequence, rules: rules,
                                         line: line, sortReference: sortReference,
-                                        includeUnmapped: includeUnmapped, junctions: junctions, junction: junction)
+                                        includeUnmapped: includeUnmapped, junctions: junctions, junction: junction,
+                                        alleleMinimumQuality: alleleMinimumQuality)
+        if shouldStop() { throw CancellationError() }
         if cacheWindow, let native = reader.native, let kept = native.windows.window(for: key) {
             let hit = profile?.begin("window cache hit")
             defer { profile?.end(hit) }
             if prefetch { reader.prefetch(around: locus) }
             return kept
         }
-        if shouldStop() { throw CancellationError() }
 
         var window = AlignmentWindow(locus: locus)
         window.serial = serials.withLock { value -> Int in
@@ -595,6 +597,15 @@ public struct AlignmentWindow: Sendable {
                         trace: trace)
         window.indexRows()
         profile?.end(packing)
+        if let alleleMinimumQuality, loadSequence {
+            progress?.step("Counting the bases each column's reads call")
+            let span = profile?.begin("count alleles")
+            defer { profile?.end(span) }
+            window.alleles = try window.alleleCounts(minimumQuality: alleleMinimumQuality) {
+                if shouldStop() { throw CancellationError() }
+            }
+        }
+        if shouldStop() { throw CancellationError() }
         let caching = profile?.begin("cache and prefetch")
         if cacheWindow { reader.native?.windows.store(window, for: key) }
         if prefetch { reader.prefetch(around: locus) }
@@ -1592,7 +1603,7 @@ public struct AlignmentWindow: Sendable {
     /// Bytes held by this window's arrays and arenas.
     public var approximateBytes: Int {
         count * 64 + cigarArena.count * 4 + sequenceArena.count + qualityArena.count + t0Arena.count
-            + coverage.count * 4
+            + coverage.count * 4 + (alleles?.storageBytes ?? 0)
             + leftOut.count * 10 + (rowOffsets.count + indicesByRow.count) * 4
     }
 }

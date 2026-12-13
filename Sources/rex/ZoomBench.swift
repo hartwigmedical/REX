@@ -177,19 +177,18 @@ private actor ZoomRun {
                 // As the app read before: on Swift's cooperative pool.
                 let work = Task.detached(priority: .userInitiated) { () -> AlignmentWindow? in
                     try? ReaderPool.shared.withReader(key) { reader in
-                        try AlignmentWindow.fetch(reader: reader, locus: span, cacheWindow: false, prefetch: false,
+                        try AlignmentWindow.fetch(reader: reader, locus: span, alleleMinimumQuality: 20,
+                                                  cacheWindow: false, prefetch: false,
                                                   shouldStop: { stopping && Task.isCancelled })
-                            .withAlleles(minimumQuality: 20)
                     }
                 }
                 window = await withTaskCancellationHandler { await work.value } onCancel: { work.cancel() }
             } else {
                 window = await offThePool { stopped in
                     try? ReaderPool.shared.withReader(key) { reader in
-                        let window = try AlignmentWindow.fetch(reader: reader, locus: span, cacheWindow: false,
-                                                               prefetch: false, shouldStop: { stopping && stopped() })
-                        if stopping, stopped() { throw CancellationError() }
-                        return window.withAlleles(minimumQuality: 20)
+                        try AlignmentWindow.fetch(reader: reader, locus: span, alleleMinimumQuality: 20,
+                                                  cacheWindow: false, prefetch: false,
+                                                  shouldStop: { stopping && stopped() })
                     }
                 }
             }

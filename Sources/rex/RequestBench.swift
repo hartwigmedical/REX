@@ -24,17 +24,23 @@ private struct RequestBenchmark: Codable {
 /// Block and OS caches stay warm; cached-return timings are reported separately.
 func runRequestBenchmark(_ arguments: [String]) throws {
     func invalid(_ message: String) -> HtsError { .ioFailed(message) }
-    guard arguments.count >= 3 else { throw invalid("usage: rex benchmark <bam> <locus> [locus ...] --out report.json [--flamegraph trace.json] [--baseline report.json] [--downsample depth] [--iterations 20] [--warmup 3] [--tolerance 0.20]") }
+    guard arguments.count >= 3 else { throw invalid("usage: rex benchmark <bam> <locus> [locus ...] --out report.json [--flamegraph trace.json] [--baseline report.json] [--alleles minQuality] [--downsample depth] [--iterations 20] [--warmup 3] [--tolerance 0.20]") }
     let path = arguments[1]
     var regions: [String] = [], output: String?, flamegraph: String?, baseline: String?
     var rules = ReadRules()
+    var alleleQuality: Int?
     var iterations = 20, warmup = 3, tolerance = 0.20
     var words = arguments.dropFirst(2).makeIterator()
     while let word = words.next() {
         switch word {
-        case "--downsample", "--out", "--flamegraph", "--baseline", "--iterations", "--warmup", "--tolerance":
+        case "--alleles", "--downsample", "--out", "--flamegraph", "--baseline", "--iterations", "--warmup", "--tolerance":
             guard let next = words.next(), !next.hasPrefix("--") else { throw invalid("missing value for \(word)") }
             switch word {
+            case "--alleles":
+                guard let quality = Int(next), (0...254).contains(quality) else {
+                    throw invalid("allele quality must be from 0 to 254")
+                }
+                alleleQuality = quality
             case "--downsample":
                 guard let depth = Int(next), depth > 0, depth <= Int.max / Downsampling.window else {
                     throw invalid("downsample depth must be positive and fit in a window")
@@ -89,6 +95,7 @@ func runRequestBenchmark(_ arguments: [String]) throws {
         "physicalMemory": String(ProcessInfo.processInfo.physicalMemory),
         "threads": env["REX_NATIVE_THREADS"] ?? "default",
         "interactiveThreads": String(NativeThreads.interactive),
+        "alleleMinimumQuality": alleleQuality.map(String.init) ?? "off",
         "downsampleDepth": rules.filter.downsample ? String(rules.filter.downsampleDepth) : "off",
         "windowCacheMB": env["REX_NATIVE_WINDOW_CACHE_MB"] ?? "default",
         "blockCacheMB": env["REX_NATIVE_CACHE_MB"] ?? "default",
@@ -108,21 +115,25 @@ func runRequestBenchmark(_ arguments: [String]) throws {
             throw invalid("baseline workload/environment differs; use the same BAM, loci, engine, machine settings, warmup and iterations")
         }
     }
+    func request(_ locus: Locus, cache: Bool, profile: RequestProfile? = nil) throws -> AlignmentWindow {
+        try AlignmentWindow.fetch(reader: reader, locus: locus, rules: rules, alleleMinimumQuality: alleleQuality,
+                                  profile: profile, cacheWindow: cache, prefetch: false)
+    }
+
     var measurements: [RequestMeasurement] = []
     for locus in loci {
         for _ in 0..<warmup {
-            _ = try AlignmentWindow.fetch(reader: reader, locus: locus, rules: rules, cacheWindow: false, prefetch: false)
+            _ = try request(locus, cache: false)
         }
         for repeatRequest in [false, true] {
             // A native window can exceed the cache budget. A hit must return
             // the exact window primed before timing, including its serial.
             let primed = repeatRequest && reader.engine == .native
-                ? try AlignmentWindow.fetch(reader: reader, locus: locus, rules: rules, prefetch: false).serial : nil
+                ? try request(locus, cache: true).serial : nil
             var values: [Double] = [], reads = 0, bytes = 0, hits = 0
             for iteration in 0..<iterations {
                 let began = DispatchTime.now().uptimeNanoseconds
-                let window = try AlignmentWindow.fetch(reader: reader, locus: locus, rules: rules,
-                    cacheWindow: repeatRequest, prefetch: false)
+                let window = try request(locus, cache: repeatRequest)
                 values.append(Double(DispatchTime.now().uptimeNanoseconds - began) / 1e6)
                 if window.serial == primed { hits += 1 }
                 if iteration > 0, reads != window.count || bytes != window.approximateBytes {
@@ -152,9 +163,8 @@ func runRequestBenchmark(_ arguments: [String]) throws {
     if let flamegraph {
         let profile = RequestProfile()
         for locus in loci {
-            _ = try AlignmentWindow.fetch(reader: reader, locus: locus, rules: rules, profile: profile,
-                cacheWindow: false, prefetch: false)
-            _ = try AlignmentWindow.fetch(reader: reader, locus: locus, rules: rules, profile: profile, prefetch: false)
+            _ = try request(locus, cache: false, profile: profile)
+            _ = try request(locus, cache: true, profile: profile)
         }
         try profile.write(to: flamegraph, against: [path, baseline, output])
     }

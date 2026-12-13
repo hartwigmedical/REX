@@ -16,11 +16,6 @@ file. To check holds what a person still has to try by hand before the work in N
 
 ### Built, not yet committed
 
-- **B** Drawing, picking and selecting reads use an index of packed rows. Coverage marks and expanded columns share insertion counts as the view moves.
-- **B** Downsampling a deep stretch sorts only the reads near the cutoff and keeps the same reads as sorting the whole stretch.
-- **B** An IGV session with one locus closes the split in a reused tab. Both IGV loci count from one at either display setting.
-- **B** Panning and zooming search genes, variants and features by interval. Opening the same VCF twice while it loads reads it once.
-
 ## To check
 
 - Deep BAMs at several row heights, grouped and in pairs. Scroll across the joins between drawing bands, hover over mates sharing a row, drag a selection and pan past an expanded insertion.
@@ -232,6 +227,14 @@ FUNCTIONAL_SPEC.md excludes them, and so does IGV's online BLAT: a read never le
 
 ## Done since v0.5.0
 
+- **B** Loading a window counts packed bases directly. Returning to the same window at the same base quality reuses the counts.
+- **B** Full-depth views reuse drawing paths and segment buffers. Coverage summaries bound memory on very deep tracks.
+- **B** Request benchmarks check actual cache hits. The two session benchmarks replay the same actions. The graphics tour checks seven track views.
+- **C** App builds carry third-party notices, BWA source and SwiftTerm's shader bundle.
+- **B** Drawing, picking and selecting reads use an index of packed rows. Coverage marks and expanded columns share insertion counts as the view moves.
+- **B** Downsampling a deep stretch sorts only the reads near the cutoff and keeps the same reads as sorting the whole stretch.
+- **B** An IGV session with one locus closes the split in a reused tab. Both IGV loci count from one at either display setting.
+- **B** Panning and zooming search genes, variants and features by interval. Opening the same VCF twice while it loads reads it once.
 - **B** README's Features and Compared with IGV say plainly what REX does, each IGV claim with its version and source, and its Terminal install unzips only REX.app into Applications
 - **D** The manual opens with REX's subtitle, A viewer that follows the read, as the README does
 - **D** The repository no longer tracks assistant notes; they stay on disk, ignored

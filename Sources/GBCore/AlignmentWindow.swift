@@ -219,6 +219,13 @@ public struct AlignmentWindow: Sendable {
 
     public func segments(_ i: Int, includeSoftClips: Bool = false) -> [Segment] {
         var result: [Segment] = []
+        segments(i, includeSoftClips: includeSoftClips, into: &result)
+        return result
+    }
+
+    /// Reuse one buffer across the reads in a drawing band.
+    public func segments(_ i: Int, includeSoftClips: Bool, into result: inout [Segment]) {
+        result.removeAll(keepingCapacity: true)
         var reference = Int(start[i])
         var query = 0
         let base = Int(cigarOffset[i])
@@ -262,7 +269,6 @@ public struct AlignmentWindow: Sendable {
             }
             if consumesQuery { query += length }
         }
-        return result
     }
 
     public func point(_ i: Int, at position: Int) -> ReadPoint? {

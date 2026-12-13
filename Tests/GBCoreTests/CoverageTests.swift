@@ -42,3 +42,20 @@ private func contig(_ name: String, mapped: Int64, unmapped: Int64 = 0, length: 
     let none: [Int32] = []
     #expect(CoverageSurvey.depth(of: none[...]) == nil)
 }
+
+@Test func fullDepthSummariesMatchExactCountsAcrossLargeDepthRanges() throws {
+    for peak: Int32 in [0, 31, 256, 257, 100_000, .max] {
+        let thresholds = [Int.min, -1, 0, 1, 1, 30, 31, Int(peak), Int(peak) + 1, Int.max]
+        let buffer: [Int32] = [17, 0, peak, 30, 30, 1, peak, 8]
+        for counts in [buffer[1...6], buffer[1...5], buffer[2...2]] {
+            let summary = try #require(CoverageSurvey.depth(of: counts, thresholds: thresholds))
+            #expect(summary.bases == counts.count)
+            #expect(summary.mean == Double(counts.map(Int.init).reduce(0, +)) / Double(counts.count))
+            #expect(summary.median == Int(counts.sorted()[(counts.count - 1) / 2]))
+            for threshold in thresholds {
+                let expected = counts.filter { $0 >= threshold }.count
+                #expect(summary.atLeast[threshold] == Double(expected) / Double(counts.count))
+            }
+        }
+    }
+}

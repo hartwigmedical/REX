@@ -92,6 +92,75 @@ python3 tools/test_request_benchmark.py .build/release/rex \
   test_data/HG002_SV_V38.redux.bam chr17:7600000-7850000
 ```
 
+## Full-depth graphics
+
+Build with `swift build -c release`. The rendering check uses the local GIAB
+BAM plus the deep pileup and insertion fixtures in `test_data/bench`.
+It opens and closes a temporary REX window for each run.
+
+```sh
+python3 tools/check_rendering.py .build/release/REXApp
+```
+
+For a comparison, copy the old executable beside the original before
+rebuilding so it can still load Sparkle. Run the two builds alternately.
+
+```sh
+cp .build/release/REXApp .build/release/REXGraphicsBefore
+# Apply the change, then rebuild.
+swift build -c release
+python3 tools/check_rendering.py .build/release/REXApp \
+  --before .build/release/REXGraphicsBefore --runs 2
+```
+
+The script checks seven track views in each build. In-place drawing with
+and without path and colour caching must match exactly. Background rendering
+may differ from in-place drawing by one shade per channel. Each timing is
+the median of 21 background renders of the visible rectangle. The script
+reports the median of those medians. These measurements exclude fetching,
+layout and display compositing. The read count includes offscreen rows.
+
+### Release measurements, 2026-12-13
+
+Two runs per build in reverse order on the second pass. Both builds used
+the packed row index. The change reused the segment buffer and base paths,
+avoided retaining the picture per base, and reduced colour conversions.
+All drawing checks passed. Times below are in milliseconds.
+
+| View | Reads | Before | After |
+|---|---:|---:|---:|
+| GIAB, 10 kb | 7,358 | 16.91 | 2.17 |
+| GIAB, 150 kb | 55,395 | 247.44 | 12.30 |
+| Synthetic pileup, 701 bp | 40,000 | 0.26 | 0.23 |
+| GIAB beside pileup, 701 bp | 1,011 | 2.09 | 0.65 |
+| Insertion track, 61 bp | 600 | 0.09 | 0.12 |
+| Pileup beside insertions, 61 bp | 40,000 | 0.08 | 0.08 |
+| GIAB beside insertions, 61 bp | 882 | 0.07 | 0.07 |
+
+The short views have little work per band. The difference on the insertion
+track was 0.03 ms and needs more runs to establish whether it persists.
+
+## Library choices
+
+- [HTSlib](https://pubmed.ncbi.nlm.nih.gov/33594436/) provides the reference
+  implementation for testing and handles CRAM and remote reads. Both HTSlib
+  and the native BGZF reader use [libdeflate](https://github.com/ebiggers/libdeflate),
+  which supports ARM and whole-buffer decompression under the MIT license.
+- The [mosdepth paper](https://doi.org/10.1093/bioinformatics/btx699)
+  describes counting aligned blocks by changes at their endpoints and a
+  prefix sum. REX already uses that approach in `WindowParts.swift`.
+  Coverage summaries use a cumulative histogram or sort the actual counts
+  when the maximum depth would make the histogram too large.
+- [AIList](https://academic.oup.com/bioinformatics/article/35/23/4907/5509521)
+  is a useful comparison for nested intervals. REX uses a tree over sorted
+  blocks with a maximum end per node. Benchmark both on the same tracks
+  before considering a replacement.
+- [Roaring bitmaps](https://lemire.me/en/publication/arxiv14026407/) support
+  compact set operations on integers. [CRoaring](https://github.com/RoaringBitmap/CRoaring)
+  offers ARM NEON and a [choice of MIT or Apache 2.0](https://github.com/RoaringBitmap/CRoaring/blob/master/LICENSE).
+  Consider it for repeated operations on large sets of row indices. Picking a
+  single row already needs only two offsets. No additional library is used.
+
 ## Memory locality
 
 A cache fetches a line of neighboring bytes, not just one integer. Traversing

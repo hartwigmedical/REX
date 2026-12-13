@@ -55,3 +55,15 @@ import Testing
         #expect(alleles.otherQualityShare(at: 30, reference: UInt8(ascii: "A")) == nil)
     }
 }
+
+@Test func alleleSharesWidenBeforeAddingAndIgnoreMissingCalls() {
+    let counts = AlleleCounts(start: 40, counts: [.max, .max, 0, 0, 0, 0, 0, 0],
+                              qualities: [.max, .max, .max, .max, 0, 0, 0, 0])
+    #expect(counts.otherShare(at: 40, reference: UInt8(ascii: "a")) == 0.5)
+    #expect(counts.otherQualityShare(at: 40, reference: UInt8(ascii: "T")) == 0.75)
+    #expect(counts.otherQualityShare(at: 40, reference: UInt8(ascii: "N")) == nil)
+    for position in [39, 41, 42] {
+        #expect(counts.otherShare(at: position, reference: UInt8(ascii: "A")) == nil)
+        #expect(counts.otherQualityShare(at: position, reference: UInt8(ascii: "A")) == nil)
+    }
+}

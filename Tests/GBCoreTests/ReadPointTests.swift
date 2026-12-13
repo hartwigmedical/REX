@@ -141,3 +141,22 @@ import Testing
         }
     }
 }
+
+@Test func reusingASegmentBufferClearsClipsAndGapsBetweenReads() throws {
+    try withBam([
+        "a\t0\tchr1\t11\t60\t2S3M2I2M1D3M\t*\t0\t0\tGGACGTTACAGT\t*",
+        "b\t0\tchr1\t21\t60\t2S5M\t*\t0\t0\tGGAAAAA\t*",
+        "c\t0\tchr1\t31\t60\t5M\t*\t0\t0\tAAAAA\t*",
+    ]) { bam in
+        let window = try AlignmentWindow.fetch(reader: BamReader(path: bam), locus: Locus(contig: "chr1", start: 0, end: 40))
+        var buffer: [AlignmentWindow.Segment] = []
+        window.segments(0, includeSoftClips: true, into: &buffer)
+        #expect(buffer.map(\.referenceStart) == [8, 10, 13, 13, 15, 16])
+        window.segments(1, includeSoftClips: true, into: &buffer)
+        #expect(buffer.map(\.referenceStart) == [18, 20])
+        window.segments(1, includeSoftClips: false, into: &buffer)
+        #expect(buffer.map(\.queryStart) == [2])
+        window.segments(2, includeSoftClips: true, into: &buffer)
+        #expect(buffer.map(\.referenceStart) == [30])
+    }
+}

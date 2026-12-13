@@ -33,3 +33,21 @@ private let locus = Locus(contig: "chr1", start: 100, end: 110)
     #expect(scale.columns.isEmpty)
     #expect(scale.x(104) == 40)
 }
+
+@Test func insertionEdgesAndPositionsAgreeAtFractionalScales() {
+    let view = Locus(contig: "1", start: 100, end: 1100)
+    let columns = stride(from: 101, to: 1100, by: 3).map { InsertionColumn(position: $0, width: $0 % 7 + 1) }
+    let scale = Scale(locus: view, width: 813, columns: columns.reversed(), shift: 0.375)
+    for column in columns {
+        let start = scale.right(column.position - 1)
+        let end = scale.x(column.position)
+        #expect(scale.column(at: start) == column)
+        #expect(scale.column(at: end) == nil)
+        #expect(scale.column(at: end.nextDown) == column)
+        #expect(scale.column(at: start.nextDown) == nil)
+        #expect(scale.exactPosition((start + end) / 2) == Double(column.position))
+    }
+    for base in view.start..<view.end {
+        #expect(scale.position((scale.x(base) + scale.right(base)) / 2) == base)
+    }
+}

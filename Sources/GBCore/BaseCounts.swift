@@ -87,25 +87,29 @@ public struct AlleleCounts: Sendable, Equatable {
 
     public func counts(at position: Int) -> [Int]? {
         let at = position - start
-        guard at >= 0, at * 4 + 3 < counts.count else { return nil }
+        guard at >= 0, at < counts.count / 4 else { return nil }
         return (0..<4).map { Int(counts[at * 4 + $0]) }
     }
 
     public func otherShare(at position: Int, reference: UInt8) -> Double? {
-        guard let counts = counts(at: position), let own = Self.bases.firstIndex(of: reference & 0xDF) else { return nil }
-        let total = counts.reduce(0, +)
-        return total == 0 ? nil : Double(total - counts[own]) / Double(total)
+        otherShare(in: counts, at: position, reference: reference)
     }
 
     /// The share of a base's summed call quality that is not the reference's,
     /// as IGV weighs a column: a call counts for as much as its quality.
     public func otherQualityShare(at position: Int, reference: UInt8) -> Double? {
+        otherShare(in: qualities, at: position, reference: reference)
+    }
+
+    // A zoomed-out track checks every position. Sum the four values in
+    // place, widening before addition so high depth cannot overflow UInt32.
+    private func otherShare(in values: [UInt32], at position: Int, reference: UInt8) -> Double? {
         let at = position - start
-        guard at >= 0, at * 4 + 3 < qualities.count, let own = Self.bases.firstIndex(of: reference & 0xDF) else {
+        guard at >= 0, at < values.count / 4, let own = Self.bases.firstIndex(of: reference & 0xDF) else {
             return nil
         }
-        let sums = (0..<4).map { Double(qualities[at * 4 + $0]) }
-        let total = sums.reduce(0, +)
-        return total == 0 ? nil : (total - sums[own]) / total
+        let offset = at * 4
+        let total = Int(values[offset]) + Int(values[offset + 1]) + Int(values[offset + 2]) + Int(values[offset + 3])
+        return total == 0 ? nil : Double(total - Int(values[offset + own])) / Double(total)
     }
 }

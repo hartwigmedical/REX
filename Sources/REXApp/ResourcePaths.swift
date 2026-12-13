@@ -157,10 +157,9 @@ enum ResourcePaths {
             switch reference {
             case .missing:
                 break
-            case .underRoot:
+            case .underRoot(let path):
                 preferences.resourceRoot = root
-                preferences.referencePath = ""
-                if let build { preferences.referencePaths[String(build)] = nil }
+                preferences.rememberReference(path, build: build)
             case .elsewhere(let path):
                 preferences.rememberReference(path, build: build)
             }
@@ -189,7 +188,8 @@ enum ResourcePaths {
     }
 
     static func references(for contigs: [(name: String, length: Int)], build: Int?, besideBam bamPath: String?,
-                           preferences: Preferences, preferring inUse: String? = nil) -> [String] {
+                           preferences: Preferences, preferring inUse: String? = nil,
+                           onMismatch: (String, [String: Int]) -> Void = { _, _ in }) -> [String] {
         let candidates = [inUse].compactMap { $0 } + preferences.referenceCandidates(besideBam: bamPath, build: build)
         return candidates.filter { candidate in
             // Read over the network to be checked, when it is tried.
@@ -197,7 +197,9 @@ enum ResourcePaths {
             guard ReferenceFiles.isIndexed(candidate) else { return false }
             guard !contigs.isEmpty else { return true }
             let lengths = ReferenceFiles.contigLengths(ofIndexed: candidate)
-            return ContigNames.agree(contigs, with: { lengths[$0] })
+            let matches = ContigNames.agree(contigs, with: { lengths[$0] })
+            if !matches, !lengths.isEmpty { onMismatch(candidate, lengths) }
+            return matches
         }
     }
 

@@ -115,6 +115,35 @@ struct ChangedOnDiskTests {
         }
     }
 
+    @Test func aShortChromosomeKeepsTheSavedGenomeAndExplainsTheMismatch() async throws {
+        try await withFolder { folder in
+            let bam = try writeBam(in: folder, reads: 40, named: "pair")
+            func fasta(_ name: String, length: Int) throws -> String {
+                let path = folder.appendingPathComponent(name).path
+                try (">chr1\n" + String(repeating: "A", count: length) + "\n")
+                    .write(toFile: path, atomically: true, encoding: .utf8)
+                try "chr1\t\(length)\t6\t\(length)\t\(length + 1)\n"
+                    .write(toFile: path + ".fai", atomically: true, encoding: .utf8)
+                return path
+            }
+            let local = try fasta("local.fa", length: 5000)
+            var preferences = Preferences()
+            preferences.rememberReference(local, build: nil)
+            let model = BrowserModel(preferences: preferences)
+            await model.open(path: bam, at: "chr1:207-410")?.value
+            try await settle(model)
+            let warning = try #require(model.diagnostics.banner)
+            #expect(warning.what == "Reference genome mismatch")
+            #expect(warning.detail.contains("chr1") && warning.detail.contains("local.fa"))
+            #expect(model.preferences.referencePath == local)
+            #expect(model.reference == nil && model.referenceBases == nil)
+            let matching = try fasta("matching.fa", length: 10000)
+            model.loadReference(path: matching)
+            #expect(model.diagnostics.banner == nil)
+            #expect(model.referencePathInUse == matching)
+        }
+    }
+
     private func withFolder(_ body: (URL) async throws -> Void) async throws {
         let folder = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)

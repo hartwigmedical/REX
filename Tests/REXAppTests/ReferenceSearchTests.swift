@@ -1,3 +1,4 @@
+import GBCore
 import Foundation
 import Testing
 @testable import REXApp
@@ -51,7 +52,8 @@ private func genome(_ relative: String, in folder: URL, chromosome1: Int) throws
     preferences.referencePath = "/an/older/pick.fa"
     found.apply(to: &preferences)
     #expect(preferences.resourceRoot == root)
-    #expect(preferences.referencePath.isEmpty)
+    #expect(preferences.referencePath == "/an/older/pick.fa")
+    #expect(preferences.referencePaths["38"] == fasta)
     #expect(ResourcePaths.reference(of: preferences) == fasta)
 }
 
@@ -113,7 +115,7 @@ private func fasta(_ relative: String, in folder: URL, contigs: [(String, Int)])
     #expect(ResourcePaths.references(for: grch37Bam, build: 37, besideBam: nil, preferences: preferences,
                                      preferring: grch38) == [hg19])
     #expect(ResourcePaths.references(for: [], build: nil, besideBam: nil, preferences: preferences)
-            == [grch38, hg19])
+            == [hg19, grch38])
 }
 
 @Test func aGenomeWithoutItsFaiIsNamedSoItCanBeIndexed() throws {
@@ -177,4 +179,36 @@ private func fasta(_ relative: String, in folder: URL, contigs: [(String, Int)])
     preferences.rememberReference("/not-mounted/reference.fa", build: 38)
     try JSONEncoder().encode(preferences).write(to: settings)
     #expect(Preferences.load(from: settings) == preferences)
+}
+
+@Test @MainActor func restartKeepsTheLastLocalGenomeAndSessionChoicesStayInTheirTab() async throws {
+    let folder = try emptyFolder()
+    defer { try? FileManager.default.removeItem(at: folder) }
+    let settings = folder.appendingPathComponent("settings.json")
+    let newer = try genome("38.fa", in: folder, chromosome1: 248_956_422)
+    let older = try genome("37.fa", in: folder, chromosome1: 249_250_621)
+    let custom = try genome("custom.fa", in: folder, chromosome1: 4)
+    var preferences = Preferences()
+    preferences.rememberReference(newer, build: 38)
+    preferences.rememberReference(older, build: 37)
+    try JSONEncoder().encode(preferences).write(to: settings)
+    let model = BrowserModel(preferences: Preferences.load(from: settings))
+    model.lookForReference()
+    for _ in 0..<200 where !model.referenceLooked { try await Task.sleep(for: .milliseconds(10)) }
+    #expect(model.referencePathInUse == older)
+    #expect(model.preferences.referenceCandidates(besideBam: nil, build: 38).first == newer)
+
+    var tab = Session.Tab()
+    tab.reference = Session.File(path: custom)
+    await model.restore(tab, from: folder.path)
+    #expect(model.referencePathInUse == custom)
+    #expect(model.preferences == preferences)
+
+    model.loadReference(path: custom)
+    try JSONEncoder().encode(model.preferences).write(to: settings)
+    let saved = Preferences.load(from: settings)
+    #expect(ResourcePaths.reference(of: saved) == custom)
+    try FileManager.default.removeItem(atPath: custom + ".fai")
+    #expect(ResourcePaths.reference(of: saved) == newer)
+    #expect(saved.referencePath == custom)
 }

@@ -230,12 +230,11 @@ extension BrowserModel {
 
         // The reference before the reads, so a CRAM decodes against it. The
         // one Settings names is found by the first BAM's open, so only another
-        // is loaded here, once: it then becomes the one Settings names, and
-        // loading it drops every reader's cache.
+        // is loaded here. A session's choice belongs to this tab alone.
         if let reference = tab.reference?.located(from: folder).path, reference != referencePathInUse,
            tab.bams.isEmpty || (reference != preferences.referencePath && !preferences.referencePaths.values.contains(reference)) {
             if BamReader.isRemote(reference) || FileManager.default.fileExists(atPath: reference) {
-                loadReference(path: reference)
+                loadReference(path: reference, remember: false)
             } else {
                 diagnostics.record(.warning, what: "The session's reference is not on this Mac",
                                    detail: "\(URL(fileURLWithPath: reference).lastPathComponent) is not where the session says.",

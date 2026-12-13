@@ -246,13 +246,8 @@ public struct AlignmentWindow: Sendable {
             }
 
             if operation == .insertion {
-                if includeSoftClips || true {
-                    result.append(Segment(referenceStart: reference,
-                                          referenceEnd: reference,
-                                          queryStart: query,
-                                          operation: .insertion,
-                                          queryLength: length))
-                }
+                result.append(Segment(referenceStart: reference, referenceEnd: reference,
+                                      queryStart: query, operation: .insertion, queryLength: length))
                 query += length
                 continue
             }
@@ -294,25 +289,54 @@ public struct AlignmentWindow: Sendable {
         }
     }
 
+    private struct InsertionCount: Sendable {
+        let position: Int
+        var width = 0
+        var reads = 0
+    }
+
+    // The coverage marks and expanded columns use the same counts. Keep one
+    // interval per window, with room to pan, independent of cutoffs and cap.
+    private let insertions = OSAllocatedUnfairLock<(Locus, [InsertionCount])?>(initialState: nil)
+
+    private func countInsertions(in range: Locus) -> [InsertionCount] {
+        var sites: [Int: InsertionCount] = [:]
+        for i in 0..<count where Int(end[i]) > range.start && Int(start[i]) < range.end {
+            var position = Int(start[i])
+            for packed in operations(i) {
+                let op = gb_cigar_op(packed)
+                let length = Int(gb_cigar_oplen(packed))
+                if Int32(op) == BAM_CINS, position > range.start, position < range.end {
+                    var site = sites[position] ?? InsertionCount(position: position)
+                    site.reads += 1
+                    site.width = max(site.width, length)
+                    sites[position] = site
+                }
+                if gb_cigar_type(op) & 2 != 0 { position += length }
+                if position >= range.end { break }
+            }
+        }
+        return sites.values.sorted { $0.position < $1.position }
+    }
+
     /// Every site in the view where reads insert: how many reads insert
     /// there, the depth there and its longest insertion, up to `cap` bases.
     public func insertionCounts(in view: Locus, cap: Int = 30)
         -> [(position: Int, width: Int, reads: Int, depth: Int)] {
         guard view.contig == locus.contig else { return [] }
-        var reads: [Int: Int] = [:]
-        var longest: [Int: Int] = [:]
-        for i in 0..<count where Int(end[i]) > view.start && Int(start[i]) < view.end {
-            for segment in segments(i) where segment.operation == .insertion {
-                let site = segment.referenceStart
-                guard site > view.start, site < view.end else { continue }
-                reads[site, default: 0] += 1
-                longest[site] = max(longest[site] ?? 0, segment.queryLength)
-            }
+        let sites = insertions.withLock { cached -> [InsertionCount] in
+            if let (range, counts) = cached, range.contains(view) { return counts }
+            let padding = min(view.length, 2000, Int.max - view.end)
+            let range = Locus(contig: view.contig, start: view.start - padding, end: view.end + padding)
+            let counts = countInsertions(in: range)
+            cached = (range, counts)
+            return counts
         }
-        return reads.keys.sorted().map { site in
-            let offset = site - locus.start
+        return sites.compactMap { site in
+            guard site.position > view.start, site.position < view.end else { return nil }
+            let offset = site.position - locus.start
             let depth = coverage.indices.contains(offset) ? Int(coverage[offset]) : 0
-            return (site, min(cap, longest[site] ?? 0), reads[site] ?? 0, depth)
+            return (site.position, min(cap, site.width), site.reads, depth)
         }
     }
 
@@ -332,6 +356,33 @@ public struct AlignmentWindow: Sendable {
         Cigar.softClips(operations(i))
     }
 
+    // Each packed row occupies one slice, in file order for overlapping mates
+    // and ties when picking. Group heading rows have empty slices.
+    private var rowOffsets: [Int32] = [0]
+    private var indicesByRow: [Int32] = []
+
+    private mutating func indexRows() {
+        var offsets = [Int32](repeating: 0, count: rowCount + 1)
+        for r in row { offsets[Int(r)] += 1 }
+        for i in 1..<offsets.count { offsets[i] += offsets[i - 1] }
+        var indices = [Int32](repeating: 0, count: count)
+        for i in row.indices.reversed() {
+            let r = Int(row[i])
+            offsets[r] -= 1
+            indices[Int(offsets[r])] = Int32(i)
+        }
+        rowOffsets = offsets
+        indicesByRow = indices
+    }
+
+    /// Read indices in the requested band, clipped to the packed rows.
+    public func readIndices(inRows rows: ClosedRange<Int>) -> ArraySlice<Int32> {
+        let first = max(0, rows.lowerBound)
+        let last = min(rowCount - 1, rows.upperBound)
+        guard first <= last else { return [] }
+        return indicesByRow[Int(rowOffsets[first])..<Int(rowOffsets[last + 1])]
+    }
+
     /// Index of the read drawn at a point, for click to inspect.
     ///
     /// `tolerance` is in reference bases and should be derived from the current
@@ -342,7 +393,8 @@ public struct AlignmentWindow: Sendable {
                      includingClips: Bool = false) -> Int? {
         var nearest: (index: Int, distance: Int)?
 
-        for i in 0..<count where Int(row[i]) == wanted {
+        for index in readIndices(inRows: wanted...wanted) {
+            let i = Int(index)
             let from = Int(includingClips ? drawnFrom[i] : start[i])
             let to = Int(includingClips ? drawnTo[i] : end[i])
 
@@ -362,11 +414,17 @@ public struct AlignmentWindow: Sendable {
     /// sweeping a selection out with a drag.
     public func reads(inReferenceRange range: ClosedRange<Int>,
                       rows: ClosedRange<Int>) -> [Int] {
-        (0..<count).filter { i in
-            rows.contains(Int(row[i]))
-                && Int(end[i]) >= range.lowerBound
-                && Int(start[i]) <= range.upperBound
+        let candidates = readIndices(inRows: rows)
+        // A broad sweep is already cheap in file order. Avoid sorting it.
+        if candidates.count > count / 8 {
+            return (0..<count).filter { i in
+                rows.contains(Int(row[i])) && Int(end[i]) >= range.lowerBound && Int(start[i]) <= range.upperBound
+            }
         }
+        return candidates.compactMap { index -> Int? in
+            let i = Int(index)
+            return Int(end[i]) >= range.lowerBound && Int(start[i]) <= range.upperBound ? i : nil
+        }.sorted()
     }
 
     /// Base call at a query offset, as an ASCII character.
@@ -529,6 +587,7 @@ public struct AlignmentWindow: Sendable {
         window.packRows(viewAsPairs: viewAsPairs, pinned: pinned, rules: rules, at: at,
                         junctions: junctions.isEmpty ? [at] : junctions, reference: sortReference, packed: packed,
                         trace: trace)
+        window.indexRows()
         profile?.end(packing)
         let caching = profile?.begin("cache and prefetch")
         if cacheWindow { reader.native?.windows.store(window, for: key) }
@@ -762,12 +821,8 @@ public struct AlignmentWindow: Sendable {
             if last - first > limit {
                 let candidates = order[first..<last].filter { !pinned.contains(nameHash[$0]) }
                 if candidates.count > limit {
-                    let ranked = candidates.sorted {
-                        let a = Downsampling.rank(nameHash[$0]), b = Downsampling.rank(nameHash[$1])
-                        return a != b ? a < b : $0 < $1
-                    }
-                    for index in ranked[limit...] { keep[index] = false }
-                    found.append(Thinned(start: bin * width, end: bin * width + width, hidden: ranked.count - limit))
+                    Downsampling.thin(candidates, hashes: nameHash, limit: limit, keep: &keep)
+                    found.append(Thinned(start: bin * width, end: bin * width + width, hidden: candidates.count - limit))
                 }
             }
             first = last
@@ -1532,7 +1587,7 @@ public struct AlignmentWindow: Sendable {
     public var approximateBytes: Int {
         count * 64 + cigarArena.count * 4 + sequenceArena.count + qualityArena.count + t0Arena.count
             + coverage.count * 4
-            + leftOut.count * 10
+            + leftOut.count * 10 + (rowOffsets.count + indicesByRow.count) * 4
     }
 }
 

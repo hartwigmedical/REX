@@ -14,12 +14,16 @@ file. To check holds what a person still has to try by hand before the work in N
 
 ### Under way
 
-- **C** An IGV session with one locus, opened into a tab split in two, shows one locus, where the split stays
-
 ### Built, not yet committed
+
+- **B** Drawing, picking and selecting reads use an index of packed rows. Coverage marks and expanded columns share insertion counts as the view moves.
+- **B** Downsampling a deep stretch sorts only the reads near the cutoff and keeps the same reads as sorting the whole stretch.
+- **B** An IGV session with one locus closes the split in a reused tab. Both IGV loci count from one at either display setting.
+- **B** Panning and zooming search genes, variants and features by interval. Opening the same VCF twice while it loads reads it once.
 
 ## To check
 
+- Deep BAMs at several row heights, grouped and in pairs. Scroll across the joins between drawing bands, hover over mates sharing a row, drag a selection and pan past an expanded insertion.
 - Packing and the zoom slider on a real deep BAM, such as a viral contig: zoomed out over a deep stretch, a shallow one beside it shows its reads in the top rows; no holes at 8 kb; Sort by strand and Group by keep the rows full; a pinch about the line keeps the reads where they were; the slider dragged to its left end from views near either end of the contig shows all of it
 
 - Onboarding: a first launch on a Mac with no REX settings shows it once and an existing install does not; File, Re-run Onboarding; the card and its pages on a Retina screen

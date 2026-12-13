@@ -173,7 +173,7 @@ extension BrowserModel {
                 if first == nil { first = task }
             }
         }
-        if first == nil, !sources.isEmpty, let locus = request.locus { goCountingFromOne(to: locus) }
+        if first == nil, !contigs.isEmpty, let locus = request.locus { goCountingFromOne(to: locus) }
         log.info("view", "opened by \(asker), \(counted(request.files.count, "file"))")
         Task {
             await first?.value
@@ -185,7 +185,7 @@ extension BrowserModel {
                                         detail: "It named GRCh\(asked), and the reads are on GRCh\(build.rawValue).",
                                         remedy: "They are shown against GRCh\(build.rawValue), the build their contigs match.")
             }
-            if let compare = request.compare { self.openCompare(compare) }
+            if let compare = request.compare { self.openCompare(compare, base: .one) }
             // Each line on its own base, so lines a base apart all stay.
             for line in [request.line].compactMap({ $0 }) + (request.lines ?? []) {
                 guard let colon = line.lastIndex(of: ":"), let position = Int(line[line.index(after: colon)...]),
@@ -573,6 +573,9 @@ enum Sessions {
         }
         guard showTab(for: request, in: workspace, asker: "the IGV session") else { return }
         let model = workspace.active
+        if request.locus != nil, request.compare == nil, model.compareLocus != nil {
+            model.closeCompare()
+        }
         model.trackNames.merge(session.names) { _, named in named }
         model.apply(request, asker: "the IGV session")
         for track in session.featureTracks {

@@ -432,6 +432,36 @@ public enum Downsampling {
         return sorted.isEmpty ? 1 : sorted[(sorted.count - 1) / 2]
     }
 
+    /// Keep the lowest ranks. In deep stretches the high byte alone puts
+    /// most reads on one side of the cutoff. Only its bucket needs sorting.
+    static func thin(_ candidates: [Int], hashes: ContiguousArray<UInt64>, limit: Int, keep: inout [Bool]) {
+        var remaining = limit
+        var boundary = candidates
+        if candidates.count >= 256 {
+            func bucket(_ i: Int) -> Int { Int(rank(hashes[i]) >> 56) }
+            var sizes = [Int](repeating: 0, count: 256)
+            for i in candidates { sizes[bucket(i)] += 1 }
+            var cutoff = 0
+            while remaining > sizes[cutoff] {
+                remaining -= sizes[cutoff]
+                cutoff += 1
+            }
+            boundary = []
+            boundary.reserveCapacity(sizes[cutoff])
+            for i in candidates {
+                let b = bucket(i)
+                if b > cutoff { keep[i] = false }
+                if b == cutoff { boundary.append(i) }
+            }
+        }
+        guard boundary.count > remaining else { return }
+        boundary.sort {
+            let a = rank(hashes[$0]), b = rank(hashes[$1])
+            return a != b ? a < b : $0 < $1
+        }
+        for i in boundary.dropFirst(remaining) { keep[i] = false }
+    }
+
     /// Where a read stands to be kept: the lowest are. From its name alone,
     /// so it is the same in every window, at every zoom, and the same for a
     /// read's mate and its other alignments.

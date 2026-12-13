@@ -103,8 +103,12 @@ struct ReadsPicture: @unchecked Sendable {
             indelMark(quality).appendRect(scale.pixelRect(from: x - width / 2, to: x + width / 2, y: top, height: height))
         }
 
-        for i in 0..<data.count {
-            if i & 4095 == 0, let stopped, stopped() { return false }
+        // Include neighbours for rounded row edges and keep the exact pixel test below.
+        let firstRow = Int(floor((dirtyRect.minY - inset) / rowHeight)) - 2
+        let lastRow = Int(ceil((dirtyRect.maxY - inset) / rowHeight)) + 1
+        for (offset, index) in data.readIndices(inRows: firstRow...lastRow).enumerated() {
+            if offset & 4095 == 0, let stopped, stopped() { return false }
+            let i = Int(index)
             if settings.onlyInterestingRealignments {
                 guard let verdict = settings.realignmentVerdicts[data.nameHash[i]],
                       verdict.isInteresting else { continue }
@@ -971,8 +975,6 @@ enum ReadsRenderer {
         let data = picture.data
         let rowHeight = picture.settings.rowHeight.points
         guard count > 1, rowHeight > 0, data.rowCount > 1 else { return [0..<height] }
-        var reads = [Int](repeating: 0, count: data.rowCount)
-        for row in data.row where row >= 0 && Int(row) < reads.count { reads[Int(row)] += 1 }
         /// Where row `row` starts, in the bitmap's pixel rows.
         func top(_ row: Int) -> Int {
             Int((((CGFloat(row) * rowHeight + picture.inset).rounded() - rect.minY) * scale).rounded())
@@ -980,12 +982,12 @@ enum ReadsRenderer {
         let first = max(0, Int(((rect.minY - picture.inset) / rowHeight).rounded(.down)))
         let last = min(data.rowCount - 1, Int(((rect.maxY - picture.inset) / rowHeight).rounded(.up)))
         guard first < last else { return [0..<height] }
-        let total = reads[first...last].reduce(0, +)
+        let total = data.readIndices(inRows: first...last).count
         guard total > 0 else { return [0..<height] }
         var cuts = [0]
         var sum = 0
         for row in first..<last {
-            sum += reads[row]
+            sum += data.readIndices(inRows: row...row).count
             guard sum * count >= total * cuts.count else { continue }
             let cut = top(row + 1)
             if cut > cuts[cuts.count - 1], cut < height { cuts.append(cut) }

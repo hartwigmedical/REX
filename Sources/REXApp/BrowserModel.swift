@@ -40,6 +40,8 @@ final class BrowserModel {
     private(set) var variantsInView: [UUID: [Variant]] = [:]
     var selectedVariant: Variant?
 
+    @PerceptionIgnored private var openingVariants: [String: Task<Void, Never>] = [:]
+
     /// Opens a VCF or BCF as a track beneath the alignments, off the main
     /// actor: an SV caller's runs to tens of thousands of events to join.
     @discardableResult
@@ -50,8 +52,10 @@ final class BrowserModel {
             status = "\(shown) is already open"
             return nil
         }
+        if let pending = openingVariants[path] { return pending }
         let job = activity.begin("Reading variants", detail: shown)
-        return Task {
+        let task = Task {
+            defer { self.openingVariants[path] = nil }
             let outcome: Result<VariantTrack, Error>
             do {
                 try await self.authoriseCloud(path: path, indexPath: nil)
@@ -78,6 +82,8 @@ final class BrowserModel {
                 self.status = "Could not open that VCF"
             }
         }
+        openingVariants[path] = task
+        return task
     }
 
     /// A tab with neither BAM nor track left starts again: the next track
@@ -547,7 +553,7 @@ final class BrowserModel {
         reloadCompare()
     }
 
-    func openCompare(_ text: String) {
+    func openCompare(_ text: String, base: CoordinateBase = Coordinates.base) {
         let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
         if let gene = geneSuggestions(trimmed).first(where: {
             $0.name.caseInsensitiveCompare(trimmed) == .orderedSame
@@ -555,7 +561,7 @@ final class BrowserModel {
             openCompare(target)
             return
         }
-        guard let parsed = Locus.parse(trimmed, base: Coordinates.base, contigLength: { name in
+        guard let parsed = Locus.parse(trimmed, base: base, contigLength: { name in
             self.contigs.first { $0.name == name }?.length
         }) else {
             log.warning("compare", "could not read '\(text)' as a locus")
@@ -611,6 +617,11 @@ final class BrowserModel {
         compareFetchTask = nil
         compareFetching = nil
         compareRestingRead?.cancel()
+        compareRestingRead = nil
+        compareGeneLookup?.cancel()
+        compareGeneLookup = nil
+        compareGenesInView = []
+        compareWholeView = nil
         isCompareLoading = false
         compareLocus = nil
         compareRenderedLocus = nil
@@ -3092,13 +3103,16 @@ final class BrowserModel {
             // are the ones Expand insertions opens and a mark sits over.
             var widths: [Int: Int] = [:]
             var recurring = Set<Int>()
+            let cutoff = settings.insertionCutoff
+            let share = Double(cutoff.percent) / 100
             for window in windows {
-                for site in window.insertionSites(in: view, minimumReads: 1, share: 0) {
+                for site in window.insertionCounts(in: view) {
                     widths[site.position] = max(widths[site.position] ?? 0, site.width)
+                    if AlignmentWindow.recurs(reads: site.reads, depth: site.depth,
+                                              minimumReads: cutoff.reads, share: share) {
+                        recurring.insert(site.position)
+                    }
                 }
-                recurring.formUnion(window.insertionSites(in: view, minimumReads: settings.insertionCutoff.reads,
-                                                          share: Double(settings.insertionCutoff.percent) / 100)
-                    .map(\.position))
             }
             let open = widths.compactMap { site, longest -> InsertionColumn? in
                 switch chosen[site] {
@@ -3447,14 +3461,8 @@ final class BrowserModel {
         let vdj = settings.expandsVdjGenes ? vdjGenes : []
 
         let lookup = Task.detached(priority: .userInitiated) {
-            // Linear scan of 40k genes is cheap next to a BAM fetch.
-            var hits: [Gene] = []
-            for index in 0..<geneCatalog.count {
-                guard let gene = geneCatalog.gene(atIndex: index) else { continue }
-                if gene.contig == contig, gene.overlaps(target) {
-                    hits.append(gene)
-                }
-            }
+            guard !Task.isCancelled else { return }
+            let hits = geneCatalog.genes(overlapping: Locus(contig: contig, start: target.start, end: target.end))
             // Every gene in view, which the track packs into rows. Only the
             // first six were kept, so a busy view lost the rest without a word.
             // Each is its MANE Select or canonical transcript, then its MANE

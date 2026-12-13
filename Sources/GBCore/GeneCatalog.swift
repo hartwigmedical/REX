@@ -87,6 +87,14 @@ public struct Gene: Sendable, Identifiable, Hashable {
 /// prefix search so the search field can suggest as the user types.
 public final class GeneCatalog: @unchecked Sendable {
 
+    // Keep offsets so driver annotations applied after loading stay visible.
+    private struct Span: TrackInterval {
+        let start: Int
+        let end: Int
+        let offset: Int
+    }
+
+    private var byContig: [String: IntervalIndex<Span>] = [:]
     private var genes: [Gene] = []
     private var byUppercasedName: [String: Int] = [:]
     private var sortedNames: [String] = []
@@ -103,10 +111,11 @@ public final class GeneCatalog: @unchecked Sendable {
             throw HtsError.ioFailed("no ensembl_gene_data.csv in \(directory)")
         }
 
+        var spans: [String: [Span]] = [:]
         for line in contents.split(separator: "\n").dropFirst() {
             let columns = line.split(separator: ",", omittingEmptySubsequences: false)
             guard columns.count >= 7,
-                  let start = Int(columns[4]), let end = Int(columns[5]) else { continue }
+                  let start = Int(columns[4]), let end = Int(columns[5]), start > 0, end >= start else { continue }
 
             let gene = Gene(id: String(columns[0]),
                             name: String(columns[1]),
@@ -116,9 +125,16 @@ public final class GeneCatalog: @unchecked Sendable {
                             isForward: columns[3] == "1",
                             band: String(columns[6]))
             byUppercasedName[gene.name.uppercased()] = genes.count
+            spans[gene.contig, default: []].append(Span(start: start - 1, end: end, offset: genes.count))
             genes.append(gene)
         }
+        byContig = spans.mapValues(IntervalIndex.init)
         sortedNames = byUppercasedName.keys.sorted()
+    }
+
+    /// The contig is named as in the Ensembl cache.
+    public func genes(overlapping locus: Locus) -> [Gene] {
+        byContig[locus.contig]?.overlapping(locus).map { genes[$0.offset] } ?? []
     }
 
     /// Marks genes that appear in the driver panel.

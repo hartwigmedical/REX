@@ -57,7 +57,7 @@ private func deepLines() -> [String] {
         let sorted = candidates.sorted {
             (Downsampling.rank(hashes[$0]), $0) < (Downsampling.rank(hashes[$1]), $1)
         }
-        for limit in [1, 17, n / 2, candidates.count - 1] {
+        for limit in [1, 17, n / 2, candidates.count - 1, candidates.count, n + 1] {
             var keep = [Bool](repeating: true, count: n)
             Downsampling.thin(candidates, hashes: hashes, limit: limit, keep: &keep)
             var expected = [Bool](repeating: true, count: n)

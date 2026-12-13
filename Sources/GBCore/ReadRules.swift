@@ -435,6 +435,8 @@ public enum Downsampling {
     /// Keep the lowest ranks. In deep stretches the high byte alone puts
     /// most reads on one side of the cutoff. Only its bucket needs sorting.
     static func thin(_ candidates: [Int], hashes: ContiguousArray<UInt64>, limit: Int, keep: inout [Bool]) {
+        // Nothing to hide. The walk over the buckets below needs more reads than the limit.
+        guard candidates.count > limit else { return }
         var remaining = limit
         var boundary = candidates
         if candidates.count >= 256 {

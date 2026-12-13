@@ -55,3 +55,78 @@ import Testing
         #expect(alleles.otherQualityShare(at: 30, reference: UInt8(ascii: "A")) == nil)
     }
 }
+
+@Test func alleleSharesWidenBeforeAddingAndIgnoreMissingCalls() {
+    let counts = AlleleCounts(start: 40, counts: [.max, .max, 0, 0, 0, 0, 0, 0],
+                              qualities: [.max, .max, .max, .max, 0, 0, 0, 0])
+    #expect(counts.otherShare(at: 40, reference: UInt8(ascii: "a")) == 0.5)
+    #expect(counts.otherQualityShare(at: 40, reference: UInt8(ascii: "T")) == 0.75)
+    #expect(counts.otherQualityShare(at: 40, reference: UInt8(ascii: "N")) == nil)
+    for position in [39, 41, 42] {
+        #expect(counts.otherShare(at: position, reference: UInt8(ascii: "A")) == nil)
+        #expect(counts.otherQualityShare(at: position, reference: UInt8(ascii: "A")) == nil)
+    }
+}
+
+@Test func packedAllelesMatchIndividualCallsAfterClippingAndQualityFiltering() throws {
+    try withBam([
+        "a\t0\tchr1\t11\t60\t2S3M2I2M1D3M\t*\t0\t0\tGGACGTTACAGT\t!+5I!+5I!+5I",
+        "b\t16\tchr1\t11\t60\t3=1X2N5M\t*\t0\t0\tACGTNACGT\t*",
+        "c\t0\tchr1\t11\t60\t15M\t*\t0\t0\tACMGRSVTWYHKDBN\t*",
+        "d\t0\tchr1\t12\t60\t10M\t*\t0\t0\t*\t*",
+    ]) { bam in
+        for engine in [ReadEngine.htslib, .native] {
+            let reader = try BamReader(path: bam, engine: engine)
+            let locus = Locus(contig: "chr1", start: 11, end: 19)
+            let window = try AlignmentWindow.fetch(reader: reader, locus: locus)
+            for cutoff in [0, 20, 41] {
+                var calls = [UInt32](repeating: 0, count: locus.length * 4)
+                var sums = calls
+                for pos in locus.start..<locus.end {
+                    for i in 0..<window.count {
+                        guard case .base(_, let query, false) = window.point(i, at: pos),
+                              let kind = AlleleCounts.bases.firstIndex(of: window.base(i, queryOffset: query)) else { continue }
+                        let q = window.quality(i, queryOffset: query)
+                        if let q, q < cutoff { continue }
+                        let at = (pos - locus.start) * 4 + kind
+                        calls[at] += 1
+                        sums[at] += UInt32(max(1, q ?? 1))
+                    }
+                }
+                let actual = window.withAlleles(minimumQuality: cutoff)
+                #expect(actual.alleles == AlleleCounts(start: locus.start, counts: calls, qualities: sums))
+                #expect(actual.approximateBytes == window.approximateBytes + locus.length * 32)
+            }
+        }
+    }
+}
+
+@Test func cachedAllelesFollowTheQualityCutoffAndCancelledRequestsDoNotPublish() throws {
+    let records = (0..<1024).map { "r\($0)\t0\tchr1\t11\t60\t4M\t*\t0\t0\tACGT\t!+5I" }
+    try withBam(records) { bam in
+        let reader = try BamReader(path: bam, engine: .native)
+        let locus = Locus(contig: "chr1", start: 0, end: 40)
+        let plain = try AlignmentWindow.fetch(reader: reader, locus: locus)
+        var checks = 0
+        #expect(throws: CancellationError.self) {
+            try plain.alleleCounts(minimumQuality: 20) {
+                checks += 1
+                if checks == 2 { throw CancellationError() }
+            }
+        }
+        let filtered = try AlignmentWindow.fetch(reader: reader, locus: locus, alleleMinimumQuality: 20)
+        let all = try AlignmentWindow.fetch(reader: reader, locus: locus, alleleMinimumQuality: 0)
+        let again = try AlignmentWindow.fetch(reader: reader, locus: locus, alleleMinimumQuality: 20)
+        #expect(plain.alleles == nil)
+        #expect(filtered.alleles?.counts(at: 10) == [0, 0, 0, 0])
+        #expect(filtered.alleles?.counts(at: 12) == [0, 0, 1024, 0])
+        #expect(all.alleles?.counts(at: 10) == [1024, 0, 0, 0])
+        #expect(again.alleles == filtered.alleles)
+        if reader.engine == .native, filtered.approximateBytes <= NativeWindowCache.budget / 2 {
+            #expect(again.serial == filtered.serial)
+        }
+        #expect(throws: CancellationError.self) {
+            try AlignmentWindow.fetch(reader: reader, locus: locus, alleleMinimumQuality: 20, shouldStop: { true })
+        }
+    }
+}

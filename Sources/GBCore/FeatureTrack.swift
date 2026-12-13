@@ -196,13 +196,12 @@ public final class FeatureTrack: @unchecked Sendable {
     /// Rows whose place could not be read, as a header repeated mid-file.
     public let skipped: Int
     /// By contig, chr set aside so either naming finds them, sorted by start.
-    private let byContig: [String: [Feature]]
-    private let longest: [String: Int]
+    private let byContig: [String: IntervalIndex<Feature>]
 
     public var count: Int { byContig.values.reduce(0) { $0 + $1.count } }
     public var contigs: [(name: String, length: Int)] {
         byContig.values.compactMap { features in
-            features.first.map { ($0.contig, features.reduce(0) { max($0, $1.end) }) }
+            features.first.map { ($0.contig, features.maxEnd) }
         }.sorted { $0.0 < $1.0 }
     }
     /// The first feature in the file, where a view of the track alone opens.
@@ -243,8 +242,7 @@ public final class FeatureTrack: @unchecked Sendable {
         self.skipped = skipped
         first = features.first
         let grouped = Dictionary(grouping: features) { Self.key($0.contig) }
-        byContig = grouped.mapValues { $0.sorted { $0.start < $1.start } }
-        longest = grouped.mapValues { $0.reduce(0) { max($0, $1.end - $1.start) } }
+        byContig = grouped.mapValues(IntervalIndex.init)
     }
 
     private static func key(_ contig: String) -> String {
@@ -254,17 +252,7 @@ public final class FeatureTrack: @unchecked Sendable {
 
     /// Features overlapping a locus, whichever way the file names the contig.
     public func features(in locus: Locus) -> [Feature] {
-        let key = Self.key(locus.contig)
-        guard let sorted = byContig[key] else { return [] }
-        // A range can start well before the window, so the search goes back
-        // by the longest one on the contig.
-        let from = locus.start - (longest[key] ?? 0)
-        var low = 0, high = sorted.count
-        while low < high {
-            let middle = (low + high) / 2
-            if sorted[middle].start < from { low = middle + 1 } else { high = middle }
-        }
-        return sorted[low...].prefix { $0.start < locus.end }.filter { $0.end > locus.start }
+        byContig[Self.key(locus.contig)]?.overlapping(locus) ?? []
     }
 
     /// Every value of a feature's row, by column.

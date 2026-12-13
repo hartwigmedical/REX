@@ -1355,7 +1355,7 @@ private struct WelcomeCard: View {
     /// One way to open a file, its key as Keybindings has it now beside it.
     private func way(_ command: String, _ what: String) -> some View {
         HStack(spacing: 10) {
-            Text(KeyCommand.named(command)?.shortcut.map { "\($0)" } ?? "")
+            Text(KeyCommand.named(command)?.shortcut?.description ?? "")
                 .font(.ui(size: 11, weight: .semibold, design: .monospaced))
                 .foregroundStyle(Theme.swiftUIText)
                 .padding(.horizontal, 6).padding(.vertical, 2)

@@ -179,7 +179,7 @@ struct NativeOptions {
     }
 }
 
-private struct Generator {
+struct Generator {
     private var state: UInt64
     init(seed: UInt64) { state = seed }
     mutating func next() -> UInt64 {
@@ -195,12 +195,6 @@ private func timed<R>(_ body: () throws -> R) rethrows -> (Double, R) {
     let start = DispatchTime.now()
     let result = try body()
     return (Double(DispatchTime.now().uptimeNanoseconds - start.uptimeNanoseconds) / 1e9, result)
-}
-
-private func median(_ values: [Double]?) -> Double {
-    guard let values, !values.isEmpty else { return 0 }
-    let sorted = values.sorted()
-    return sorted[sorted.count / 2]
 }
 
 func grouped(_ value: Int) -> String {
@@ -220,83 +214,25 @@ func grouped(_ value: Int) -> String {
 func runSession(_ arguments: [String]) throws {
     guard arguments.count >= 2 else { fail(usage) }
     let path = arguments[1]
-    var actions = 300
-    var seed: UInt64 = 20_260_930
-    var pause = 0.1
-    var words = arguments.dropFirst(2).makeIterator()
-    while let word = words.next() {
-        switch word {
-        case "--actions": actions = words.next().flatMap(Int.init) ?? actions
-        case "--seed": seed = words.next().flatMap(UInt64.init) ?? seed
-        case "--pause": pause = words.next().flatMap(Double.init) ?? pause
-        default: fail("unknown option \(word)")
-        }
-    }
+    let options = try SessionOptions(arguments.dropFirst(2), single: false)
+    let (actions, seed, pause) = (options.actions, options.seed, options.pause)
     let readers: [(String, BamReader)] = [("htslib", try BamReader(path: path, threads: 4, engine: .htslib)),
                                           ("native", try BamReader(path: path, threads: 4, engine: .native))]
     guard readers[1].1.engine == .native else { fail("the native engine does not read \(path)") }
-    let probe = readers[0].1
-    let primary = (0..<probe.referenceCount).compactMap { tid -> (String, Int)? in
-        guard let name = probe.referenceName(Int32(tid)) else { return nil }
-        let bare = name.hasPrefix("chr") ? String(name.dropFirst(3)) : name
-        return Int(bare).map { _ in (name, probe.referenceLength(Int32(tid))) }
-    }
-    guard !primary.isEmpty else { fail("no numbered chromosomes to sample") }
-
-    var random = Generator(seed: seed)
-    let views = [1_000, 5_000, 10_000, 30_000, 100_000, 150_000]
-    var view = Locus(contig: primary[0].0, start: 1_000_000, end: 1_010_000)
-    var fetched: Locus?
-    var history: [Locus] = []
     var times: [String: [String: [Double]]] = [:]
     var reads: [String: Int] = [:]
-    func length(of contig: String) -> Int { primary.first { $0.0 == contig }?.1 ?? view.end }
-    /// REX's fetch interval: the view with a margin either side.
-    func interval(for view: Locus) -> Locus {
-        let margin = min(max(view.length, 2_000), 50_000)
-        return Locus(contig: view.contig, start: max(0, view.start - margin),
-                     end: min(length(of: view.contig), view.end + margin))
-    }
-
+    var fetches = 0
     print("session       \((path as NSString).lastPathComponent), \(actions) actions, "
           + "\(Int(pause * 1000)) ms between them, \(NativeThreads.interactive) native threads")
-    for number in 0..<actions {
-        let roll = random.next() % 100
-        let kind: String
-        switch roll {
-        case 0..<25:
-            kind = "jump"
-            let (name, size) = primary[Int(random.next() % UInt64(primary.count))]
-            let width = views[Int(random.next() % UInt64(views.count))]
-            let start = Int(random.next() % UInt64(max(1, size - width)))
-            history.append(view)
-            view = Locus(contig: name, start: start, end: start + width)
-        case 25..<65:
-            kind = "pan"
-            let step = Int(Double(view.length) * (0.2 + Double(random.next() % 80) / 100))
-            let shift = random.next() & 1 == 0 ? step : -step
-            let start = max(0, min(length(of: view.contig) - view.length, view.start + shift))
-            view = Locus(contig: view.contig, start: start, end: start + view.length)
-        case 65..<75:
-            kind = "zoom in"
-            let width = max(500, view.length / 2)
-            view = Locus(contig: view.contig, start: view.centre - width / 2, end: view.centre + width / 2)
-        case 75..<85:
-            kind = "zoom out"
-            let width = min(150_000, view.length * 2)
-            let start = max(0, view.centre - width / 2)
-            view = Locus(contig: view.contig, start: start, end: start + width)
-        default:
-            kind = "back"
-            if let previous = history.popLast() { view = previous } else { continue }
-        }
-        // Inside what was fetched, REX draws without fetching.
-        if let fetched, fetched.contains(view) { continue }
-        let target = interval(for: view)
-        fetched = target
-        let order = number % 2 == 0 ? readers : readers.reversed()
+    try replaySession(reader: readers[0].1, actions: actions, seed: seed) { kind, _, request in
+        guard let target = request else { return }
+        let order = fetches.isMultiple(of: 2) ? readers : readers.reversed()
+        fetches += 1
+        var firstCount: Int?
         for (position, (label, reader)) in order.enumerated() {
             let (seconds, count) = try timed { try AlignmentWindow.fetch(reader: reader, locus: target).count }
+            if let firstCount, firstCount != count { throw HtsError.ioFailed("session read counts differ") }
+            firstCount = count
             times[label, default: [:]][kind, default: []].append(seconds)
             times[label, default: [:]]["all", default: []].append(seconds)
             if position == 0 { times[label, default: [:]]["all, went first", default: []].append(seconds) }
@@ -305,13 +241,8 @@ func runSession(_ arguments: [String]) throws {
         Thread.sleep(forTimeInterval: pause)
     }
 
-    func percentile(_ values: [Double], _ p: Double) -> Double {
-        guard !values.isEmpty else { return 0 }
-        let sorted = values.sorted()
-        return sorted[min(sorted.count - 1, Int(Double(sorted.count - 1) * p))]
-    }
     print("action           fetches   htslib p50 / p90 / max ms     native p50 / p90 / max ms     p50 faster")
-    for kind in ["jump", "pan", "zoom out", "back", "all", "all, went first"] {
+    for kind in ["jump", "pan", "zoom in", "zoom out", "back", "all", "all, went first"] {
         let a = times["htslib"]?[kind] ?? [], b = times["native"]?[kind] ?? []
         guard !a.isEmpty else { continue }
         print(String(format: "%-16@ %7d   %7.1f %7.1f %8.1f       %7.1f %7.1f %8.1f       %6.1fx",

@@ -244,3 +244,12 @@ private func bytes(_ path: String) throws -> Data { try Data(contentsOf: URL(fil
     }
     #expect(try sources.map { try Data(contentsOf: $0) } == before)
 }
+
+@Test func anIndexReplacingTheBamExtensionIsProtected() throws {
+    try withBam(reads) { bam in
+        let stem = (bam as NSString).deletingPathExtension
+        for suffix in [".bai", ".csi", ".crai"] {
+            #expect(throws: ReadOnly.Refused.self) { try ReadOnly.check(stem + suffix, against: [bam]) }
+        }
+    }
+}

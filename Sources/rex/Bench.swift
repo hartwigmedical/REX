@@ -4,6 +4,11 @@ import GBCore
 /// Validates the synthetic test bench: record counts against the manifest, then
 /// scenario-specific invariants that exercise the paths M4 and M5 depend on.
 func runBench(directory: String) throws {
+    let scratch = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+    try FileManager.default.createDirectory(at: scratch, withIntermediateDirectories: false)
+    defer { try? FileManager.default.removeItem(at: scratch) }
+    func indexPath(_ scenario: String) -> String { scratch.appendingPathComponent(scenario + ".rni").path }
+
     var failures = 0
 
     func check(_ label: String, _ condition: Bool, _ detail: String = "") {
@@ -19,13 +24,19 @@ func runBench(directory: String) throws {
     var expected: [String: (records: Int, notes: [String: String])] = [:]
     for line in manifest.split(separator: "\n").dropFirst() {
         let columns = line.split(separator: "\t", omittingEmptySubsequences: false).map(String.init)
-        guard columns.count >= 4, let records = Int(columns[2]) else { continue }
+        guard columns.count >= 4, !columns[0].isEmpty, !columns[0].contains("/"),
+              expected[columns[0]] == nil, let records = Int(columns[2]), records >= 0 else {
+            throw HtsError.ioFailed("invalid or duplicate scenario in manifest.tsv")
+        }
         var notes: [String: String] = [:]
         for entry in columns[3].split(separator: ";") {
             let parts = entry.split(separator: "=", maxSplits: 1).map(String.init)
             if parts.count == 2 { notes[parts[0]] = parts[1] }
         }
         expected[columns[0]] = (records, notes)
+    }
+    for required in ["split_sv", "multimap", "edge", "aligner_a", "aligner_b"] where expected[required] == nil {
+        throw HtsError.ioFailed("missing scenario in manifest.tsv: \(required)")
     }
     print("bench, \(expected.count) scenarios from \(manifestPath)\n")
 
@@ -41,7 +52,7 @@ func runBench(directory: String) throws {
         let got = try bam.countRecords()
         check("\(scenario): record count", got == want.records, "\(got)")
 
-        let sidecar = bamPath + ".rni"
+        let sidecar = indexPath(scenario)
         let stats = try NameIndexBuilder(bamPath: bamPath, outputPath: sidecar, threads: 4).build()
         check("\(scenario): sidecar is 16 B/record", stats.bytesPerRecord == 16.0)
 
@@ -58,16 +69,13 @@ func runBench(directory: String) throws {
 
     print("")
 
-    // split_sv: every template should reach more than one contig using only the
-    // SA tag and the mate, the M4 path, with no index involved.
+    // Check every supplementary, including any beyond the expected count.
     let splitBam = try BamReader(path: "\(directory)/split_sv.bam")
     var crossContig = 0
-    var sampled = 0
     _ = try splitBam.forEachRecord { record in
         guard record.isSupplementary else { return true }
         crossContig += 1
-        sampled += 1
-        return sampled < 500
+        return true
     }
     check("split_sv: supplementaries present",
           crossContig == Int(expected["split_sv"]?.notes["supplementary"] ?? "0"),
@@ -80,12 +88,10 @@ func runBench(directory: String) throws {
         if record.isPrimary { firstName = record.queryName; return false }
         return true
     }
-    if let name = firstName {
-        let index = try NameIndexReader(path: "\(directory)/multimap.bam.rni")
-        let hits = index.candidates(for: name)
-        check("multimap: index resolves all alignments of a read", hits.count >= 3,
-              "\(name) -> \(hits.count)")
-    }
+    guard let name = firstName else { throw HtsError.ioFailed("multimap has no primary alignment") }
+    let hits = try NameIndexReader(path: indexPath("multimap")).candidates(for: name)
+    check("multimap: index resolves all alignments of a read", hits.count >= 3,
+          "\(hits.count) hits")
 
     // edge: unmapped records are excluded from the index by design.
     let edgeBam = try BamReader(path: "\(directory)/edge.bam")
@@ -94,14 +100,14 @@ func runBench(directory: String) throws {
         if record.isUnmapped { unmapped += 1 }
         return true
     }
-    let edgeIndex = try NameIndexReader(path: "\(directory)/edge.bam.rni")
+    let edgeIndex = try NameIndexReader(path: indexPath("edge"))
     let edgeTotal = try edgeBam.countRecords()
     check("edge: unmapped excluded from index", edgeIndex.count == edgeTotal - unmapped,
           "\(edgeTotal) records, \(unmapped) unmapped, \(edgeIndex.count) indexed")
 
     // aligner_a vs aligner_b: the M5 set operations, against known ground truth.
-    let indexA = try NameIndexReader(path: "\(directory)/aligner_a.bam.rni")
-    let indexB = try NameIndexReader(path: "\(directory)/aligner_b.bam.rni")
+    let indexA = try NameIndexReader(path: indexPath("aligner_a"))
+    let indexB = try NameIndexReader(path: indexPath("aligner_b"))
 
     func hashSet(_ index: NameIndexReader) -> Set<UInt64> {
         var hashes = Set<UInt64>()
@@ -144,5 +150,5 @@ func runBench(directory: String) throws {
           moved == Int(notes["moved"] ?? "-1"), "\(moved) vs \(notes["moved"] ?? "?")")
 
     print(failures == 0 ? "\nall bench checks passed" : "\n\(failures) check(s) failed")
-    exit(failures == 0 ? 0 : 1)
+    if failures > 0 { throw HtsError.ioFailed("synthetic benchmark failed") }
 }

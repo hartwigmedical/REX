@@ -35,7 +35,7 @@ public enum ReadOnly {
     private static func guarded(_ source: String) -> [String] {
         let stem = (source as NSString).deletingPathExtension
         return [source, source + ".bai", source + ".csi", source + ".crai",
-                stem + ".bai", stem + ".crai"]
+                stem + ".bai", stem + ".csi", stem + ".crai"]
     }
 
     private static func resolved(_ path: String) -> String {

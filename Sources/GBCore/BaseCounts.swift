@@ -17,27 +17,45 @@ extension AlignmentWindow {
     }
 
     public func alleleCounts(minimumQuality: Int = 0) -> AlleleCounts? {
+        alleleCounts(minimumQuality: minimumQuality, checkCancellation: {})
+    }
+
+    func alleleCounts(minimumQuality: Int, checkCancellation: () throws -> Void) rethrows -> AlleleCounts? {
         guard loadsSequence, locus.length > 0 else { return nil }
+        try checkCancellation()
         var counts = [UInt32](repeating: 0, count: locus.length * 4)
         var qualities = [UInt32](repeating: 0, count: locus.length * 4)
+        // BAM stores two calls per byte, high nibble first. Only the four
+        // unambiguous codes (1, 2, 4, 8) contribute to the coverage colours.
+        let kinds = [-1, 0, 1, -1, 2, -1, -1, -1, 3, -1, -1, -1, -1, -1, -1, -1]
+        var buffer: [Segment] = []
         for i in 0..<count {
-            for segment in segments(i) where segment.operation == .match || segment.operation == .equal
+            if i & 511 == 511 { try checkCancellation() }
+            let length = Int(sequenceLength[i])
+            guard length > 0 else { continue }
+            let bases = Int(sequenceOffset[i])
+            guard bases >= 0, bases + (length + 1) / 2 <= sequenceArena.count else { continue }
+            let scores = Int(qualityOffset[i])
+            let hasScores = scores >= 0 && scores + length <= qualityArena.count
+            segments(i, includeSoftClips: false, into: &buffer)
+            for segment in buffer where segment.operation == .match || segment.operation == .equal
                 || segment.operation == .diff {
-                for offset in 0..<(segment.referenceEnd - segment.referenceStart) {
-                    let at = segment.referenceStart + offset - locus.start
-                    guard at >= 0, at < locus.length else { continue }
-                    let quality = quality(i, queryOffset: segment.queryStart + offset)
-                    if minimumQuality > 0, let quality, Int(quality) < minimumQuality { continue }
-                    let kind: Int
-                    switch base(i, queryOffset: segment.queryStart + offset) & 0xDF {
-                    case UInt8(ascii: "A"): kind = 0
-                    case UInt8(ascii: "C"): kind = 1
-                    case UInt8(ascii: "G"): kind = 2
-                    case UInt8(ascii: "T"): kind = 3
-                    default: continue
-                    }
-                    counts[at * 4 + kind] += 1
-                    qualities[at * 4 + kind] += UInt32(max(1, quality ?? 1))
+                let first = max(segment.referenceStart, locus.start)
+                let last = min(segment.referenceEnd, locus.end)
+                guard first < last else { continue }
+                let query = segment.queryStart + first - segment.referenceStart
+                let span = min(last - first, length - query)
+                guard span > 0 else { continue }
+                for offset in 0..<span {
+                    let q = query + offset
+                    let raw = hasScores ? qualityArena[scores + q] : 0xff
+                    if raw != 0xff, Int(raw) < minimumQuality { continue }
+                    let packed = sequenceArena[bases + q / 2]
+                    let kind = kinds[Int(q.isMultiple(of: 2) ? packed >> 4 : packed & 15)]
+                    guard kind >= 0 else { continue }
+                    let slot = (first - locus.start + offset) * 4 + kind
+                    counts[slot] += 1
+                    qualities[slot] += raw == 0xff ? 1 : UInt32(max(1, raw))
                 }
             }
         }
@@ -84,28 +102,33 @@ public struct AlleleCounts: Sendable, Equatable {
     public let start: Int
     let counts: [UInt32]
     let qualities: [UInt32]
+    var storageBytes: Int { (counts.count + qualities.count) * MemoryLayout<UInt32>.stride }
 
     public func counts(at position: Int) -> [Int]? {
         let at = position - start
-        guard at >= 0, at * 4 + 3 < counts.count else { return nil }
+        guard at >= 0, at < counts.count / 4 else { return nil }
         return (0..<4).map { Int(counts[at * 4 + $0]) }
     }
 
     public func otherShare(at position: Int, reference: UInt8) -> Double? {
-        guard let counts = counts(at: position), let own = Self.bases.firstIndex(of: reference & 0xDF) else { return nil }
-        let total = counts.reduce(0, +)
-        return total == 0 ? nil : Double(total - counts[own]) / Double(total)
+        otherShare(in: counts, at: position, reference: reference)
     }
 
     /// The share of a base's summed call quality that is not the reference's,
     /// as IGV weighs a column: a call counts for as much as its quality.
     public func otherQualityShare(at position: Int, reference: UInt8) -> Double? {
+        otherShare(in: qualities, at: position, reference: reference)
+    }
+
+    // A zoomed-out track checks every position. Sum the four values in
+    // place, widening before addition so high depth cannot overflow UInt32.
+    private func otherShare(in values: [UInt32], at position: Int, reference: UInt8) -> Double? {
         let at = position - start
-        guard at >= 0, at * 4 + 3 < qualities.count, let own = Self.bases.firstIndex(of: reference & 0xDF) else {
+        guard at >= 0, at < values.count / 4, let own = Self.bases.firstIndex(of: reference & 0xDF) else {
             return nil
         }
-        let sums = (0..<4).map { Double(qualities[at * 4 + $0]) }
-        let total = sums.reduce(0, +)
-        return total == 0 ? nil : (total - sums[own]) / total
+        let offset = at * 4
+        let total = Int(values[offset]) + Int(values[offset + 1]) + Int(values[offset + 2]) + Int(values[offset + 3])
+        return total == 0 ? nil : Double(total - Int(values[offset + own])) / Double(total)
     }
 }

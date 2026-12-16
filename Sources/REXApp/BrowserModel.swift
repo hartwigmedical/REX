@@ -40,6 +40,8 @@ final class BrowserModel {
     private(set) var variantsInView: [UUID: [Variant]] = [:]
     var selectedVariant: Variant?
 
+    @PerceptionIgnored private var openingVariants: [String: Task<Void, Never>] = [:]
+
     /// Opens a VCF or BCF as a track beneath the alignments, off the main
     /// actor: an SV caller's runs to tens of thousands of events to join.
     @discardableResult
@@ -50,8 +52,10 @@ final class BrowserModel {
             status = "\(shown) is already open"
             return nil
         }
+        if let pending = openingVariants[path] { return pending }
         let job = activity.begin("Reading variants", detail: shown)
-        return Task {
+        let task = Task {
+            defer { self.openingVariants[path] = nil }
             let outcome: Result<VariantTrack, Error>
             do {
                 try await self.authoriseCloud(path: path, indexPath: nil)
@@ -78,6 +82,8 @@ final class BrowserModel {
                 self.status = "Could not open that VCF"
             }
         }
+        openingVariants[path] = task
+        return task
     }
 
     /// A tab with neither BAM nor track left starts again: the next track
@@ -547,7 +553,7 @@ final class BrowserModel {
         reloadCompare()
     }
 
-    func openCompare(_ text: String) {
+    func openCompare(_ text: String, base: CoordinateBase = Coordinates.base) {
         let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
         if let gene = geneSuggestions(trimmed).first(where: {
             $0.name.caseInsensitiveCompare(trimmed) == .orderedSame
@@ -555,7 +561,7 @@ final class BrowserModel {
             openCompare(target)
             return
         }
-        guard let parsed = Locus.parse(trimmed, base: Coordinates.base, contigLength: { name in
+        guard let parsed = Locus.parse(trimmed, base: base, contigLength: { name in
             self.contigs.first { $0.name == name }?.length
         }) else {
             log.warning("compare", "could not read '\(text)' as a locus")
@@ -611,6 +617,11 @@ final class BrowserModel {
         compareFetchTask = nil
         compareFetching = nil
         compareRestingRead?.cancel()
+        compareRestingRead = nil
+        compareGeneLookup?.cancel()
+        compareGeneLookup = nil
+        compareGenesInView = []
+        compareWholeView = nil
         isCompareLoading = false
         compareLocus = nil
         compareRenderedLocus = nil
@@ -1817,6 +1828,8 @@ final class BrowserModel {
             settings.selectedRecords = Set(selectedNames.compactMap(\.record))
         }
         if sources.isEmpty {
+            referenceSearch += 1
+            clearReferenceWarning()
             referenceBases = nil
             renderedLocusValue = nil
             trace = nil
@@ -2111,8 +2124,9 @@ final class BrowserModel {
         if forgettingLastSearch { referenceSearchResult = nil }
         guard sources.isEmpty, referenceSearchFolder == nil else { return }
         let job = activity.begin("Looking for a reference", background: true)
+        let lookup = attachReference(besideBam: nil)
         Task {
-            await self.attachReference(besideBam: nil).value
+            await lookup.value
             self.referenceLooked = true
             self.activity.end(job)
         }
@@ -2157,9 +2171,9 @@ final class BrowserModel {
     }
 
     /// Loads a reference chosen by the user, overriding what was detected.
-    func loadReference(path: String) {
+    func loadReference(path: String, remember: Bool = true) {
         if BamReader.isRemote(path) {
-            loadRemoteReference(path)
+            loadRemoteReference(path, remember: remember)
             return
         }
         // Reads picked where a reference was asked for: what was meant is not
@@ -2190,14 +2204,14 @@ final class BrowserModel {
             status = "Could not open that reference"
             return
         }
-        use(loaded, path: path, lengths: ReferenceFiles.contigLengths(ofIndexed: path))
+        use(loaded, path: path, lengths: ReferenceFiles.contigLengths(ofIndexed: path), remember: remember)
     }
 
     /// A reference in a bucket or at a URL, as IGV's Load Genome from URL
     /// loads one: its .fai read over the network, then its bases a view at a
     /// time. A gs:// folder is looked in for a FASTA with its .fai beside it,
     /// and a signed URL comes with its .fai's own signed URL.
-    func loadRemoteReference(_ url: String, indexUrl: String? = nil) {
+    func loadRemoteReference(_ url: String, indexUrl: String? = nil, remember: Bool = true) {
         referenceSearch += 1
         let search = referenceSearch
         let shown = Self.fileName(of: url)
@@ -2233,7 +2247,7 @@ final class BrowserModel {
             switch outcome {
             case .success(let found):
                 let lengths = Dictionary(found.sequence.contigs.map { ($0.name, $0.length) }, uniquingKeysWith: { first, _ in first })
-                self.use(found.sequence, path: found.path, lengths: lengths)
+                self.use(found.sequence, path: found.path, lengths: lengths, remember: remember)
             case .failure(let error):
                 self.diagnostics.record(.failure,
                                         what: "Could not load that reference",
@@ -2256,7 +2270,7 @@ final class BrowserModel {
 
     /// Makes a loaded reference the one in use, for every BAM open and those
     /// opened after of its build.
-    private func use(_ loaded: ReferenceSequence, path: String, lengths: [String: Int]) {
+    private func use(_ loaded: ReferenceSequence, path: String, lengths: [String: Int], remember: Bool) {
         let suits = sources.isEmpty || ContigNames.agree(contigs, with: { lengths[$0] })
         if !suits {
             diagnostics.record(.warning,
@@ -2265,6 +2279,7 @@ final class BrowserModel {
                                remedy: "Choose the FASTA the BAM was aligned to.",
                                reference: Session.canKeep(path) ? path : Self.fileName(of: path))
         }
+        clearReferenceWarning()
         referenceSearch += 1
         reference = loaded
         referenceName = Self.fileName(of: path)
@@ -2287,7 +2302,7 @@ final class BrowserModel {
         // Remembered for its build, so the choice survives a restart and other
         // BAMs of that build use it; a signed URL never is, as its signature is
         // a credential, and lapses.
-        if Session.canKeep(path) {
+        if remember, Session.canKeep(path) {
             preferences.rememberReference(path, build: suits && !contigs.isEmpty ? build?.rawValue
                                                     : BamReader.isRemote(path) ? GenomeBuild.infer(contigs: loaded.contigs)?.rawValue
                                                                                : ResourcePaths.genomeBuild(ofFasta: path))
@@ -2305,6 +2320,14 @@ final class BrowserModel {
     /// Bumped by every reference choice, so a search still running when one
     /// is picked cannot replace it with whatever the search found.
     private var referenceSearch = 0
+    private var referenceWarning: UUID?
+
+    private func clearReferenceWarning() {
+        if let referenceWarning, diagnostics.banner?.id == referenceWarning {
+            diagnostics.dismissBanner()
+        }
+        referenceWarning = nil
+    }
 
     /// Carries a loaded reference from the search to the main actor.
     private struct FoundReference: @unchecked Sendable {
@@ -2331,9 +2354,22 @@ final class BrowserModel {
         let job = activity.begin("Finding a reference", detail: "searching the reference folders",
                                  background: true)
         return Task {
-            let found = await Task.detached(priority: .userInitiated) { () async -> FoundReference? in
-                for candidate in ResourcePaths.references(for: contigs, build: build, besideBam: beside,
-                                                          preferences: preferences, preferring: inUse) {
+            let (found, mismatch) = await Task.detached(priority: .userInitiated) { () async -> (FoundReference?, String?) in
+                var mismatch: String?
+                let candidates = ResourcePaths.references(for: contigs, build: build, besideBam: beside,
+                                                          preferences: preferences, preferring: inUse) { file, lengths in
+                    guard mismatch == nil else { return }
+                    let name = URL(fileURLWithPath: file).lastPathComponent
+                    mismatch = "The contigs in this BAM do not match \(name)."
+                    for contig in contigs {
+                        let sizes = ContigNames.spellings(of: contig.name).compactMap { lengths[$0] }
+                        if let size = sizes.first, !sizes.contains(contig.length) {
+                            mismatch = "\(contig.name) is \(contig.length.formatted()) bp in this BAM and \(size.formatted()) bp in \(name)."
+                            break
+                        }
+                    }
+                }
+                for candidate in candidates {
                     // A remote one, loaded from a URL before, needs its
                     // bucket's token first, and is held to the BAM's contigs
                     // once its .fai is read.
@@ -2342,28 +2378,32 @@ final class BrowserModel {
                         guard let loaded = try? ReferenceSequence(path: candidate) else { continue }
                         let lengths = Dictionary(loaded.contigs.map { ($0.name, $0.length) }, uniquingKeysWith: { first, _ in first })
                         guard contigs.isEmpty || ContigNames.agree(contigs, with: { lengths[$0] }) else { continue }
-                        return FoundReference(path: candidate, sequence: loaded)
+                        return (FoundReference(path: candidate, sequence: loaded), nil)
                     }
                     if let loaded = try? ReferenceSequence(path: candidate) {
-                        return FoundReference(path: candidate, sequence: loaded)
+                        return (FoundReference(path: candidate, sequence: loaded), nil)
                     }
                 }
-                return nil
+                return (nil, mismatch)
             }.value
             self.activity.end(job)
             guard search == self.referenceSearch else { return }
+            self.clearReferenceWarning()
             guard let found else {
+                self.referenceBases = nil
+                self.compareReferenceBases = nil
+                self.referenceOpened = false
                 self.reference = nil
                 self.referenceName = ""
                 self.referencePathInUse = ""
                 guard path != nil else { return }
                 let genome = build.map { "GRCh\($0) " } ?? ""
-                self.diagnostics.record(.warning,
-                                        what: "No \(genome)reference genome",
-                                        detail: "No FASTA REX knows of, with a .fai beside it, has this BAM's contigs at their lengths.",
-                                        remedy: "Choose the FASTA the BAM was aligned to from the status bar, or run samtools faidx on it.",
-                                        reference: preferences.referencePath)
-                self.status = "No \(genome)reference found. Set one from the status bar."
+                let title = mismatch == nil ? "No \(genome)reference genome" : "Reference genome mismatch"
+                self.diagnostics.record(.warning, what: title,
+                                        detail: mismatch ?? "No readable, indexed FASTA was found for this BAM.",
+                                        remedy: "Choose the indexed FASTA used to align this BAM from the status bar.")
+                self.referenceWarning = self.diagnostics.banner?.id
+                self.status = "\(title). Choose a matching FASTA from the status bar."
                 return
             }
             self.reference = found.sequence
@@ -3092,13 +3132,16 @@ final class BrowserModel {
             // are the ones Expand insertions opens and a mark sits over.
             var widths: [Int: Int] = [:]
             var recurring = Set<Int>()
+            let cutoff = settings.insertionCutoff
+            let share = Double(cutoff.percent) / 100
             for window in windows {
-                for site in window.insertionSites(in: view, minimumReads: 1, share: 0) {
+                for site in window.insertionCounts(in: view) {
                     widths[site.position] = max(widths[site.position] ?? 0, site.width)
+                    if AlignmentWindow.recurs(reads: site.reads, depth: site.depth,
+                                              minimumReads: cutoff.reads, share: share) {
+                        recurring.insert(site.position)
+                    }
                 }
-                recurring.formUnion(window.insertionSites(in: view, minimumReads: settings.insertionCutoff.reads,
-                                                          share: Double(settings.insertionCutoff.percent) / 100)
-                    .map(\.position))
             }
             let open = widths.compactMap { site, longest -> InsertionColumn? in
                 switch chosen[site] {
@@ -3390,17 +3433,15 @@ final class BrowserModel {
                 // Reporting a guess in its place sends people to rebuild an
                 // index that was never the problem.
                 Result {
-                    let window = try ReaderPool.shared.withReader(key) { reader in
+                    try ReaderPool.shared.withReader(key) { reader in
                         try AlignmentWindow.fetch(reader: reader, locus: locus,
                                                   viewAsPairs: viewAsPairs,
                                                   pinned: pinned, loadSequence: loadSequence,
                                                   rules: rules, sortAt: line, sortReference: sortReference,
                                                   includeUnmapped: includeUnmapped, junctions: junctions,
-                                                  junction: junction, progress: progress, shouldStop: stopped)
+                                                  junction: junction, alleleMinimumQuality: lowQuality,
+                                                  progress: progress, shouldStop: stopped)
                     }
-                    if stopped() { throw CancellationError() }
-                    progress?.step("Counting the bases each column's reads call")
-                    return window.withAlleles(minimumQuality: lowQuality)
                 }
             }
         }
@@ -3447,14 +3488,8 @@ final class BrowserModel {
         let vdj = settings.expandsVdjGenes ? vdjGenes : []
 
         let lookup = Task.detached(priority: .userInitiated) {
-            // Linear scan of 40k genes is cheap next to a BAM fetch.
-            var hits: [Gene] = []
-            for index in 0..<geneCatalog.count {
-                guard let gene = geneCatalog.gene(atIndex: index) else { continue }
-                if gene.contig == contig, gene.overlaps(target) {
-                    hits.append(gene)
-                }
-            }
+            guard !Task.isCancelled else { return }
+            let hits = geneCatalog.genes(overlapping: Locus(contig: contig, start: target.start, end: target.end))
             // Every gene in view, which the track packs into rows. Only the
             // first six were kept, so a busy view lost the rest without a word.
             // Each is its MANE Select or canonical transcript, then its MANE

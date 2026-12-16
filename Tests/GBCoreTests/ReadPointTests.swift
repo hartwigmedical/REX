@@ -90,3 +90,73 @@ import Testing
         #expect(AlignmentWindow.recurs(reads: 1, depth: 100, minimumReads: 1, share: 0))
     }
 }
+
+@Test func rowSlicesMatchFileOrderWithinEachPackedRow() throws {
+    let records = (0..<600).map { i in
+        "r\(i)\t\(i % 2 == 0 ? 0 : 16)\tchr1\t\(i / 20 * 25 + 1)\t60\t5M\t*\t0\t0\tAAAAA\t*"
+    }
+    try withBam(records) { bam in
+        let locus = Locus(contig: "chr1", start: 0, end: 900)
+        var rules = ReadRules()
+        rules.groupBy = .strand
+        let window = try AlignmentWindow.fetch(reader: BamReader(path: bam), locus: locus,
+                                               pinned: [NameHash.of("r0")], rules: rules)
+        #expect(window.readIndices(inRows: -4...Int.max).count == records.count)
+        for row in -1...window.rowCount {
+            let expected = window.row.indices.filter { Int(window.row[$0]) == row }
+            #expect(window.readIndices(inRows: row...row).map(Int.init) == expected)
+            for position in [1, 27, 503, 880] {
+                let hit = expected.first { window.start[$0] <= position && window.end[$0] >= position }
+                #expect(window.read(atReference: position, row: row) == hit)
+            }
+        }
+        for rows in [-2...2, 3...4, 0...window.rowCount, 1000...1001] {
+            let expected = window.row.indices.filter {
+                rows.contains(Int(window.row[$0])) && window.end[$0] >= 50 && window.start[$0] <= 375
+            }
+            #expect(window.reads(inReferenceRange: 50...375, rows: rows) == expected)
+        }
+    }
+}
+
+@Test func insertionCountsFollowTheViewAndWidthCap() throws {
+    try withBam([
+        "a\t0\tchr1\t11\t60\t2S3M4I2M1D4M2I2M\t*\t0\t0\t*\t*",
+        "b\t0\tchr1\t11\t60\t3M1I2M5N2I3M\t*\t0\t0\t*\t*",
+        "c\t0\tchr1\t501\t60\t3M2I2M\t*\t0\t0\t*\t*",
+    ]) { bam in
+        let window = try AlignmentWindow.fetch(reader: BamReader(path: bam), locus: Locus(contig: "chr1", start: 0, end: 600))
+        for (start, end, cap) in [(10, 21, 1), (13, 21, 30), (9, 20, 10), (500, 510, 30), (0, 40, 30)] {
+            let view = Locus(contig: "chr1", start: start, end: end)
+            let expected = Dictionary(grouping: (0..<window.count).flatMap { window.segments($0) }.filter {
+                $0.operation == .insertion && $0.referenceStart > start && $0.referenceStart < end
+            }, by: \.referenceStart)
+            let sites = window.insertionCounts(in: view, cap: cap)
+            #expect(sites.map(\.position) == expected.keys.sorted())
+            for site in sites {
+                let matches = try #require(expected[site.position])
+                #expect(site.reads == matches.count)
+                #expect(site.width == min(cap, matches.map(\.queryLength).max() ?? 0))
+            }
+        }
+    }
+}
+
+@Test func reusingASegmentBufferClearsClipsAndGapsBetweenReads() throws {
+    try withBam([
+        "a\t0\tchr1\t11\t60\t2S3M2I2M1D3M\t*\t0\t0\tGGACGTTACAGT\t*",
+        "b\t0\tchr1\t21\t60\t2S5M\t*\t0\t0\tGGAAAAA\t*",
+        "c\t0\tchr1\t31\t60\t5M\t*\t0\t0\tAAAAA\t*",
+    ]) { bam in
+        let window = try AlignmentWindow.fetch(reader: BamReader(path: bam), locus: Locus(contig: "chr1", start: 0, end: 40))
+        var buffer: [AlignmentWindow.Segment] = []
+        window.segments(0, includeSoftClips: true, into: &buffer)
+        #expect(buffer.map(\.referenceStart) == [8, 10, 13, 13, 15, 16])
+        window.segments(1, includeSoftClips: true, into: &buffer)
+        #expect(buffer.map(\.referenceStart) == [18, 20])
+        window.segments(1, includeSoftClips: false, into: &buffer)
+        #expect(buffer.map(\.queryStart) == [2])
+        window.segments(2, includeSoftClips: true, into: &buffer)
+        #expect(buffer.map(\.referenceStart) == [30])
+    }
+}

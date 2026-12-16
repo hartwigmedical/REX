@@ -8,6 +8,7 @@ import Perception
 /// app works on a machine laid out differently without editing code.
 struct Preferences: Codable, Equatable {
     var referencePath: String = ""
+    private var lastReferencePath = ""
     var referencePaths: [String: String] = [:]
     var ensemblDirectory: String = ""
     var driverPanelPath: String = ""
@@ -103,8 +104,12 @@ struct Preferences: Codable, Equatable {
     /// then those chosen for the others, then a FASTA beside the BAM, then
     /// whatever the resource root turns up.
     func referenceCandidates(besideBam bamPath: String?, build: Int? = nil) -> [String] {
-        var candidates = ([build ?? 38] + [38, 37]).compactMap { referencePaths[String($0)] }
+        var candidates = [38, 37].compactMap { referencePaths[String($0)] }
         if !referencePath.isEmpty { candidates.append(referencePath) }
+        // An empty tab has no build yet. Use the most recent explicit choice
+        // while it is still configured. A known build takes precedence.
+        if candidates.contains(lastReferencePath) { candidates.insert(lastReferencePath, at: 0) }
+        if let build, let path = referencePaths[String(build)] { candidates.insert(path, at: 0) }
 
         if let bamPath {
             candidates += ReferenceFiles.fastas(
@@ -117,6 +122,7 @@ struct Preferences: Codable, Equatable {
     }
 
     mutating func rememberReference(_ path: String, build: Int?) {
+        lastReferencePath = path
         if let build { referencePaths[String(build)] = path } else { referencePath = path }
     }
 
@@ -153,6 +159,7 @@ extension Preferences {
             ((try? values.decodeIfPresent(T.self, forKey: key)) ?? nil) ?? standard
         }
         referencePath = read(.referencePath, fallback.referencePath)
+        lastReferencePath = read(.lastReferencePath, fallback.lastReferencePath)
         referencePaths = read(.referencePaths, fallback.referencePaths)
         ensemblDirectory = read(.ensemblDirectory, fallback.ensemblDirectory)
         driverPanelPath = read(.driverPanelPath, fallback.driverPanelPath)

@@ -7,12 +7,12 @@ import GBCore
 /// New versions of REX.
 ///
 /// From GitHub: the newest release of hartwigmedical/REX, found and fetched
-/// with the person's own gh login, as the repository is Hartwig's and private.
-/// Installing one checks it against the digest GitHub lists and against its
-/// own signature, puts it in this copy's place with this copy kept aside, and
-/// opens REX again with its tabs as they were. Nothing is looked for or
-/// fetched unless asked, and a check asks GitHub for the release alone: no
-/// profile of the Mac, nothing about what is open.
+/// without a login, as the repository is public. Installing one checks it
+/// against the digest GitHub lists and against its own signature, puts it in
+/// this copy's place with this copy kept aside, and opens REX again with its
+/// tabs as they were. Nothing is looked for or fetched unless asked, and a
+/// check asks GitHub for the release alone: no profile of the Mac, nothing
+/// about what is open.
 ///
 /// Through Sparkle instead, once a build names a feed and carries the key its
 /// updates are signed with.
@@ -38,8 +38,10 @@ final class Updates {
     struct Release: Equatable, Sendable {
         let tag: String
         let version: String
-        /// The zip of REX.app, and its SHA-256 as GitHub lists it.
+        /// The zip of REX.app, where GitHub serves it, and its SHA-256 as
+        /// GitHub lists it.
         let asset: String
+        let url: URL
         let digest: String?
     }
 
@@ -221,36 +223,48 @@ final class Updates {
         let assets: [Asset]
         struct Asset: Decodable {
             let name: String
+            let url: URL
             let digest: String?
+            enum CodingKeys: String, CodingKey { case name, url = "browser_download_url", digest }
         }
         enum CodingKeys: String, CodingKey { case tagName = "tag_name", assets }
     }
 
-    private nonisolated static func latest() async throws -> Release {
-        let answer: Data
-        do {
-            answer = try await gh(["api", "repos/\(repository)/releases/latest"], timeout: 30)
-        } catch let failure as Failure where failure.description.contains("404") {
-            throw Failure("GitHub has no release of REX, or your gh login cannot see \(repository)")
-        }
+    /// GitHub, asked without a login: a session that keeps no cookies and no
+    /// cache, for requests that say only that they are REX's.
+    nonisolated static let gitHub: URLSession = {
+        let configuration = URLSessionConfiguration.ephemeral
+        configuration.timeoutIntervalForResource = 900
+        return URLSession(configuration: configuration)
+    }()
+
+    nonisolated static func latest(using session: URLSession = gitHub) async throws -> Release {
+        var asked = asking(URL(string: "https://api.github.com/repos/\(repository)/releases/latest")!)
+        asked.setValue("application/vnd.github+json", forHTTPHeaderField: "Accept")
+        let request = asked
+        let (answer, response) = try await reach { try await session.data(for: request) }
+        try check(response, missing: "GitHub has no release of REX")
         let found = try JSONDecoder().decode(Latest.self, from: answer)
         guard let zip = found.assets.first(where: { $0.name == "REX.zip" })
                 ?? found.assets.first(where: { $0.name.hasSuffix(".zip") }) else {
             throw Failure("\(found.tagName) has no zip of REX to install")
         }
         return Release(tag: found.tagName, version: String(found.tagName.drop { !$0.isNumber }),
-                       asset: zip.name, digest: zip.digest)
+                       asset: zip.name, url: zip.url, digest: zip.digest)
     }
 
-    private nonisolated static func fetch(_ release: Release, sources: [String]) async throws -> URL {
+    nonisolated static func fetch(_ release: Release, sources: [String], using session: URLSession = gitHub,
+                                  into folder: URL = Updates.folder) async throws -> URL {
         let into = folder.appendingPathComponent(release.tag)
         let zip = into.appendingPathComponent(release.asset)
         try ReadOnly.check(zip.path, against: sources)
         try? FileManager.default.removeItem(at: into)
         try FileManager.default.createDirectory(at: into, withIntermediateDirectories: true)
-        _ = try await gh(["release", "download", release.tag, "--repo", repository, "--pattern", release.asset,
-                          "--dir", into.path], timeout: 900)
-        guard FileManager.default.fileExists(atPath: zip.path) else { throw Failure("gh fetched nothing for \(release.tag)") }
+        let request = asking(release.url)
+        let (fetched, response) = try await reach { try await session.download(for: request) }
+        defer { try? FileManager.default.removeItem(at: fetched) }
+        try check(response, missing: "GitHub has no \(release.asset) in \(release.tag)")
+        try FileManager.default.moveItem(at: fetched, to: zip)
         // Older releases list no digest; a newer one must match it.
         if let digest = release.digest?.lowercased(), digest.hasPrefix("sha256:") {
             guard try sha256(of: zip) == digest.dropFirst("sha256:".count) else {
@@ -310,22 +324,30 @@ final class Updates {
         return hasher.finalize().map { String(format: "%02x", $0) }.joined()
     }
 
-    /// Runs GitHub's gh, which holds the person's own login.
-    private nonisolated static func gh(_ arguments: [String], timeout: TimeInterval) async throws -> Data {
-        guard let gh = Realigner.resolveExecutable("gh") else {
-            throw Failure("REX finds its releases with GitHub's gh, which is not installed: brew install gh, "
-                          + "then gh auth login, or choose it in Settings")
+    /// A request to GitHub that says only that it is REX's.
+    private nonisolated static func asking(_ url: URL) -> URLRequest {
+        var request = URLRequest(url: url, timeoutInterval: 30)
+        request.setValue("REX", forHTTPHeaderField: "User-Agent")
+        return request
+    }
+
+    /// A request made, a failure to reach GitHub said plainly.
+    private nonisolated static func reach<Answer>(_ request: () async throws -> Answer) async throws -> Answer {
+        do {
+            return try await request()
+        } catch {
+            throw Failure("Could not reach GitHub: \(error.localizedDescription)")
         }
-        var environment = ProcessInfo.processInfo.environment
-        environment["GH_PROMPT_DISABLED"] = "1"
-        environment["NO_COLOR"] = "1"
-        let output = try await Subprocess.run(URL(fileURLWithPath: gh), arguments: arguments,
-                                              environment: environment, timeout: timeout)
-        guard output.status == 0 else {
-            let said = String(decoding: output.stderr, as: UTF8.self)
-                .split(separator: "\n").first.map(String.init) ?? ""
-            throw Failure(said.isEmpty ? "gh stopped with status \(output.status)" : said.hasPrefix("gh") ? said : "gh: " + said)
+    }
+
+    /// GitHub's answer when it is not what was asked for: none there, or the
+    /// hourly limit on requests without a login reached.
+    private nonisolated static func check(_ response: URLResponse, missing: String) throws {
+        guard let answer = response as? HTTPURLResponse, answer.statusCode != 200 else { return }
+        if answer.statusCode == 404 { throw Failure(missing) }
+        if answer.statusCode == 429 || answer.statusCode == 403 && answer.value(forHTTPHeaderField: "x-ratelimit-remaining") == "0" {
+            throw Failure("GitHub has had too many requests from this network in the past hour: try again later")
         }
-        return output.stdout
+        throw Failure("GitHub answered with status \(answer.statusCode)")
     }
 }

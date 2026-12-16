@@ -49,3 +49,20 @@ private func deepLines() -> [String] {
         }
     }
 }
+
+@Test func deepStretchesKeepExactlyTheSameReadsAsSortingAllRanks() {
+    for n in [255, 256, 257, 50_000] {
+        let hashes = ContiguousArray((0..<n).map { UInt64($0 % 711) })
+        let candidates = (0..<n).reversed().filter { !$0.isMultiple(of: 101) }
+        let sorted = candidates.sorted {
+            (Downsampling.rank(hashes[$0]), $0) < (Downsampling.rank(hashes[$1]), $1)
+        }
+        for limit in [1, 17, n / 2, candidates.count - 1, candidates.count, n + 1] {
+            var keep = [Bool](repeating: true, count: n)
+            Downsampling.thin(candidates, hashes: hashes, limit: limit, keep: &keep)
+            var expected = [Bool](repeating: true, count: n)
+            for i in sorted.dropFirst(limit) { expected[i] = false }
+            #expect(keep == expected)
+        }
+    }
+}

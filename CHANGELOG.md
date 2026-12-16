@@ -1,8 +1,31 @@
 # REX changelog
 
-What each released tag changed, newest first. At each release, TASKS.md's Done list becomes that
-tag's release notes and its section here, and leaves TASKS.md. Work not yet released is in
-TASKS.md.
+What each released tag changed, newest first. At each release, the issues closed since the last
+one become that tag's release notes and its section here. Work not yet released is in the
+repository's issues and on its develop branch.
+
+## v0.5.1 (2026-12-16)
+
+### Functional
+
+- Requests and fixes for REX are tracked in GitHub issues
+
+### Improvement
+
+- Deep views, and large BED and VCF tracks, draw faster
+- With no BAM to set the build, REX uses the FASTA chosen last, not GRCh38's
+- A reference mismatch warning names the FASTA, and any contig whose length differs
+
+### Bug
+
+- A requester-pays BAM kept failing after Billing was set, until REX restarted
+- Check for Updates and Install Latest needed gh, though the repository is public
+- An IGV session with one locus, opened into a split tab, kept the split
+- SETUP.md, the install steps and the manual said the repository was private
+
+### Nice to have
+
+- The README GIF holds on REX for 3 s before it starts
 
 ## v0.5.0 (2026-12-11)
 
@@ -381,7 +404,7 @@ TASKS.md.
 - Native BAM reads, query plans and windows match htslib, including all 759,595,665 records in the GIAB HG002 file.
 - Small and large drawing checks are identical; banded rendering stays within one shade. Unmapped halves, clipping, patterns, interface scaling and numeric-height session restoration are included.
 
-Manual checks remain for authenticated remote requests, full-size aligner index builds and macOS 13. The known limitation for repeated unplaced-tail searches on BAMs with no placed reads remains tracked in TASKS.md.
+Manual checks remain for authenticated remote requests, full-size aligner index builds and macOS 13. The known limitation for repeated unplaced-tail searches on BAMs with no placed reads remains tracked in #10.
 
 ## v0.3.2 (2026-10-14)
 

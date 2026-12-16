@@ -159,8 +159,8 @@ public enum CoverageSurvey {
         public let atLeast: [Int: Double]
     }
 
-    /// One pass for the total and the deepest, one for a count of bases at each
-    /// depth, which gives the median and every share without a sort.
+    /// Use a cumulative histogram for ordinary depths. If a few bases
+    /// are very deep, sort the observed counts to bound memory by view size.
     public static func depth(of counts: ArraySlice<Int32>, thresholds: [Int] = [1, 10, 20, 30]) -> Depth? {
         guard !counts.isEmpty else { return nil }
         var total = 0, deepest = 0
@@ -168,21 +168,35 @@ public enum CoverageSurvey {
             total += Int(count)
             deepest = max(deepest, Int(count))
         }
-        var basesAt = [Int](repeating: 0, count: deepest + 1)
-        for count in counts { basesAt[max(0, Int(count))] += 1 }
-        let half = (counts.count + 1) / 2
-        var seen = 0, median = 0
-        for (depth, bases) in basesAt.enumerated() {
-            seen += bases
-            if seen >= half {
-                median = depth
-                break
-            }
-        }
+        let middle = (counts.count - 1) / 2
+        let median: Int
         var atLeast: [Int: Double] = [:]
-        for threshold in thresholds {
-            let bases = threshold > deepest ? 0 : basesAt[max(0, threshold)...].reduce(0, +)
-            atLeast[threshold] = Double(bases) / Double(counts.count)
+        if deepest > max(256, counts.count * 16) {
+            let sorted = counts.sorted()
+            median = max(0, Int(sorted[middle]))
+            for threshold in thresholds {
+                var low = 0, high = sorted.count
+                if threshold > 0 {
+                    while low < high {
+                        let mid = (low + high) / 2
+                        if sorted[mid] < threshold { low = mid + 1 } else { high = mid }
+                    }
+                }
+                atLeast[threshold] = Double(sorted.count - low) / Double(sorted.count)
+            }
+        } else {
+            var cumulative = [Int](repeating: 0, count: deepest + 1)
+            for count in counts { cumulative[max(0, Int(count))] += 1 }
+            var seen = 0
+            for i in cumulative.indices {
+                seen += cumulative[i]
+                cumulative[i] = seen
+            }
+            median = cumulative.firstIndex { $0 > middle } ?? 0
+            for threshold in thresholds {
+                let below = threshold <= 0 ? 0 : cumulative[min(threshold - 1, deepest)]
+                atLeast[threshold] = Double(counts.count - below) / Double(counts.count)
+            }
         }
         return Depth(bases: counts.count, mean: Double(total) / Double(counts.count), median: median, atLeast: atLeast)
     }

@@ -17,7 +17,7 @@ Status: built and usable. See the README for what works today.
 | Platform | macOS, arm64 |
 | Stack | Swift, htslib via C interop, Core Graphics. Local BAMs are read by REX's own engine over libdeflate, the same reads byte for byte as htslib; CRAM, remote files and CSI indexes by htslib. Reads are drawn off the main thread |
 | Build | SwiftPM, no `.xcodeproj`, ad-hoc signed |
-| Network | Off unless a URL is opened, or the person asks REX for updates, which asks GitHub for the newest release with their own gh login and fetches it when they install it. No telemetry, ever |
+| Network | Off unless a URL is opened, or the person asks REX for updates, which asks GitHub for the newest release, with no login, and fetches it when they install it. No telemetry, ever |
 | Distribution | Internal, for Hartwig's staff. Built from source, or a release from GitHub. Install Latest in Settings, Updates, finds the newest release and, when it is newer, fetches it, checks it against GitHub's digest and its own signature, puts it in place of the copy running, kept aside in REX's own folder, and opens REX again with its tabs; Check for Updates in the REX menu asks first. Releases are signed ad hoc and not notarised, so an update REX installs is not seen by Gatekeeper. A development or PROD build is updated from its source; a PROD built with a Sparkle feed and key updates through Sparkle instead |
 
 ### Data handling

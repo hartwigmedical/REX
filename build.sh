@@ -7,9 +7,8 @@
 #
 # Homebrew's htslib is only for `swift test` and the rex CLI. The app is linked
 # against, and bundles, htslib and the aligners as tools/build_deps.sh builds
-# them, which the first build takes a few minutes over. Xcode itself is only
-# needed to run `swift test`; building and running the app works with Command
-# Line Tools alone.
+# them, which the first build takes a few minutes over. SwiftPM supplies
+# Swift Testing on Command Line Tools installations.
 set -euo pipefail
 
 cd "$(dirname "$0")"
@@ -87,8 +86,17 @@ swift build -c "$CONFIG"
 
 BIN_DIR="$(swift build -c "$CONFIG" --show-bin-path)"
 
+# An isolated verification build must leave the developer's app in place.
+if [ -n "${REX_STAGE_DIR:-}" ]; then
+    APP="$REX_STAGE_DIR/$APP"
+    if [ -e "$APP" ] || [ -L "$APP" ]; then
+        echo "error: staging destination already exists: $APP" >&2
+        exit 1
+    fi
+else
+    rm -rf "$APP"
+fi
 echo "==> assembling $APP"
-rm -rf "$APP"
 mkdir -p "$APP/Contents/MacOS" "$APP/Contents/Resources"
 cp "$BIN_DIR/REXApp" "$APP/Contents/MacOS/REX"
 
@@ -268,6 +276,11 @@ if [ -d "$BIN_DIR/Sparkle.framework" ]; then
     cp -R "$BIN_DIR/Sparkle.framework" "$APP/Contents/Frameworks/"
 fi
 
+# SwiftTerm looks for its Metal shaders in the app's Resources directory.
+cp -R "$BIN_DIR/SwiftTerm_SwiftTerm.bundle" "$APP/Contents/Resources/"
+
+bash tools/bundle_notices.sh "$DEPS" "$APP/Contents/Resources" "$HMFTOOLS" "$COMMIT"
+
 # Bundle the non system libraries so the app runs on a Mac without Homebrew.
 # Everything else htslib needs (libz, libbz2, libcurl) ships with macOS.
 echo "==> bundling libraries"
@@ -287,8 +300,15 @@ done < <(otool -L "$BIN_DIR/REXApp" | tail -n +2 | awk '{print $1}')
 for lib in "${VENDORED[@]}"; do
     # Follow the symlink so the real file lands in the bundle.
     real="$(readlink -f "$lib" 2>/dev/null || python3 -c "import os,sys;print(os.path.realpath(sys.argv[1]))" "$lib")"
-    cp -f "$real" "$FRAMEWORKS/$(basename "$lib")"
-    chmod u+w "$FRAMEWORKS/$(basename "$lib")"
+    destination="$FRAMEWORKS/$(basename "$lib")"
+    # REX and htslib both link libdeflate. A second copy with the same
+    # install name is safe to skip only if its contents agree.
+    if [ -f "$destination" ]; then
+        cmp -s "$real" "$destination" || { echo "error: conflicting libraries for $destination" >&2; exit 1; }
+        continue
+    fi
+    cp "$real" "$destination"
+    chmod u+w "$destination"
 done
 
 # Rewrite every reference to point inside the bundle.

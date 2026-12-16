@@ -419,7 +419,15 @@ struct Scale {
     }
 
     func column(at x: CGFloat) -> InsertionColumn? {
-        columns.first { right($0.position - 1) <= x && x < self.x($0.position) }
+        // Compare in screen coordinates to preserve the exact edge at fractional scales.
+        var low = 0, high = columns.count
+        while low < high {
+            let mid = (low + high) / 2
+            let end = Double(columns[mid].position - locus.start + widthBefore[mid + 1])
+            if (end - shift) / basesPerPoint <= x { low = mid + 1 } else { high = mid }
+        }
+        guard low < columns.count, right(columns[low].position - 1) <= x else { return nil }
+        return columns[low]
     }
 
     private func columnsUpTo(_ position: Int) -> Int {
@@ -432,14 +440,15 @@ struct Scale {
     }
 
     private func unexpanded(_ expanded: Double) -> Double {
-        var shift = 0
-        for (index, column) in columns.enumerated() {
-            let opens = Double(column.position - locus.start + widthBefore[index])
-            if expanded < opens { break }
-            if expanded < opens + Double(column.width) { return Double(column.position - locus.start) }
-            shift = widthBefore[index + 1]
+        guard !columns.isEmpty else { return expanded }
+        var low = 0, high = columns.count
+        while low < high {
+            let mid = (low + high) / 2
+            let end = Double(columns[mid].position - locus.start + widthBefore[mid + 1])
+            if end <= expanded { low = mid + 1 } else { high = mid }
         }
-        return expanded - Double(shift)
+        let position = expanded - Double(widthBefore[low])
+        return low == columns.count ? position : min(position, Double(columns[low].position - locus.start))
     }
 
     /// Snaps a coordinate to the pixel grid.
@@ -800,16 +809,17 @@ final class CoverageView: NSView {
     private func allele(in positions: Range<Int>, of data: AlignmentWindow, shown: Locus)
         -> (counts: [Int], own: Int)? {
         guard let alleles = data.alleles, let reference else { return nil }
-        var best: (counts: [Int], own: Int, share: Double)?
+        var best: (position: Int, share: Double)?
         for position in positions {
             let at = position - shown.start
             guard reference.indices.contains(at),
-                  let own = AlleleCounts.bases.firstIndex(of: reference[at] & 0xDF),
-                  let counts = alleles.counts(at: position),
-                  let share = alleles.otherQualityShare(at: position, reference: reference[at]) else { continue }
-            if share >= alleleShare, share > (best?.share ?? 0) { best = (counts, own, share) }
+                  let share = alleles.otherQualityShare(at: position, reference: reference[at]),
+                  share >= alleleShare, share > (best?.share ?? 0) else { continue }
+            best = (position, share)
         }
-        return best.map { ($0.counts, $0.own) }
+        guard let best, let counts = alleles.counts(at: best.position),
+              let own = AlleleCounts.bases.firstIndex(of: reference[best.position - shown.start] & 0xDF) else { return nil }
+        return (counts, own)
     }
 
     /// A column split by its calls, the reference's at the foot in the
@@ -968,7 +978,7 @@ final class CoverageView: NSView {
         Theme.coverage.setFill()
         let path = NSBezierPath()
         var alleles: [(allele: (counts: [Int], own: Int), left: CGFloat, right: CGFloat, height: CGFloat)] = []
-        var pointsPerBase = 1.0 / scale.basesPerPoint
+        let pointsPerBase = 1.0 / scale.basesPerPoint
 
         // One bar per pixel column when zoomed out, one per base when zoomed in.
         if pointsPerBase < 1 {
@@ -989,7 +999,6 @@ final class CoverageView: NSView {
                 x += 1
             }
         } else {
-            pointsPerBase = max(1, pointsPerBase)
             let first = max(0, shown.start - data.locus.start)
             let last = min(data.coverage.count, shown.end - data.locus.start)
             for offset in first..<max(first, last) {

@@ -7,20 +7,14 @@
 # Homebrew's builds target the macOS they were built on, so bundling them made
 # a REX built on the newest macOS unable to run on anything older. Each source
 # comes from its project's own release, is checked against the checksum pinned
-# here, and is built into <prefix> once; a run with nothing new to build does
-# nothing. To move to a newer release, change its version and checksum.
+# in tools/native_versions.sh, and is built into <prefix> once. Cached builds
+# keep the original sources for bundling notices.
 set -euo pipefail
 
 PREFIX=$1
 MIN_MACOS=$2
 
-LIBDEFLATE=1.26 LIBDEFLATE_SHA=bba03fffc5538576213675ce6968fcff6ce2e67d82e4d5febea2d05f9f13cf85
-XZ=5.8.4        XZ_SHA=0014c7886930454fe8bd4228665b51af55eeae560ea135c9c4cd33f55b2591d9
-HTSLIB=1.24     HTSLIB_SHA=28a8de191381c7a97a35675ceac76fa1ea95e7b678d6a2e9d600a7874e4077de
-BWA=0.7.19      BWA_SHA=cdff5db67652c5b805a3df08c4e813a822c65791913eccfb3cf7d528588f37bc
-MINIMAP2=2.31   MINIMAP2_SHA=bff334a0e4512644e2f3e29944aeec408f49450f4f74dc39fe89e5273869255b
-BWA_MEM2=2.3    BWA_MEM2_SHA=0c48a1ea800af499ae7264b4c8908c4ca35fbe5a7df2ad6106c79aa94bb49cbb
-SSE2NEON=1.9.1  SSE2NEON_SHA=78632498a57bf7e080e84cb8d74c47ce93b204cece77eab79de2908eb8bc92ed
+source "$(dirname "$0")/native_versions.sh"
 
 # The newest SDK, and a deployment target that clang and ld both read.
 SDKROOT="$(xcrun --show-sdk-path)"
@@ -82,7 +76,8 @@ if needs libdeflate "$LIBDEFLATE"; then
 fi
 # The pkg-config file its own build would install, through which REX's native
 # engine links the same libdeflate htslib does.
-if [ ! -f "$PREFIX/lib/pkgconfig/libdeflate.pc" ]; then
+if [ ! -f "$PREFIX/lib/pkgconfig/libdeflate.pc" ] ||
+   ! grep -Fxq "Version: $LIBDEFLATE" "$PREFIX/lib/pkgconfig/libdeflate.pc"; then
     mkdir -p "$PREFIX/lib/pkgconfig"
     printf '%s\n' "prefix=$PREFIX" 'libdir=${prefix}/lib' 'includedir=${prefix}/include' '' \
         'Name: libdeflate' 'Description: DEFLATE, zlib and gzip' "Version: $LIBDEFLATE" \

@@ -86,13 +86,14 @@ rex, the Read EXaminer command line harness
         engine; REX_NATIVE_TRACE=1 breaks each native fetch into its stages.
 
   rex benchmark <bam> <locus> [locus ...] --out report.json
-  rex zoombench <bam> <locus> [--to 120000] [--step 1.05] [--hz 60] [--runs 3] [--rest 0.2]
         [--flamegraph trace.json] [--baseline report.json]
-        [--iterations 20] [--warmup 3] [--tolerance 0.20]
+        [--alleles minQuality] [--downsample depth] [--iterations 20] [--warmup 3] [--tolerance 0.20]
         Benchmark rebuilds and cached returns, export request flame graphs,
         and fail on latency or window-memory regressions against a baseline.
 
-  rex session1 <bam> [--actions N] [--seed S] [--pause seconds] [--out timings.tsv]
+  rex zoombench <bam> <locus> [--to 120000] [--step 1.05] [--hz 60] [--runs 3] [--rest 0.15]
+
+  rex session1 <bam> [--actions N] [--seed S] [--pause seconds] [--out timings.tsv] [--tour replay.tour]
         The same session for one engine only, REX_ENGINE's, so another build
         given the same seed can be held to this one.
 """

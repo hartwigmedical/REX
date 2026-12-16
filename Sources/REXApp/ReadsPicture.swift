@@ -103,8 +103,14 @@ struct ReadsPicture: @unchecked Sendable {
             indelMark(quality).appendRect(scale.pixelRect(from: x - width / 2, to: x + width / 2, y: top, height: height))
         }
 
-        for i in 0..<data.count {
-            if i & 4095 == 0, let stopped, stopped() { return false }
+        var segments: [AlignmentWindow.Segment] = []
+        let ghostHash = ghost.flatMap { $0.readName.isEmpty ? nil : NameHash.of($0.readName) }
+        // Include neighbours for rounded row edges and keep the exact pixel test below.
+        let firstRow = Int(floor((dirtyRect.minY - inset) / rowHeight)) - 2
+        let lastRow = Int(ceil((dirtyRect.maxY - inset) / rowHeight)) + 1
+        for (offset, index) in data.readIndices(inRows: firstRow...lastRow).enumerated() {
+            if offset & 4095 == 0, let stopped, stopped() { return false }
+            let i = Int(index)
             if settings.onlyInterestingRealignments {
                 guard let verdict = settings.realignmentVerdicts[data.nameHash[i]],
                       verdict.isInteresting else { continue }
@@ -161,11 +167,10 @@ struct ReadsPicture: @unchecked Sendable {
                 : settings.selectedRecords.contains(data.recordKey(i))
             // A read's bases fade with it when reads are shaded by MAPQ.
             let fade = settings.shadesByMappingQuality ? 256 | mappingQualityLevel(data.mapq[i]) : 0
-            let segments = data.segments(i, includeSoftClips: settings.showSoftClips)
+            data.segments(i, includeSoftClips: settings.showSoftClips, into: &segments)
             let marksIndels = marksIndelQuality && data.keepsT0(i)
             // The read's next base, for the deletion before it.
             var afterQuery = 0
-            var previousEnd: CGFloat?
             // Taken from the alignment itself, not from whichever segments
             // survived culling, so a partial repaint draws the same shape a
             // full one does.
@@ -177,7 +182,9 @@ struct ReadsPicture: @unchecked Sendable {
             // point jutting past the end covered the clip's first bases and
             // read as a thing apart from the read.
             let pointsRight = !data.isReverse(i)
-            let clippedAhead = settings.showSoftClips && (pointsRight ? data.trailingClip(i) : data.leadingClip(i)) > 0
+            let leading = Int(data.start[i] - data.drawnFrom[i])
+            let trailing = Int(data.drawnTo[i] - data.end[i])
+            let clippedAhead = settings.showSoftClips && (pointsRight ? trailing : leading) > 0
             let pointedEnd = clippedAhead ? nil
                 : pointsRight ? segments.last(where: Self.isAligned) : segments.first(where: Self.isAligned)
             let tip = pointedEnd.flatMap { end in
@@ -186,8 +193,8 @@ struct ReadsPicture: @unchecked Sendable {
             }
 
             let clips = data.clippedEnds(i)
-            let hardLeft = clips.leading > data.leadingClip(i)
-            let hardRight = clips.trailing > data.trailingClip(i)
+            let hardLeft = clips.leading > leading
+            let hardRight = clips.trailing > trailing
             if hardLeft || !settings.showSoftClips && clips.leading > 0 {
                 clipMarks.appendRect(NSRect(x: bodyLeft - 2, y: y, width: 2, height: barHeight))
                 clipMarks.appendRect(NSRect(x: bodyLeft - 5, y: y + 2, width: 1, height: max(2, barHeight - 4)))
@@ -203,7 +210,7 @@ struct ReadsPicture: @unchecked Sendable {
                 if segment.queryStart >= 0, segment.queryLength > 0 { afterQuery = segment.queryStart + segment.queryLength }
                 let x0 = scale.x(segment.referenceStart)
                 let x1 = segment.referenceEnd > segment.referenceStart ? scale.right(segment.referenceEnd - 1) : x0
-                if x1 < dirtyRect.minX - 20 || x0 > dirtyRect.maxX + 20 { previousEnd = x1; continue }
+                if x1 < dirtyRect.minX - 20 || x0 > dirtyRect.maxX + 20 { continue }
 
                 if operation == .insertion, let span = columnWidths[segment.referenceStart] {
                     // Each inserted base is its letter alone, in its colour, as
@@ -317,13 +324,10 @@ struct ReadsPicture: @unchecked Sendable {
                                   letters: &mismatchLetters, path: path, tip: pointed)
                     }
                 }
-                previousEnd = x1
             }
-            _ = previousEnd
 
             if bodyRight > bodyLeft {
-                if let ghost, !ghost.readName.isEmpty,
-                   NameHash.of(ghost.readName) == data.nameHash[i] {
+                if let ghostHash, ghostHash == data.nameHash[i] {
                     ghostTwinPath.appendReadOutline(leftEdge: bodyLeft, rightEdge: bodyRight,
                                                     y: y, height: barHeight, tip: tip)
                 }
@@ -343,7 +347,7 @@ struct ReadsPicture: @unchecked Sendable {
         Theme.deletion.setFill(); deletionPath.fill()
         // In a fixed order: a dictionary's own order changes from one draw to
         // the next, so where reads overlapped, the one on top flickered.
-        for (colour, shape) in fills.sorted(by: Self.fillOrder) {
+        for (colour, shape) in Self.orderedFills(fills) {
             colour.setFill(); shape.fill()
             shape.texture(settings.readColours.texture)
         }
@@ -354,7 +358,7 @@ struct ReadsPicture: @unchecked Sendable {
             unmappedPath.stroke(lineWidth: 1, dash: [3, 2])
         }
         Theme.background.setFill(); columnGapPath.fill()
-        for (colour, shape) in baseFills.sorted(by: Self.fillOrder) { colour.setFill(); shape.fill() }
+        for (colour, shape) in Self.orderedFills(baseFills) { colour.setFill(); shape.fill() }
         Theme.insertion.setFill(); insertionPath.fill()
         if !indelMarks.isEmpty {
             Theme.background.setFill(); indelMarkEdges.fill()
@@ -390,13 +394,15 @@ struct ReadsPicture: @unchecked Sendable {
     }
 
     /// Faint fills first, so the solid ones sit on top, then by colour.
-    static func fillOrder(_ left: (key: NSColor, value: ReadPath),
-                                  _ right: (key: NSColor, value: ReadPath)) -> Bool {
+    private static func orderedFills(_ fills: [NSColor: ReadPath]) -> [(NSColor, ReadPath)] {
+        guard fills.count > 1 else { return fills.map { ($0.key, $0.value) } }
+        // AppKit colour conversion can lock across bands. Convert once per ink.
         func rank(_ colour: NSColor) -> [CGFloat] {
             guard let rgb = colour.usingColorSpace(.sRGB) else { return [] }
             return [rgb.alphaComponent, rgb.redComponent, rgb.greenComponent, rgb.blueComponent]
         }
-        return rank(left.key).lexicographicallyPrecedes(rank(right.key))
+        return fills.map { ($0.key, $0.value, rank($0.key)) }
+            .sorted { $0.2.lexicographicallyPrecedes($1.2) }.map { ($0.0, $0.1) }
     }
 
     /// Each group's name, with its count, in the row kept above it, and a strip
@@ -443,10 +449,12 @@ struct ReadsPicture: @unchecked Sendable {
         let showLetter = scale.showsLetters && barHeight >= 9
             && 1 / scale.basesPerPoint >= min(15, max(8, barHeight - 2)) * 0.65
 
-        for offset in 0..<(segment.referenceEnd - segment.referenceStart) {
-            let referencePosition = segment.referenceStart + offset
+        let first = max(segment.referenceStart, referenceStart)
+        let last = min(segment.referenceEnd, referenceStart + reference.count)
+        guard first < last else { return }
+        for referencePosition in first..<last {
+            let offset = referencePosition - segment.referenceStart
             let index = referencePosition - referenceStart
-            guard index >= 0, index < reference.count else { continue }
 
             let call = data.base(i, queryOffset: segment.queryStart + offset)
             // Soft-masked reference is lowercase while read bases are not,
@@ -476,6 +484,13 @@ struct ReadsPicture: @unchecked Sendable {
         // for each of sixteen steps of its quality.
         let bucket = settings.shadeByQuality ? Self.qualityStep(quality) : 15
         let letter = Int(call) << 7 | bucket << 3 | (dimmed ? 4 : 0) | fade << 16
+        // Many bases share one path. A hit needs neither colour conversion
+        // nor a lookup by NSColor. The in-place comparison bypasses this cache.
+        let blockOnly = !showLetter || (style ?? settings.mismatchStyle) == .backgroundOnly
+        if blockOnly, !ReadColours.legacy, let shape = colours.blocks[letter] {
+            shape.appendRect(rect, within: tip)
+            return
+        }
         // As solid as its read, when reads are shaded by MAPQ.
         let readAlpha = fade == 0 ? 1 : Self.mappingQualityAlpha(fade & 255)
         func faded(_ colour: NSColor) -> NSColor {
@@ -490,8 +505,10 @@ struct ReadsPicture: @unchecked Sendable {
             }
             return faded(colour)
         }
-        let tinted = { faded(colour.blended(withFraction: 1 - settings.readColours.baseTint, of: Theme.background) ?? colour) }
-        let block = colours.colour(letter | 1) { dimmed ? colour.withAlphaComponent(0.15) : tinted() }
+        // A stored closure here retained the entire picture for every base.
+        func tinted() -> NSColor {
+            faded(colour.blended(withFraction: 1 - settings.readColours.baseTint, of: Theme.background) ?? colour)
+        }
 
         // Below the legibility threshold there is no choice to make: a
         // letter nobody can read is worse than a block.
@@ -501,21 +518,17 @@ struct ReadsPicture: @unchecked Sendable {
         // off it meant a soft clip drew its matching bases as saturated
         // blocks and its mismatching ones as tinted cells with letters,
         // so a clip came out as a bar chart rather than a sequence.
-        guard showLetter else {
-            path(block, &table).appendRect(rect, within: tip)
-            return
-        }
-
-        switch style ?? settings.mismatchStyle {
-        case .both:
+        if blockOnly {
+            let shape = path(dimmed ? colour.withAlphaComponent(0.15) : tinted(), &table)
+            if !ReadColours.legacy { colours.blocks[letter] = shape }
+            shape.appendRect(rect, within: tip)
+        } else if (style ?? settings.mismatchStyle) == .both {
             // Tinted cell behind the letter, so the call stays readable.
             path(colours.colour(letter | 2, tinted), &table)
                 .appendRect(rect, within: tip)
             letters.append((NSPoint(x: rect.midX, y: rect.midY), call, (Theme.mode == .light ? NSColor.black : NSColor.white).withAlphaComponent(colour.alphaComponent)))
-        case .letterOnly:
+        } else {
             letters.append((NSPoint(x: rect.midX, y: rect.midY), call, colour))
-        case .backgroundOnly:
-            path(block, &table).appendRect(rect, within: tip)
         }
     }
 
@@ -849,6 +862,7 @@ extension PathPieces {
 final class ReadColours {
     nonisolated(unsafe) static var legacy = false
     private var made: [Int: NSColor] = [:]
+    var blocks: [Int: ReadPath] = [:]
 
     func colour(_ kind: Int, _ make: () -> NSColor) -> NSColor {
         if Self.legacy { return make() }
@@ -971,8 +985,6 @@ enum ReadsRenderer {
         let data = picture.data
         let rowHeight = picture.settings.rowHeight.points
         guard count > 1, rowHeight > 0, data.rowCount > 1 else { return [0..<height] }
-        var reads = [Int](repeating: 0, count: data.rowCount)
-        for row in data.row where row >= 0 && Int(row) < reads.count { reads[Int(row)] += 1 }
         /// Where row `row` starts, in the bitmap's pixel rows.
         func top(_ row: Int) -> Int {
             Int((((CGFloat(row) * rowHeight + picture.inset).rounded() - rect.minY) * scale).rounded())
@@ -980,12 +992,12 @@ enum ReadsRenderer {
         let first = max(0, Int(((rect.minY - picture.inset) / rowHeight).rounded(.down)))
         let last = min(data.rowCount - 1, Int(((rect.maxY - picture.inset) / rowHeight).rounded(.up)))
         guard first < last else { return [0..<height] }
-        let total = reads[first...last].reduce(0, +)
+        let total = data.readIndices(inRows: first...last).count
         guard total > 0 else { return [0..<height] }
         var cuts = [0]
         var sum = 0
         for row in first..<last {
-            sum += reads[row]
+            sum += data.readIndices(inRows: row...row).count
             guard sum * count >= total * cuts.count else { continue }
             let cut = top(row + 1)
             if cut > cuts[cuts.count - 1], cut < height { cuts.append(cut) }

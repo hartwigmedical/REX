@@ -77,3 +77,6 @@ Fresh Mac? [SETUP.md](SETUP.md) covers the rest, and the [Command Line Tools and
 ## License
 
 REX is free software under the [GNU General Public License v3.0](LICENSE).
+
+See [distribution and third-party notices](docs/distribution.md) for bundled
+libraries, alignment tools, optional data and source downloads.

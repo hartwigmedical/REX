@@ -113,6 +113,31 @@ struct IndependentTracksTests {
         #expect(model.variantsInView.values.flatMap { $0 }.map(\.start) == [500])
     }
 
+    @Test func openingOneLocusInASplitTabClosesTheOtherSide() async throws {
+        let folder = try folder()
+        defer { try? FileManager.default.removeItem(at: folder) }
+        // A tab on preferences of its own, so nothing here writes the person's.
+        let workspace = Workspace()
+        workspace.replaceTabs(with: [BrowserModel(preferences: Preferences())], active: 0)
+        let model = workspace.active
+        model.loadReference(path: try reference(in: folder))
+        model.openCompare("scaffold_B:501-520", base: .zero)
+        #expect(model.compareLocus?.start == 501)
+        model.openCompare("scaffold_B:501-520", base: .one)
+        #expect(model.compareLocus?.start == 500)
+        let session = folder.appendingPathComponent("view.xml")
+        try #"<Session locus="scaffold_A:101-120"><Resources><Resource path="regions.bed"/></Resources></Session>"#
+            .write(to: session, atomically: true, encoding: .utf8)
+        try "scaffold_A\t100\t120\tfirst\n".write(to: folder.appendingPathComponent("regions.bed"),
+                                                  atomically: true, encoding: .utf8)
+        Sessions.openIGV(session, into: workspace)
+        #expect(model.compareLocus == nil)
+        #expect(model.compareRenderedLocus == nil)
+        #expect(model.locus == Locus(contig: "scaffold_A", start: 100, end: 120))
+        for _ in 0..<1000 where model.featureTracks.isEmpty { try await Task.sleep(for: .milliseconds(10)) }
+        #expect(model.featureTracks.count == 1)
+    }
+
     @Test func emptyVcfUsesItsDeclaredGenomeWithoutReads() async throws {
         let folder = try folder()
         defer { try? FileManager.default.removeItem(at: folder) }
@@ -120,7 +145,10 @@ struct IndependentTracksTests {
         try "##fileformat=VCFv4.2\n##contig=<ID=chr1,length=249250621>\n#CHROM\tPOS\tID\tREF\tALT\tQUAL\tFILTER\tINFO\n"
             .write(toFile: path, atomically: true, encoding: .utf8)
         let model = model()
+        let opening = try #require(model.openVariants(path: path))
         await model.openVariants(path: path)?.value
+        await opening.value
+        #expect(model.variantTracks.count == 1)
         #expect(model.sources.isEmpty && model.showsTracks)
         #expect(model.build == .v37)
         #expect(model.contigs.first?.length == 249_250_621)

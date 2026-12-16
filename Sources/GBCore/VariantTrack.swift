@@ -53,16 +53,12 @@ public final class VariantTrack: @unchecked Sendable {
 
     public let path: String
     public let name: String
-    private let file: UnsafeMutablePointer<htsFile>
-    private let header: UnsafeMutablePointer<bcf_hdr_t>
-    /// The whole file, as far as the ceiling in `readAll`.
-    private var cached: [Variant] = []
+    public let contigs: [(name: String, length: Int)]
+    public let first: Variant?
+    public let variantCount: Int
     /// An SV caller's events, its mates joined, when the file is one's.
-    public private(set) var structuralVariants: [StructuralVariant] = []
-    /// Variants grouped by contig and sorted by start, so a locus query is a
-    /// binary search rather than a scan of every record on every redraw.
-    private var byContig: [String: [Variant]] = [:]
-    private var longestByContig: [String: Int] = [:]
+    public let structuralVariants: [StructuralVariant]
+    private let byContig: [String: IntervalIndex<Variant>]
 
     /// A track's name: its file's, without a signed URL's query, which is a
     /// credential. Taken whole, it went to the status line and the log.
@@ -75,72 +71,39 @@ public final class VariantTrack: @unchecked Sendable {
         name = Self.name(of: path)
 
         guard let file = hts_open(path, "r") else { throw HtsError.openFailed(path) }
-        guard let header = bcf_hdr_read(file) else {
-            hts_close(file)
-            throw HtsError.headerFailed(path)
-        }
-        self.file = file
-        self.header = header
+        defer { hts_close(file) }
+        guard let header = bcf_hdr_read(file) else { throw HtsError.headerFailed(path) }
+        defer { bcf_hdr_destroy(header) }
 
         // Read whole, index or not: an indexed file used to show nothing,
         // since only a file without one was ever read.
+        let cached: [Variant]
         if StructuralVariantFile.isStructural(header: header) {
             structuralVariants = try StructuralVariantFile.load(path)
             cached = structuralVariants.flatMap(Variant.drawn)
         } else {
+            structuralVariants = []
             cached = Self.readAll(file: file, header: header)
         }
-        byContig = Dictionary(grouping: cached, by: \.contig)
-            .mapValues { $0.sorted { $0.start < $1.start } }
-        longestByContig = byContig.mapValues { variants in
-            variants.reduce(0) { max($0, $1.end - $1.start) }
-        }
-    }
-
-    deinit {
-        bcf_hdr_destroy(header)
-        hts_close(file)
-    }
-
-    /// The first variant in the file, where a view of the track alone opens.
-    public var first: Variant? { cached.first }
-
-    public var contigs: [(name: String, length: Int)] {
-        var lengths = byContig.mapValues { $0.reduce(0) { max($0, $1.end) } }
+        first = cached.first
+        variantCount = structuralVariants.isEmpty ? cached.count : structuralVariants.count
+        byContig = Dictionary(grouping: cached, by: \.contig).mapValues(IntervalIndex.init)
+        var lengths = byContig.mapValues { $0.maxEnd }
         for id in 0..<gb_bcf_contig_count(header) {
             guard let name = gb_bcf_contig(header, id),
                   let length = Int(exactly: gb_bcf_contig_length(header, id)), length > 0 else { continue }
             let contig = String(cString: name)
             lengths[contig] = max(lengths[contig] ?? 0, length)
         }
-        return lengths.map { ($0.key, $0.value) }.sorted { $0.0 < $1.0 }
+        contigs = lengths.map { ($0.key, $0.value) }.sorted { $0.0 < $1.0 }
     }
 
     /// Variants overlapping a locus.
     public func variants(in locus: Locus) -> [Variant] {
-        guard let name = ContigNames.spellings(of: locus.contig).first(where: { byContig[$0] != nil }),
-              let sorted = byContig[name] else { return [] }
-
-        // An interval can start well before the window, so the search rewinds by
-        // the longest event on this contig rather than assuming point variants.
-        let longest = longestByContig[name] ?? 0
-        let from = locus.start - longest
-
-        var low = 0
-        var high = sorted.count
-        while low < high {
-            let mid = (low + high) / 2
-            if sorted[mid].start < from { low = mid + 1 } else { high = mid }
+        for name in ContigNames.spellings(of: locus.contig) {
+            if let index = byContig[name] { return index.overlapping(locus) }
         }
-
-        var out: [Variant] = []
-        var slot = low
-        while slot < sorted.count, sorted[slot].start < locus.end {
-            let variant = sorted[slot]
-            if variant.end > locus.start { out.append(variant) }
-            slot += 1
-        }
-        return out
+        return []
     }
 
     private static func readAll(file: UnsafeMutablePointer<htsFile>,
@@ -223,7 +186,6 @@ public final class VariantTrack: @unchecked Sendable {
         return (.other, recordEnd, nil)
     }
 
-    public var variantCount: Int { structuralVariants.isEmpty ? cached.count : structuralVariants.count }
 }
 
 extension Variant {

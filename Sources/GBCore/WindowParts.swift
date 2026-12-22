@@ -312,28 +312,10 @@ final class WindowPart: @unchecked Sendable {
 
         let operations = Int(core.n_cigar)
         cigarCount.append(Int32(operations))
-        // As Cigar.softClips: hard clips are looked past, never counted.
         var leading = 0, trailing = 0
         if let cigar = gb_cigar(record) {
             cigarArena.append(cigar, count: operations)
-            var k = 0
-            while k < operations {
-                let packed = cigar[k]
-                if packed & 0xf != UInt32(BAM_CHARD_CLIP) {
-                    if packed & 0xf == UInt32(BAM_CSOFT_CLIP) { leading = Int(packed >> 4) }
-                    break
-                }
-                k += 1
-            }
-            k = operations - 1
-            while k >= 0 {
-                let packed = cigar[k]
-                if packed & 0xf != UInt32(BAM_CHARD_CLIP) {
-                    if packed & 0xf == UInt32(BAM_CSOFT_CLIP) { trailing = Int(packed >> 4) }
-                    break
-                }
-                k -= 1
-            }
+            (leading, trailing) = Cigar.softClips(UnsafeBufferPointer(start: cigar, count: operations))
         }
         drawnFrom.append(Int32(truncatingIfNeeded: core.pos) - Int32(leading))
         drawnTo.append(Int32(truncatingIfNeeded: endPosition) + Int32(trailing))

@@ -226,65 +226,84 @@ public struct AlignmentWindow: Sendable {
     /// Reuse one buffer across the reads in a drawing band.
     public func segments(_ i: Int, includeSoftClips: Bool, into result: inout [Segment]) {
         result.removeAll(keepingCapacity: true)
+        place(i, softClips: includeSoftClips) { segment in
+            result.append(segment)
+            return true
+        }
+    }
+
+    /// Where each of a read's operations sits on the reference, in order, as
+    /// REX draws it. This is the one place that decides where a soft clipped
+    /// base goes: the drawing, the base under the pointer and Sort by base
+    /// all read it from here. A clip leads when only operations that take no
+    /// place come before it, as Cigar.softClips counts it, and ends where the
+    /// alignment starts; any other starts where the alignment has reached.
+    /// Without `softClips`, a clip takes no place. `body` returns false to stop.
+    @inline(__always)
+    func place(_ i: Int, softClips: Bool, _ body: (Segment) -> Bool) {
         var reference = Int(start[i])
         var query = 0
+        var leading = true
         let base = Int(cigarOffset[i])
         for op in 0..<Int(cigarCount[i]) {
             let packed = cigarArena[base + op]
             let raw = gb_cigar_op(packed)
             let operation = CigarOperation(raw)
             let length = Int(gb_cigar_oplen(packed))
-            let consumesReference = (gb_cigar_type(raw) & 2) != 0
-            let consumesQuery = (gb_cigar_type(raw) & 1) != 0
+            let type = gb_cigar_type(raw)
+            let consumesReference = type & 2 != 0
+            let consumesQuery = type & 1 != 0
+            let wasLeading = leading
+            if type != 0 { leading = false }
 
             if operation == .softClip {
-                if includeSoftClips {
-                    // A leading clip extends left of the alignment start, a
-                    // trailing clip right of the current reference cursor.
-                    let clipStart = result.isEmpty ? reference - length : reference
-                    result.append(Segment(referenceStart: clipStart,
-                                          referenceEnd: clipStart + length,
-                                          queryStart: query,
-                                          operation: .softClip,
-                                          queryLength: length))
+                if softClips {
+                    let clipStart = wasLeading ? reference - length : reference
+                    guard body(Segment(referenceStart: clipStart, referenceEnd: clipStart + length,
+                                       queryStart: query, operation: .softClip, queryLength: length)) else { return }
                 }
                 query += length
                 continue
             }
 
             if operation == .insertion {
-                result.append(Segment(referenceStart: reference, referenceEnd: reference,
-                                      queryStart: query, operation: .insertion, queryLength: length))
+                guard body(Segment(referenceStart: reference, referenceEnd: reference,
+                                   queryStart: query, operation: .insertion, queryLength: length)) else { return }
                 query += length
                 continue
             }
 
             if consumesReference {
-                result.append(Segment(referenceStart: reference,
-                                      referenceEnd: reference + length,
-                                      queryStart: consumesQuery ? query : -1,
-                                      operation: operation,
-                                      queryLength: consumesQuery ? length : 0))
+                guard body(Segment(referenceStart: reference,
+                                   referenceEnd: reference + length,
+                                   queryStart: consumesQuery ? query : -1,
+                                   operation: operation,
+                                   queryLength: consumesQuery ? length : 0)) else { return }
                 reference += length
             }
             if consumesQuery { query += length }
         }
     }
 
-    public func point(_ i: Int, at position: Int) -> ReadPoint? {
-        let hit = segments(i, includeSoftClips: true).first {
-            $0.operation != .insertion && position >= $0.referenceStart && position < $0.referenceEnd
+    /// What a read has at a reference position, as it is drawn: with
+    /// `softClips` as the view shows them.
+    public func point(_ i: Int, at position: Int, softClips: Bool = true) -> ReadPoint? {
+        var found: ReadPoint?
+        place(i, softClips: softClips) { segment in
+            guard segment.operation != .insertion, position >= segment.referenceStart,
+                  position < segment.referenceEnd else { return true }
+            switch segment.operation {
+            case .match, .equal, .diff, .softClip:
+                found = .base(position: position, queryOffset: segment.queryStart + position - segment.referenceStart,
+                              clipped: segment.operation == .softClip)
+            case .deletion:
+                found = .deletion(position: position)
+            default:
+                break
+            }
+            return false
         }
-        guard let segment = hit else { return nil }
-        switch segment.operation {
-        case .match, .equal, .diff, .softClip:
-            return .base(position: position, queryOffset: segment.queryStart + position - segment.referenceStart,
-                         clipped: segment.operation == .softClip)
-        case .deletion:
-            return .deletion(position: position)
-        default:
-            return nil
-        }
+        return found
     }
 
     public func insertionSites(in view: Locus, minimumReads: Int = 2, share: Double = 0.05,
@@ -1416,42 +1435,26 @@ public struct AlignmentWindow: Sendable {
     /// A read's call at a reference position, as a rank: A, C, G, T, N, then
     /// a deletion, then a gap such as an intron, then nothing there. With
     /// `clips`, as when soft clips are shown, a clip's bases are calls where
-    /// they are drawn, before the alignment's start or after its end.
+    /// they are drawn.
     func baseRank(_ i: Int, at position: Int, clips: Bool = true) -> Double {
-        func call(_ queryOffset: Int) -> Double {
-            let call = Character(UnicodeScalar(base(i, queryOffset: queryOffset)))
-            return Double(["A", "C", "G", "T"].firstIndex(of: call) ?? 4)
-        }
-        var reference = Int(start[i]), query = 0
-        // A clip leads until something drawn comes before it, as segments places it.
-        var leading = true
-        for operation in operations(i) {
-            let length = Int(gb_cigar_oplen(operation))
-            switch gb_cigar_op(operation) {
-            case UInt32(BAM_CMATCH), UInt32(BAM_CEQUAL), UInt32(BAM_CDIFF):
-                if position < reference { return 7 }
-                if position < reference + length { return call(query + position - reference) }
-                reference += length
-                query += length
-            case UInt32(BAM_CSOFT_CLIP):
-                let from = leading ? reference - length : reference
-                if clips, from <= position, position < from + length { return call(query + position - from) }
-                query += length
-            case UInt32(BAM_CINS):
-                query += length
-            case UInt32(BAM_CDEL):
-                if position < reference + length { return 5 }
-                reference += length
-            case UInt32(BAM_CREF_SKIP):
-                if position < reference + length { return 6 }
-                reference += length
-            default:
-                continue
+        var rank = 7.0
+        place(i, softClips: clips) { segment in
+            guard segment.operation != .insertion, position < segment.referenceEnd else { return true }
+            guard position >= segment.referenceStart else { return false }
+            switch segment.operation {
+            case .match, .equal, .diff, .softClip:
+                let call = base(i, queryOffset: segment.queryStart + position - segment.referenceStart)
+                rank = Double(Self.calls.firstIndex(of: call) ?? 4)
+            case .deletion: rank = 5
+            case .referenceSkip: rank = 6
+            default: break
             }
-            leading = false
+            return false
         }
-        return 7
+        return rank
     }
+
+    private static let calls = Array("ACGT".utf8)
 
     /// Assigns each read the first colour rule it satisfies.
     private mutating func evaluateRules(_ rules: ReadRules) {

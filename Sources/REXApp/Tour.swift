@@ -1796,7 +1796,8 @@ final class Tour {
         for source in model.sources {
             guard let window = source.window else { continue }
             for index in window.nameHash.indices where window.nameHash[index] == hash {
-                let point = insertion ? window.insertion(index, after: position) : window.point(index, at: position)
+                let point = insertion ? window.insertion(index, after: position)
+                    : window.point(index, at: position, softClips: model.settings.showSoftClips)
                 if let point { return (source, index, point) }
             }
         }

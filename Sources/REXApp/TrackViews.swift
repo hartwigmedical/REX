@@ -2195,7 +2195,7 @@ final class AlignmentView: NSView {
            abs(scale.x(tick.referenceStart) - x) <= 2 {
             return data.insertion(index, after: tick.referenceStart - 1)
         }
-        return data.point(index, at: scale.position(x))
+        return data.point(index, at: scale.position(x), softClips: settings.showSoftClips)
     }
 
     override func scrollWheel(with event: NSEvent) {

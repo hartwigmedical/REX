@@ -36,9 +36,8 @@ HERE = pathlib.Path(__file__).resolve().parents[1]
 BAM = "test_data/HG002_SV_V38.redux.bam"
 # How far a number may grow before it counts: a share of it, plus a floor for
 # timings, whose clocks and scheduling jitter by about that much. rex perf
-# writes its own floors; these are the app's and the report's.
+# writes its own floors, and the app's render times take this one.
 CLI_FLOOR_MS = 0.2
-APP_FLOOR_MS = 5.0
 
 
 def git(*arguments):
@@ -103,7 +102,10 @@ def drawing(app, run):
             metrics[f"render {locus} track {track} reads"] = metric(int(reads), "exact")
         elif found := re.fullmatch(r"timed (\S+) ([0-9.]+) ms, held ([0-9.]+) ms, landed ([0-9.]+) ms", line):
             label, shown, held, _landed = found.groups()
-            metrics[f"app {label} shown ms"] = metric(float(shown), "time", APP_FLOOR_MS)
+            # Shown, never held to: one launch's view times move with the Mac's other work
+            # and the app's cold start, as four launches of one build took 38 to 72 ms
+            # for the first view.
+            metrics[f"app {label} shown ms"] = metric(float(shown), "info")
             metrics[f"app {label} main thread held ms"] = metric(float(held), "info")
         elif found := re.fullmatch(r"memory (\S+): footprint (\d+) bytes, peak (\d+) bytes", line):
             label, now, peak = found.groups()
@@ -244,7 +246,7 @@ def measure(arguments):
     table, worse = compare(metrics, before["metrics"] if before else None, arguments.tolerance)
     failures += worse
     heading = [f"run       {run.name}", f"baseline  {baseline.name if baseline else 'none: the first of its kind'}",
-               f"tolerance {arguments.tolerance:.0%}, plus {CLI_FLOOR_MS} ms for a timing, {APP_FLOOR_MS} ms in the app", ""]
+               f"tolerance {arguments.tolerance:.0%}, plus {CLI_FLOOR_MS} ms for a timing", ""]
     verdict = ["", "FAIL" if failures else "PASS"] + [f"  {failure}" for failure in failures]
     summary = {"commit": commit, "dirty": bool(dirty), "worktree": str(HERE), "rex": str(rex), "app": str(app),
                "environment": environment,

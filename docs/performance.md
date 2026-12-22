@@ -35,14 +35,15 @@ A run fails when:
 - a count changes: a window's reads, rows or records, the session's reads,
   what both engines read, or a view's reads. A faster REX still shows every
   read: nothing filtered, sampled or approximated;
-- a timing grows by more than 20% plus 0.2 ms, or 5 ms for the app's
-  end-to-end times and a zoom's settling, or a window's bytes by more than
-  20%. `--tolerance` sets the share.
+- a timing grows by more than 20% plus 0.2 ms, or 5 ms for a zoom's
+  settling, or a window's bytes by more than 20%. `--tolerance` sets the
+  share.
 
 Peak memory, p95s, each action's session median, first reads from cold
-caches, the engines side by side and panning are shown, marked when higher,
-but never fail a run: high-water marks, tails and cold reads move with
-whatever else the Mac is doing. Rerun a failing comparison to see whether it
+caches, the app's view times, the engines side by side and panning are
+shown, marked when higher, but never fail a run: high-water marks, tails,
+cold reads and a single launch of the app move with whatever else the Mac is
+doing. Four launches of one build took 38 to 72 ms for the first view. Rerun a failing comparison to see whether it
 repeats. A run is compared only with one of the same workload on the same
 machine and settings, as `rex perf` records them. `--baseline` says when the
 run it names is not comparable.

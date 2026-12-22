@@ -203,11 +203,14 @@ public enum NativeTruthSet {
         var junctions: [Int] = []
         var includeUnmapped = false
 
+        /// With its alleles counted as the app counts them, so that one
+        /// thread and every core are held to the same counts too.
         func fetch(_ reader: BamReader, _ locus: Locus) throws -> AlignmentWindow {
             try AlignmentWindow.fetch(reader: reader, locus: locus, safetyCeiling: safetyCeiling,
                                       includeSecondary: includeSecondary, viewAsPairs: viewAsPairs, pinned: pinned,
                                       loadSequence: loadSequence, rules: rules, sortAt: line,
-                                      includeUnmapped: includeUnmapped, junctions: junctions)
+                                      includeUnmapped: includeUnmapped, junctions: junctions,
+                                      alleleMinimumQuality: 20)
         }
     }
 

@@ -101,6 +101,48 @@ import Testing
     }
 }
 
+@Test func allelesCountedAcrossCoresMatchEveryReadsOwnCalls() throws {
+    // Enough reads to be counted across cores, bunched over a pileup as an
+    // exon's are, with clips, an insertion, a deletion, a splice, ambiguous
+    // codes and reads without qualities.
+    var state: UInt64 = 88
+    func next(_ bound: Int) -> Int {
+        state = state &* 6_364_136_223_846_793_005 &+ 1_442_695_040_888_963_407
+        return Int((state >> 33) % UInt64(bound))
+    }
+    let cigars = ["20M", "3S15M2S", "5M2I8M5S", "6M3D14M", "4S6M30N10M", "10=1X9="]
+    let letters = Array("ACGTACGTACGTNMRWSY")
+    let records = (0..<3_000).map { i -> (Int, String) in
+        let position = next(2) == 0 ? 300 + next(20) : 1 + next(600)
+        let sequence = String((0..<20).map { _ in letters[next(letters.count)] })
+        let scores = next(5) == 0 ? "*" : String((0..<20).map { _ in Character(UnicodeScalar(UInt8(33 + next(42)))) })
+        let cigar = cigars[next(cigars.count)]
+        return (position, "r\(i)\t\(next(2) * 16)\tchr1\t\(position)\t60\t\(cigar)\t*\t0\t0\t\(sequence)\t\(scores)")
+    }.sorted { $0.0 < $1.0 }.map(\.1)
+    try withBam(records) { bam in
+        let reader = try BamReader(path: bam, engine: .native)
+        let locus = Locus(contig: "chr1", start: 0, end: 700)
+        let window = try AlignmentWindow.fetch(reader: reader, locus: locus)
+        #expect(window.count >= 1_000)
+        for cutoff in [0, 20] {
+            var calls = [UInt32](repeating: 0, count: locus.length * 4)
+            var sums = calls
+            for i in 0..<window.count {
+                for pos in Int(window.start[i])..<min(Int(window.end[i]), locus.end) {
+                    guard case .base(_, let query, false) = window.point(i, at: pos),
+                          let kind = AlleleCounts.bases.firstIndex(of: window.base(i, queryOffset: query)) else { continue }
+                    let q = window.quality(i, queryOffset: query)
+                    if let q, q < cutoff { continue }
+                    calls[(pos - locus.start) * 4 + kind] += 1
+                    sums[(pos - locus.start) * 4 + kind] += UInt32(max(1, q ?? 1))
+                }
+            }
+            #expect(window.withAlleles(minimumQuality: cutoff).alleles
+                    == AlleleCounts(start: locus.start, counts: calls, qualities: sums))
+        }
+    }
+}
+
 @Test func cachedAllelesFollowTheQualityCutoffAndCancelledRequestsDoNotPublish() throws {
     let records = (0..<1024).map { "r\($0)\t0\tchr1\t11\t60\t4M\t*\t0\t0\tACGT\t!+5I" }
     try withBam(records) { bam in

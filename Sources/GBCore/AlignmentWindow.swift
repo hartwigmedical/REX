@@ -1215,9 +1215,17 @@ public struct AlignmentWindow: Sendable {
     /// do not.
     private func startOrder() -> [Int] {
         guard (1..<max(1, count)).allSatisfy({ start[$0 - 1] <= start[$0] }) else {
-            return (0..<count).sorted { start[$0] != start[$1] ? start[$0] < start[$1] : $0 < $1 }
+            return Self.ordered(start)
         }
         return Array(0..<count)
+    }
+
+    /// Indices by their value, then as they came: each as one number, its
+    /// value above it, sorted as numbers, without looking values up to compare.
+    private static func ordered(_ values: ContiguousArray<Int32>) -> [Int] {
+        var keys = values.indices.map { UInt64(UInt32(bitPattern: values[$0]) ^ 0x8000_0000) << 32 | UInt64($0) }
+        keys.sort()
+        return keys.map { Int($0 & 0xFFFF_FFFF) }
     }
 
     /// The units the line crosses, one to a row from the top in the order
@@ -1289,7 +1297,12 @@ public struct AlignmentWindow: Sendable {
     private static func outwards(_ left: [Int], to: ContiguousArray<Int32>) -> [Int] {
         let reversed = Array(left.reversed())
         guard (1..<max(1, reversed.count)).allSatisfy({ to[reversed[$0 - 1]] >= to[reversed[$0]] }) else {
-            return reversed.sorted { to[$0] != to[$1] ? to[$0] > to[$1] : $0 > $1 }
+            // Each unit as one number, its end above where it is in `left`,
+            // sorted as numbers: of those ending together, the last drawn
+            // first, without looking either up again to compare.
+            var keys = left.indices.map { UInt64(UInt32(bitPattern: to[left[$0]]) ^ 0x8000_0000) << 32 | UInt64($0) }
+            keys.sort(by: >)
+            return keys.map { left[Int($0 & 0xFFFF_FFFF)] }
         }
         return reversed
     }
@@ -1713,6 +1726,7 @@ extension AlignmentWindow {
             ("groups", groups == other.groups),
             ("group of each read", groupOf == other.groupOf),
             ("coverage", coverage == other.coverage),
+            ("alleles", alleles == other.alleles),
             ("loads sequence", loadsSequence == other.loadsSequence),
             ("fetched", totalFetched == other.totalFetched),
             ("omitted", omitted == other.omitted),

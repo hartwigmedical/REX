@@ -1171,10 +1171,43 @@ public struct AlignmentWindow: Sendable {
     /// reverse reads sank to the bottom of the pile. Most arrive in this order
     /// already, so they are only sorted when they do not.
     private func drawnOrder() -> [Int] {
-        guard (1..<max(1, count)).allSatisfy({ drawnFrom[$0 - 1] <= drawnFrom[$0] }) else {
-            return (0..<count).sorted { drawnFrom[$0] != drawnFrom[$1] ? drawnFrom[$0] < drawnFrom[$1] : $0 < $1 }
+        // Reads arrive by start, so only a read clipped on its left is drawn
+        // from before reads ahead of it. Those are sorted on their own, by a
+        // packed key, and merged with the rest, which are in order already:
+        // the same order as every read sorted by where it is drawn from, then
+        // as it came.
+        var rest: [Int] = []
+        rest.reserveCapacity(count)
+        var behind: [UInt64] = []
+        var last = Int32.min
+        for i in 0..<count {
+            let from = drawnFrom[i]
+            if from >= last {
+                rest.append(i)
+                last = from
+            } else {
+                behind.append(UInt64(UInt32(bitPattern: from ^ Int32.min)) << 32 | UInt64(i))
+            }
         }
-        return Array(0..<count)
+        guard !behind.isEmpty else { return rest }
+        behind.sort()
+        var order: [Int] = []
+        order.reserveCapacity(count)
+        var r = 0, b = 0
+        while r < rest.count, b < behind.count {
+            let late = Int(truncatingIfNeeded: behind[b] & 0xFFFF_FFFF)
+            let i = rest[r]
+            if drawnFrom[late] < drawnFrom[i] || (drawnFrom[late] == drawnFrom[i] && late < i) {
+                order.append(late)
+                b += 1
+            } else {
+                order.append(i)
+                r += 1
+            }
+        }
+        order.append(contentsOf: rest[r...])
+        for key in behind[b...] { order.append(Int(truncatingIfNeeded: key & 0xFFFF_FFFF)) }
+        return order
     }
 
     /// Reads by their aligned start, then as they came, as downsampling bins

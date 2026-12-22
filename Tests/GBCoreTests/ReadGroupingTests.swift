@@ -13,12 +13,13 @@ private func line(_ name: String, flag: Int = 0, at position: Int, mapq: Int = 6
 }
 
 private func window(_ records: [String], rules: ReadRules, at sortLine: Int, reference: UInt8? = nil,
+                    softClipsShown: Bool = true,
                     junctions: [Int] = [], junction: ReadRules.JunctionContext = .init()) throws -> AlignmentWindow {
     var built: AlignmentWindow?
     try withBam(records) { bam in
         built = try AlignmentWindow.fetch(reader: BamReader(path: bam), locus: Locus(contig: "chr1", start: 0, end: 400),
                                           rules: rules, sortAt: sortLine, sortReference: reference,
-                                          junctions: junctions, junction: junction)
+                                          softClipsShown: softClipsShown, junctions: junctions, junction: junction)
     }
     return try #require(built)
 }
@@ -111,6 +112,23 @@ private func rows(_ window: AlignmentWindow, _ names: [String], _ records: [Stri
     // variant's reads above the rest.
     let unknown = rows(try window(records, rules: rules, at: 5), names, records)
     #expect(unknown == ["other": 0, "ref1": 1, "ref2": 2, "alt1": 3, "alt2": 4, "deleted": 5])
+}
+
+/// A soft clip's bases sort where they are drawn, before the alignment's start
+/// or after its end, as an aligned call does; hidden, they are not there.
+@Test func aSortByBaseReadsTheSoftClippedBasesDrawnAtTheLine() throws {
+    let records = [line("ref", at: 1, cigar: "10M", bases: "AAAAAAAAAA"),
+                   line("alt", at: 1, cigar: "10M", bases: "AAAAAGAAAA"),
+                   line("clippedRight", at: 1, cigar: "5M5S", bases: "AAAAAGAAAA"),
+                   line("clippedLeft", at: 7, cigar: "3S1I6M", bases: "AACTAAAAAA")]
+    var rules = ReadRules()
+    rules.sortKey = .base
+    let names = ["ref", "alt", "clippedRight", "clippedLeft"]
+    let placed = rows(try window(records, rules: rules, at: 5, reference: UInt8(ascii: "A")), names, records)
+    #expect(placed == ["alt": 0, "clippedRight": 1, "clippedLeft": 2, "ref": 3])
+    let hidden = rows(try window(records, rules: rules, at: 5, reference: UInt8(ascii: "A"), softClipsShown: false),
+                      names, records)
+    #expect(hidden == ["alt": 0, "ref": 1, "clippedRight": 2, "clippedLeft": 3])
 }
 
 @Test func aSortByStrandOrClipGoesByTheReadAtTheLine() throws {

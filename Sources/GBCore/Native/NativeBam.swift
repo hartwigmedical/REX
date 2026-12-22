@@ -481,6 +481,7 @@ final class NativeWindowCache: @unchecked Sendable {
         let rules: ReadRules
         let line: Int?
         let sortReference: UInt8?
+        let softClipsShown: Bool
         let includeUnmapped: Bool
         let junctions: [Int]
         let junction: ReadRules.JunctionContext

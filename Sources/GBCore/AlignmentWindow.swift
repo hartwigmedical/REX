@@ -491,6 +491,9 @@ public struct AlignmentWindow: Sendable {
     /// time, and between the steps after: true, the fetch throws
     /// `CancellationError` and keeps nothing. A view zoomed past it no longer
     /// wants it, and left to run, every step of a zoom out ran one to its end.
+    ///
+    /// `softClipsShown` says whether a sort by base reads clipped bases, as
+    /// the view draws them, or finds nothing there.
     public static func fetch(reader: BamReader,
                              locus: Locus,
                              safetyCeiling: Int = .max,
@@ -501,6 +504,7 @@ public struct AlignmentWindow: Sendable {
                              rules: ReadRules = ReadRules(),
                              sortAt line: Int? = nil,
                              sortReference: UInt8? = nil,
+                             softClipsShown: Bool = true,
                              includeUnmapped: Bool = false,
                              junctions: [Int] = [],
                              junction: ReadRules.JunctionContext = .init(),
@@ -518,6 +522,8 @@ public struct AlignmentWindow: Sendable {
                                         includeSecondary: includeSecondary, viewAsPairs: viewAsPairs,
                                         pinned: pinned, loadSequence: loadSequence, rules: rules,
                                         line: line, sortReference: sortReference,
+                                        // Only a sort by base reads it.
+                                        softClipsShown: rules.sortKey == .base ? softClipsShown : true,
                                         includeUnmapped: includeUnmapped, junctions: junctions, junction: junction,
                                         alleleMinimumQuality: alleleMinimumQuality)
         if shouldStop() { throw CancellationError() }
@@ -593,7 +599,8 @@ public struct AlignmentWindow: Sendable {
             reader.referenceId(partner.contig).map { (tid: $0, position: partner.position) }
         }
         window.packRows(viewAsPairs: viewAsPairs, pinned: pinned, rules: rules, at: at,
-                        junctions: junctions.isEmpty ? [at] : junctions, reference: sortReference, packed: packed,
+                        junctions: junctions.isEmpty ? [at] : junctions, reference: sortReference,
+                        softClipsShown: softClipsShown, packed: packed,
                         trace: trace)
         window.indexRows()
         profile?.end(packing)
@@ -932,6 +939,7 @@ public struct AlignmentWindow: Sendable {
     /// is reserved across the whole span between them.
     private mutating func packRows(viewAsPairs: Bool, pinned: Set<UInt64>,
                                    rules: ReadRules, at line: Int, junctions: [Int], reference: UInt8? = nil,
+                                   softClipsShown: Bool = true,
                                    packed: PartFollower? = nil, trace: NativeTrace? = nil) {
         evaluateRules(rules)
         trace?.mark("rules")
@@ -1027,7 +1035,8 @@ public struct AlignmentWindow: Sendable {
         let sort = LineSort(key: rules.sortKey, tag: rules.sortTag, descending: rules.sortDescending, line: line,
                             junctions: junctions, reference: reference,
                             ranks: rules.sortKey == .tag ? tagTextRanks(rules.sortTag) : [:],
-                            counts: rules.sortKey == .base ? baseCounts(at: line) : [])
+                            counts: rules.sortKey == .base ? baseCounts(at: line, clips: softClipsShown) : [],
+                            clips: softClipsShown)
         var rows = rowEnds.count
         if rules.groupBy == .none {
             rows += packOutward(unpinned, floor: rows, viewAsPairs: viewAsPairs, pairs: pairs, sort: sort)
@@ -1062,6 +1071,7 @@ public struct AlignmentWindow: Sendable {
         let reference: UInt8?
         let ranks: [String: Double]
         let counts: [Int]
+        let clips: Bool
     }
 
     /// Places `reads`, given in the order they are drawn from, in rows from
@@ -1246,7 +1256,7 @@ public struct AlignmentWindow: Sendable {
     private func lineSortValue(_ i: Int, _ sort: LineSort) -> Double {
         switch sort.key {
         case .tag: tagSortValue(i, tag: sort.tag, ranks: sort.ranks)
-        case .base: baseSortValue(i, at: sort.line, reference: sort.reference, counts: sort.counts)
+        case .base: baseSortValue(i, at: sort.line, reference: sort.reference, counts: sort.counts, clips: sort.clips)
         default: sortValue(i, key: sort.key, at: sort.line, junctions: sort.junctions)
         }
     }
@@ -1376,10 +1386,10 @@ public struct AlignmentWindow: Sendable {
 
     /// How many reads make each call at `position`, by `baseRank`, over the
     /// whole window, as IGV counts a column to sort by base.
-    public func baseCounts(at position: Int) -> [Int] {
+    public func baseCounts(at position: Int, clips: Bool = true) -> [Int] {
         var counts = [Int](repeating: 0, count: 8)
         for i in 0..<count where Int(drawnFrom[i]) <= position && position < Int(drawnTo[i]) {
-            counts[Int(baseRank(i, at: position))] += 1
+            counts[Int(baseRank(i, at: position, clips: clips))] += 1
         }
         return counts
     }
@@ -1389,8 +1399,9 @@ public struct AlignmentWindow: Sendable {
     /// deletion, an N, a gap such as an intron, the reference, and last a
     /// read with nothing there. Without the reference, the rarest call comes
     /// first, which still puts a variant's reads on top.
-    public func baseSortValue(_ i: Int, at position: Int, reference: UInt8?, counts: [Int]) -> Double {
-        let rank = Int(baseRank(i, at: position))
+    public func baseSortValue(_ i: Int, at position: Int, reference: UInt8?, counts: [Int],
+                              clips: Bool = true) -> Double {
+        let rank = Int(baseRank(i, at: position, clips: clips))
         let referenceRank = reference.flatMap { Array("ACGT".utf8).firstIndex(of: $0 & 0xDF) }
         switch rank {
         case 0...3 where rank == referenceRank: return 4_000_000_000
@@ -1403,20 +1414,30 @@ public struct AlignmentWindow: Sendable {
     }
 
     /// A read's call at a reference position, as a rank: A, C, G, T, N, then
-    /// a deletion, then a gap such as an intron, then nothing there.
-    func baseRank(_ i: Int, at position: Int) -> Double {
+    /// a deletion, then a gap such as an intron, then nothing there. With
+    /// `clips`, as when soft clips are shown, a clip's bases are calls where
+    /// they are drawn, before the alignment's start or after its end.
+    func baseRank(_ i: Int, at position: Int, clips: Bool = true) -> Double {
+        func call(_ queryOffset: Int) -> Double {
+            let call = Character(UnicodeScalar(base(i, queryOffset: queryOffset)))
+            return Double(["A", "C", "G", "T"].firstIndex(of: call) ?? 4)
+        }
         var reference = Int(start[i]), query = 0
+        // A clip leads until something drawn comes before it, as segments places it.
+        var leading = true
         for operation in operations(i) {
             let length = Int(gb_cigar_oplen(operation))
             switch gb_cigar_op(operation) {
             case UInt32(BAM_CMATCH), UInt32(BAM_CEQUAL), UInt32(BAM_CDIFF):
-                if position < reference + length {
-                    let call = Character(UnicodeScalar(base(i, queryOffset: query + position - reference)))
-                    return Double(["A", "C", "G", "T"].firstIndex(of: call) ?? 4)
-                }
+                if position < reference { return 7 }
+                if position < reference + length { return call(query + position - reference) }
                 reference += length
                 query += length
-            case UInt32(BAM_CINS), UInt32(BAM_CSOFT_CLIP):
+            case UInt32(BAM_CSOFT_CLIP):
+                let from = leading ? reference - length : reference
+                if clips, from <= position, position < from + length { return call(query + position - from) }
+                query += length
+            case UInt32(BAM_CINS):
                 query += length
             case UInt32(BAM_CDEL):
                 if position < reference + length { return 5 }
@@ -1425,8 +1446,9 @@ public struct AlignmentWindow: Sendable {
                 if position < reference + length { return 6 }
                 reference += length
             default:
-                break
+                continue
             }
+            leading = false
         }
         return 7
     }

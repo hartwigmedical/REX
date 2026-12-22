@@ -25,10 +25,6 @@ rex, the Read EXaminer command line harness
         Resolve a gene and dump its canonical transcript's exons. Checks the
         gene and exon caches parse correctly.
 
-  rex window <bam> <locus>
-        Time decoding alone against decoding plus storing, filtering and
-        packing, which is what this project adds on top of htslib.
-
   rex firstread <bam> [index]
         Where the first mapped read sits, which is where a fresh open lands.
 
@@ -55,10 +51,6 @@ rex, the Read EXaminer command line harness
   rex locus <text> [more...]
         Parse locus strings against a fixed contig list and print the result.
 
-  rex pan <source> <region> [count] [index] [reference]
-        Fetch the same neighbourhood repeatedly, the way panning does, and
-        report per fetch timings with and without the reader pool.
-
   rex aligners
         List the aligners installed and which references each can use, with
         the reason for any it cannot.
@@ -72,30 +64,16 @@ rex, the Read EXaminer command line harness
         records byte for byte, the same windows under every setting, and with
         --full every record in the file. Exits 1 on any difference.
 
-  rex speed <bam> [--regions N] [--pans N] [--scan N] [--seed S]
-        Time both engines fetching the windows REX fetches, first and again,
-        panning, and reading the start of the file end to end.
-
-  rex session <bam> [--actions N] [--seed S] [--pause seconds]
-        Take both engines through the same person-like session of jumps,
-        pans, zooms and returns, and time every fetch it makes.
-
-  rex fetch <bam> <locus> [times]
-        Fetch one window again and again, as a change of setting refetches
-        it, and report the first, median and best times. REX_ENGINE picks the
-        engine; REX_NATIVE_TRACE=1 breaks each native fetch into its stages.
-
-  rex benchmark <bam> <locus> [locus ...] --out report.json
-        [--flamegraph trace.json] [--baseline report.json]
-        [--alleles minQuality] [--downsample depth] [--iterations 20] [--warmup 3] [--tolerance 0.20]
-        Benchmark rebuilds and cached returns, export request flame graphs,
-        and fail on latency or window-memory regressions against a baseline.
-
-  rex zoombench <bam> <locus> [--to 120000] [--step 1.05] [--hz 60] [--runs 3] [--rest 0.15]
-
-  rex session1 <bam> [--actions N] [--seed S] [--pause seconds] [--out timings.tsv] [--tour replay.tour]
-        The same session for one engine only, REX_ENGINE's, so another build
-        given the same seed can be held to this one.
+  rex perf <bam> --out <folder> [--parts requests,session,engines,pan,zoom]
+           [--loci locus,locus] [--zoom locus] [--iterations 20] [--seed 606]
+           [--actions 200] [--regions 20] [--index file] [--reference fasta]
+        Measure how REX reads, each part from cold caches: windows built and
+        returned from the cache, the records alone and the Filter panel's
+        counts, with a time profile; a seeded, person-like session, also
+        written as a tour for the app; both engines side by side; panning
+        with and without the reader pool; and a zoom out at a trackpad's
+        pace. Writes perf.json into the folder. tools/perf.py runs it, with
+        the app's drawing checks, and compares the run with the one before.
 """
 
 func fail(_ message: String) -> Never {
@@ -290,44 +268,6 @@ do {
         }
         if !result.stderrTail.isEmpty { print("\nnote: \(result.stderrTail)") }
 
-    case "window":
-        guard arguments.count >= 3 else { fail(usage) }
-        let reader = try BamReader(path: arguments[1], threads: 4)
-        guard let target = Locus.parse(arguments[2], contigLength: { name in
-            reader.referenceId(name).map { reader.referenceLength($0) }
-        }) else { fail("could not read '\(arguments[2])' as a locus") }
-
-        // Two passes over the same records: one that only decodes, one that
-        // also stores, filters and packs. The difference is what this project
-        // costs on top of htslib.
-        let rawStart = Date()
-        var seen = 0
-        _ = try reader.forEachRecord(region: target.regionString) { _ in seen += 1; return true }
-        let rawSeconds = Date().timeIntervalSince(rawStart)
-
-        let builtStart = Date()
-        let window = try AlignmentWindow.fetch(reader: reader, locus: target,
-                                               loadSequence: true)
-        let builtSeconds = Date().timeIntervalSince(builtStart)
-
-        // What the Filter panel counts once the view rests, here over the
-        // whole window.
-        let countStart = Date()
-        let counts = window.filterCounts(over: target.start..<target.end)
-        let countSeconds = Date().timeIntervalSince(countStart)
-
-        print("records          \(seen)")
-        print("iterate only     \(String(format: "%.3f", rawSeconds))s"
-              + "  \(Int(Double(seen) / max(rawSeconds, 0.0001) / 1000)) k/s")
-        print("build and pack   \(String(format: "%.3f", builtSeconds))s"
-              + "  \(Int(Double(seen) / max(builtSeconds, 0.0001) / 1000)) k/s")
-        print("kept             \(window.count) in \(window.rowCount) rows")
-        print("filter counts    \(String(format: "%.1f", countSeconds * 1000)) ms"
-              + "  \(counts.total) reads, \(window.leftOut.count) left out")
-        print("overhead         "
-              + String(format: "%.1fx", builtSeconds / max(rawSeconds, 0.0001)))
-        print("bytes            \(window.approximateBytes / 1_048_576) MB")
-
     case "firstread":
         guard arguments.count >= 2 else { fail(usage) }
         let reader = try BamReader(path: arguments[1],
@@ -451,72 +391,6 @@ do {
             }
         }
 
-    case "pan":
-        guard arguments.count >= 3 else { fail(usage) }
-        let target = arguments[1]
-        let seed = arguments[2]
-        let repeats = arguments.count >= 4 ? (Int(arguments[3]) ?? 8) : 8
-        let indexArgument = arguments.count >= 5 && !arguments[4].isEmpty ? arguments[4] : nil
-        let referenceArgument = arguments.count >= 6 ? arguments[5] : nil
-
-        let probe = try BamReader(path: target, indexPath: indexArgument, threads: 4,
-                                  referenceFasta: referenceArgument)
-        guard let start = Locus.parse(seed, contigLength: { name in
-            probe.referenceNames.firstIndex(of: name).map { probe.referenceLength(Int32($0)) }
-        }) else { fail("could not read '\(seed)' as a locus") }
-
-        print("source   \(target)")
-        print("start    \(start.displayString)")
-        print("fetches  \(repeats), stepping one window at a time")
-        print("")
-
-        let key = ReaderPool.Key(path: target, indexPath: indexArgument,
-                                 referenceFasta: referenceArgument)
-
-        /// Steps across the region the way panning does.
-        func sweep(pooled: Bool) -> (total: Double, first: Double, reads: Int) {
-            var elapsed: [Double] = []
-            var reads = 0
-            var locus = start
-            for _ in 0..<repeats {
-                let began = Date()
-                if pooled {
-                    let window = try? ReaderPool.shared.withReader(key) { reader in
-                        try AlignmentWindow.fetch(reader: reader, locus: locus)
-                    }
-                    reads += window?.count ?? 0
-                } else {
-                    if let reader = try? BamReader(path: target, indexPath: indexArgument,
-                                                   threads: 4, referenceFasta: referenceArgument),
-                       let window = try? AlignmentWindow.fetch(reader: reader, locus: locus) {
-                        reads += window.count
-                    }
-                }
-                elapsed.append(Date().timeIntervalSince(began))
-                locus = locus.panned(by: locus.length)
-            }
-            return (elapsed.reduce(0, +), elapsed.first ?? 0, reads)
-        }
-
-        ReaderPool.shared.evictAll()
-        let fresh = sweep(pooled: false)
-        ReaderPool.shared.evictAll()
-        let pooled = sweep(pooled: true)
-
-        func line(_ label: String, _ result: (total: Double, first: Double, reads: Int)) {
-            let each = result.total / Double(repeats)
-            print(String(format: "  %-22s total %6.2fs   first %6.3fs   each %6.3fs   %d reads",
-                         (label as NSString).utf8String!, result.total, result.first,
-                         each, result.reads))
-        }
-
-        line("reader per fetch", fresh)
-        line("pooled reader", pooled)
-        if pooled.total > 0 {
-            print(String(format: "\n  %.1fx faster with the pool, %@",
-                         fresh.total / pooled.total, ReaderPool.shared.summary))
-        }
-
     case "aligners":
         print("installed  " + (Realigner.availableTools.map(\.rawValue).joined(separator: ", ")))
         print("")
@@ -552,50 +426,8 @@ do {
     case "truthset":
         if try !runTruthSet(arguments) { exit(1) }
 
-    case "speed":
-        try runSpeed(arguments)
-
-    case "session":
-        try runSession(arguments)
-
-    case "fetch":
-        // rex fetch <bam> <locus> [times]: one window fetched again and again.
-        guard arguments.count >= 3 else { fail(usage) }
-        let reader = try BamReader(path: arguments[1], threads: 4)
-        guard let locus = Locus.parse(arguments[2], contigLength: { name in
-            reader.referenceId(name).map { reader.referenceLength($0) }
-        }) else { fail("could not read '\(arguments[2])' as a locus") }
-        let times = arguments.count >= 4 ? Int(arguments[3]) ?? 20 : 20
-        var elapsed: [Double] = []
-        var reads = 0
-        var faults = 0
-        func minorFaults() -> Int {
-            var usage = rusage()
-            getrusage(RUSAGE_SELF, &usage)
-            return Int(usage.ru_minflt)
-        }
-        for _ in 0..<times {
-            let before = minorFaults()
-            let began = DispatchTime.now().uptimeNanoseconds
-            reads = try AlignmentWindow.fetch(reader: reader, locus: locus).count
-            elapsed.append(Double(DispatchTime.now().uptimeNanoseconds - began) / 1e6)
-            faults = minorFaults() - before
-        }
-        let sorted = elapsed.sorted()
-        print(String(format: "%@ engine, %d reads: first %.2f ms, median %.2f ms, best %.2f ms, %d page faults a fetch",
-                     reader.engine.rawValue, reads, elapsed[0], sorted[sorted.count / 2], sorted[0], faults))
-
-    case "benchmark":
-        try runRequestBenchmark(arguments)
-
-    case "zoombench":
-        try runZoomBenchmark(arguments)
-
-    case "session1":
-        let engine = ReadEngine.preferred
-        try runSingleSessionCommand(arguments, label: "this build, \(engine.rawValue)") {
-            try BamReader(path: $0, threads: 4, engine: engine)
-        }
+    case "perf":
+        try runPerf(arguments)
 
     case "selftest":
         guard arguments.count >= 2 else { fail(usage) }

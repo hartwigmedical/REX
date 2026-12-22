@@ -49,107 +49,141 @@ func runTruthSet(_ arguments: [String]) throws -> Bool {
     return clean
 }
 
-/// `rex speed`: how long each engine takes to fetch what REX fetches.
-func runSpeed(_ arguments: [String]) throws {
-    guard arguments.count >= 2 else { fail(usage) }
-    let path = arguments[1]
-    let options = NativeOptions(arguments.dropFirst(2))
-    let htslib = try BamReader(path: path, threads: 4, engine: .htslib)
-    let native = try BamReader(path: path, threads: 4, engine: .native)
-    guard native.engine == .native else { fail("the native engine does not read \(path)") }
+/// Both engines fetching what REX fetches: windows of four sizes, built first
+/// and again, the records alone, a pan, the start of the file end to end, and
+/// the seeded session. They take turns going first, so that neither leans on
+/// blocks or file pages the other has just read, and must hold the same reads.
+func enginesPart(_ run: PerfRun) throws {
+    let options = run.options
+    let htslib = try options.open(.htslib)
+    let native = try options.open(.native)
+    guard native.engine == .native else {
+        print("engines       left out: the native engine does not read this source")
+        return
+    }
+    let readers = [("htslib", htslib), ("native", native)]
+    let primary = try numberedContigs(htslib)
+    var random = Generator(seed: options.seed)
+    func place(_ width: Int) -> Locus {
+        let (name, length) = primary[Int(random.next() % UInt64(primary.count))]
+        let start = Int(random.next() % UInt64(max(1, length - width)))
+        return Locus(contig: name, start: start, end: start + width)
+    }
+    /// Built past the window cache and without prefetching, so that each
+    /// engine's own reading and REX's building are what is timed.
+    func build(_ reader: BamReader, _ locus: Locus) throws -> Int {
+        try AlignmentWindow.fetch(reader: reader, locus: locus, alleleMinimumQuality: appQuality,
+                                  cacheWindow: false, prefetch: false).count
+    }
+    func same(_ counts: [Int], _ locus: Locus) throws -> Int {
+        guard counts[0] == counts[1] else {
+            throw HtsError.ioFailed("\(locus.regionString): htslib holds \(counts[0]) reads, the native engine \(counts[1])")
+        }
+        return counts[0]
+    }
 
     // Views of 1, 10, 50 and 150 kb, fetched with REX's margins either side.
-    let primary = (0..<htslib.referenceCount).compactMap { tid -> (String, Int)? in
-        guard let name = htslib.referenceName(Int32(tid)) else { return nil }
-        let bare = name.hasPrefix("chr") ? String(name.dropFirst(3)) : name
-        return Int(bare).map { _ in (name, htslib.referenceLength(Int32(tid))) }
-    }
-    guard !primary.isEmpty else { fail("no numbered chromosomes to sample") }
-    var random = Generator(seed: options.seed)
-    print("speed         \((path as NSString).lastPathComponent), \(options.regions) windows per size, "
-          + "\(ProcessInfo.processInfo.activeProcessorCount) cores")
-    print("              first read: each engine goes first on half the windows; again: the same windows once more")
-    print("htslib        \(ReadEngine.htslibVersion), libdeflate for both engines")
-    print("window        reads   htslib first  native first  faster   htslib again  native again  faster"
-          + "   decode only: htslib  native  faster")
-
-    for (view, window) in [(1_000, 5_000), (10_000, 30_000), (50_000, 150_000), (150_000, 250_000)] {
-        var reads: [Int] = []
+    for (view, width) in [(1_000, 5_000), (10_000, 30_000), (50_000, 150_000), (150_000, 250_000)] {
+        let name = "engines \(view / 1_000) kb view"
         var times: [String: [Double]] = [:]
-        var loci: [Locus] = []
-        for _ in 0..<options.regions {
-            let (name, length) = primary[Int(random.next() % UInt64(primary.count))]
-            let start = Int(random.next() % UInt64(max(1, length - window)))
-            loci.append(Locus(contig: name, start: start, end: start + window))
-        }
+        var reads = 0
+        let loci = (0..<options.regions).map { _ in place(width) }
         for (number, locus) in loci.enumerated() {
-            let order: [(String, BamReader)] = number % 2 == 0 ? [("native", native), ("htslib", htslib)]
-                                                                 : [("htslib", htslib), ("native", native)]
+            let order = number.isMultiple(of: 2) ? readers.reversed() : readers
+            var counts: [Int] = []
             for (position, (label, reader)) in order.enumerated() {
-                let (seconds, count) = try timed { try AlignmentWindow.fetch(reader: reader, locus: locus).count }
-                if position == 0 { times[label + " first", default: []].append(seconds) }
-                if label == "htslib" { reads.append(count) }
+                let (ms, count) = try milliseconds { try build(reader, locus) }
+                if position == 0 { times[label + " first", default: []].append(ms) }
+                counts.append(count)
             }
+            reads += try same(counts, locus)
         }
-        // Let background prefetches finish so they do not share the cores.
-        Thread.sleep(forTimeInterval: 0.3)
         for locus in loci {
-            for (label, reader) in [("htslib", htslib), ("native", native)] {
-                let (seconds, _) = try timed { try AlignmentWindow.fetch(reader: reader, locus: locus).count }
-                times[label + " again", default: []].append(seconds)
+            for (label, reader) in readers {
+                times[label + " again", default: []].append(try milliseconds { try build(reader, locus) }.0)
             }
         }
         // Records alone, without building a window, on windows neither
-        // engine has read yet this run.
-        for number in 0..<max(2, options.regions / 4) {
-            let (name, length) = primary[Int(random.next() % UInt64(primary.count))]
-            let start = Int(random.next() % UInt64(max(1, length - window)))
-            let region = Locus(contig: name, start: start, end: start + window).regionString
-            let order: [(String, BamReader)] = number % 2 == 0 ? [("native", native), ("htslib", htslib)]
-                                                                 : [("htslib", htslib), ("native", native)]
-            let (label, reader) = order[0]
-            let (seconds, _) = try timed { try reader.forEachRecord(region: region) { _ in true } }
-            times[label + " decode", default: []].append(seconds)
+        // engine has read yet this run, timed for whichever goes first.
+        for number in 0..<options.regions {
+            let region = place(width).regionString
+            let order = number.isMultiple(of: 2) ? readers.reversed() : readers
+            let (ms, _) = try milliseconds { try order[0].1.forEachRecord(region: region) { _ in true } }
+            times[order[0].0 + " decode", default: []].append(ms)
             _ = try order[1].1.forEachRecord(region: region) { _ in true }
         }
-        Thread.sleep(forTimeInterval: 0.3)
-        let first = (median(times["htslib first"]), median(times["native first"]))
-        let again = (median(times["htslib again"]), median(times["native again"]))
-        let decode = (median(times["htslib decode"]), median(times["native decode"]))
-        print(String(format: "%-12@ %6d   %9.1f ms  %9.1f ms  %5.1fx   %9.1f ms  %9.1f ms  %5.1fx"
-                     + "   %9.1f ms %6.1f ms  %5.1fx",
-                     "\(view / 1000) kb view" as NSString, Int(median(reads.map(Double.init))),
-                     first.0 * 1000, first.1 * 1000, first.0 / max(first.1, 1e-9),
-                     again.0 * 1000, again.1 * 1000, again.0 / max(again.1, 1e-9),
-                     decode.0 * 1000, decode.1 * 1000, decode.0 / max(decode.1, 1e-9)))
+        run.exact("\(name) reads", reads)
+        for key in ["htslib first", "native first", "htslib again", "native again", "htslib decode", "native decode"] {
+            run.info("\(name) \(key) median ms", median(times[key]))
+        }
     }
 
-    // Panning: each step moves past the fetched margin, as a drag does.
-    let (name, length) = primary[0]
+    // Panning, as a drag does: each step moves past the fetched margin, with
+    // the window cache and prefetching on, as in the app.
+    let (contig, length) = primary[0]
     var start = Int(random.next() % UInt64(max(1, length - 2_000_000)))
-    var panTimes: [String: [Double]] = [:]
-    for _ in 0..<options.pans {
-        let locus = Locus(contig: name, start: start, end: start + 30_000)
-        for (label, reader) in [("htslib", htslib), ("native", native)] {
-            let (seconds, _) = try timed { try AlignmentWindow.fetch(reader: reader, locus: locus).count }
-            panTimes[label, default: []].append(seconds)
+    var pans: [String: [Double]] = [:]
+    var panned = 0
+    for _ in 0..<30 {
+        let locus = Locus(contig: contig, start: start, end: start + 30_000)
+        var counts: [Int] = []
+        for (label, reader) in readers {
+            let (ms, count) = try milliseconds {
+                try AlignmentWindow.fetch(reader: reader, locus: locus, alleleMinimumQuality: appQuality).count
+            }
+            pans[label, default: []].append(ms)
+            counts.append(count)
         }
+        panned += try same(counts, locus)
         // A person pans a step every fraction of a second, not back to back.
         Thread.sleep(forTimeInterval: 0.1)
         start += 20_000
     }
-    let pan = (median(panTimes["htslib"]), median(panTimes["native"]))
-    print(String(format: "pan           10 kb view, %d steps of 20 kb:   htslib %.1f ms  native %.1f ms  %.1fx",
-                 options.pans, pan.0 * 1000, pan.1 * 1000, pan.0 / max(pan.1, 1e-9)))
+    run.exact("engines pan reads", panned)
+    for (label, _) in readers { run.info("engines pan \(label) median ms", median(pans[label])) }
 
     // A whole-file read, as the read name index is built, for the first records.
-    for (label, reader) in [("htslib", try BamReader(path: path, threads: 4, engine: .htslib)),
-                            ("native", try BamReader(path: path, threads: 4, engine: .native))] {
+    var scanned: [Int] = []
+    for (label, engine) in [("htslib", ReadEngine.htslib), ("native", ReadEngine.native)] {
+        let reader = try options.open(engine)
         var seen = 0
-        let limit = options.scan
-        let (seconds, _) = try timed { try reader.forEachRecord { _ in seen += 1; return seen < limit } }
-        print(String(format: "scan %@     first %@ records in %.2f s, %.1f M records/s",
-                     label, grouped(seen), seconds, Double(seen) / seconds / 1e6))
+        let (ms, _) = try milliseconds { try reader.forEachRecord { _ in seen += 1; return seen < 20_000_000 } }
+        run.info("engines scan \(label) ms", ms)
+        scanned.append(seen)
+    }
+    guard scanned[0] == scanned[1] else { throw HtsError.ioFailed("scan: the engines read different records") }
+    run.exact("engines scan records", scanned[0])
+
+    try pairedSession(run, readers: readers)
+}
+
+/// Both engines through the session part's session, as the app fetches,
+/// taking turns going first, each fetch held to the same reads in both.
+private func pairedSession(_ run: PerfRun, readers: [(String, BamReader)], pause: Double = 0.1) throws {
+    var times: [String: [Double]] = [:]
+    var fetches = 0
+    try replaySession(reader: readers[0].1, actions: run.options.actions, seed: run.options.seed) { _, _, request in
+        guard let target = request else { return }
+        let order = fetches.isMultiple(of: 2) ? readers : readers.reversed()
+        fetches += 1
+        var counts: [Int] = []
+        for (position, (label, reader)) in order.enumerated() {
+            let (ms, count) = try milliseconds {
+                try AlignmentWindow.fetch(reader: reader, locus: target, alleleMinimumQuality: appQuality).count
+            }
+            times[label, default: []].append(ms)
+            if position == 0 { times[label + " went first", default: []].append(ms) }
+            counts.append(count)
+        }
+        guard counts[0] == counts[1] else {
+            throw HtsError.ioFailed("\(target.regionString): the engines hold different reads in the session")
+        }
+        Thread.sleep(forTimeInterval: pause)
+    }
+    for (label, _) in readers {
+        run.info("engines session \(label) median ms", median(times[label]))
+        run.info("engines session \(label) went first median ms", median(times[label + " went first"]))
+        run.info("engines session \(label) time fetching ms", times[label]?.reduce(0, +) ?? 0)
     }
 }
 
@@ -159,8 +193,6 @@ struct NativeOptions {
     var windows = 300
     var seed: UInt64 = 20_260_930
     var full = false
-    var pans = 30
-    var scan = 20_000_000
 
     init<S: Sequence>(_ arguments: S) where S.Element == String {
         var words = Array(arguments).makeIterator()
@@ -171,8 +203,6 @@ struct NativeOptions {
             case "--plans": plans = words.next().flatMap(Int.init) ?? plans
             case "--windows": windows = words.next().flatMap(Int.init) ?? windows
             case "--seed": seed = words.next().flatMap(UInt64.init) ?? seed
-            case "--pans": pans = words.next().flatMap(Int.init) ?? pans
-            case "--scan": scan = words.next().flatMap(Int.init) ?? scan
             default: fail("unknown option \(word)")
             }
         }
@@ -191,67 +221,9 @@ struct Generator {
     }
 }
 
-private func timed<R>(_ body: () throws -> R) rethrows -> (Double, R) {
-    let start = DispatchTime.now()
-    let result = try body()
-    return (Double(DispatchTime.now().uptimeNanoseconds - start.uptimeNanoseconds) / 1e9, result)
-}
-
 func grouped(_ value: Int) -> String {
     let formatter = NumberFormatter()
     formatter.numberStyle = .decimal
     formatter.groupingSeparator = ","
     return formatter.string(from: NSNumber(value: value)) ?? "\(value)"
-}
-
-/// `rex session`: both engines taken through the same person-like session:
-/// jumps to new places, pans, zooms, and returns to places seen before, with a
-/// pause between actions as a person makes. Only actions that fetch are
-/// timed, fetching as REX does, the view with a margin either side; a pan or
-/// zoom that stays inside what was fetched draws without a fetch, in REX and
-/// here. The engines take turns going first, so neither leans on file pages
-/// the other has just read.
-func runSession(_ arguments: [String]) throws {
-    guard arguments.count >= 2 else { fail(usage) }
-    let path = arguments[1]
-    let options = try SessionOptions(arguments.dropFirst(2), single: false)
-    let (actions, seed, pause) = (options.actions, options.seed, options.pause)
-    let readers: [(String, BamReader)] = [("htslib", try BamReader(path: path, threads: 4, engine: .htslib)),
-                                          ("native", try BamReader(path: path, threads: 4, engine: .native))]
-    guard readers[1].1.engine == .native else { fail("the native engine does not read \(path)") }
-    var times: [String: [String: [Double]]] = [:]
-    var reads: [String: Int] = [:]
-    var fetches = 0
-    print("session       \((path as NSString).lastPathComponent), \(actions) actions, "
-          + "\(Int(pause * 1000)) ms between them, \(NativeThreads.interactive) native threads")
-    try replaySession(reader: readers[0].1, actions: actions, seed: seed) { kind, _, request in
-        guard let target = request else { return }
-        let order = fetches.isMultiple(of: 2) ? readers : readers.reversed()
-        fetches += 1
-        var firstCount: Int?
-        for (position, (label, reader)) in order.enumerated() {
-            let (seconds, count) = try timed { try AlignmentWindow.fetch(reader: reader, locus: target).count }
-            if let firstCount, firstCount != count { throw HtsError.ioFailed("session read counts differ") }
-            firstCount = count
-            times[label, default: [:]][kind, default: []].append(seconds)
-            times[label, default: [:]]["all", default: []].append(seconds)
-            if position == 0 { times[label, default: [:]]["all, went first", default: []].append(seconds) }
-            reads[label, default: 0] += count
-        }
-        Thread.sleep(forTimeInterval: pause)
-    }
-
-    print("action           fetches   htslib p50 / p90 / max ms     native p50 / p90 / max ms     p50 faster")
-    for kind in ["jump", "pan", "zoom in", "zoom out", "back", "all", "all, went first"] {
-        let a = times["htslib"]?[kind] ?? [], b = times["native"]?[kind] ?? []
-        guard !a.isEmpty else { continue }
-        print(String(format: "%-16@ %7d   %7.1f %7.1f %8.1f       %7.1f %7.1f %8.1f       %6.1fx",
-                     kind as NSString, a.count,
-                     percentile(a, 0.5) * 1000, percentile(a, 0.9) * 1000, (a.max() ?? 0) * 1000,
-                     percentile(b, 0.5) * 1000, percentile(b, 0.9) * 1000, (b.max() ?? 0) * 1000,
-                     percentile(a, 0.5) / max(percentile(b, 0.5), 1e-9)))
-    }
-    let total = (times["htslib"]?["all"]?.reduce(0, +) ?? 0, times["native"]?["all"]?.reduce(0, +) ?? 0)
-    print(String(format: "time fetching  htslib %.2f s, native %.2f s, %.1fx; %@ reads each",
-                 total.0, total.1, total.0 / max(total.1, 1e-9), grouped(reads["htslib"] ?? 0)))
 }

@@ -35,7 +35,7 @@ It is now how REX reads, and REX Native is gone: `./build.sh` and
 There is one REX: `./build.sh` builds it from the working tree, and REX PROD is
 the same code at a release tag. The first PROD released with this engine and
 the background drawing is the baseline every later optimisation is measured
-against, with `rex session1` on the same seeds, and held to the same checks:
+against, with `rex perf`'s session on the same seeds, and held to the same checks:
 `rex truthset --full`, `PackingTests`, and the `drawcheck` and `rendercheck`
 tour commands. Results against older builds stay below for the record.
 
@@ -186,18 +186,18 @@ on any.
 
 ## Measuring it
 
-[Request flame graphs and regression benchmarks](performance.md) document
-`rex benchmark`, its JSON baseline gate, and memory measurements.
+`tools/perf.py` is the one way to measure a change: [performance.md](performance.md)
+says what it runs, where each run is kept and what fails one.
 
-`rex session1 <bam> --seed S` takes one build through a seeded, person-like
-session: jumps to new places at view sizes from 1 to 150 kb, pans, zooms and
-returns to places seen before, 100 ms apart. Only actions that fetch are timed,
-and they fetch as REX does, the view with a margin either side. The same seed
-gives any build the same session, so PROD and this build can be run one after
-the other on the same BAM. The file cache is warmed first by a session nobody
-times, so neither is flattered by file pages the other left in memory. `rex session` runs both engines of one
-build side by side, and `rex speed` times fixed window sizes, first read and
-again.
+`rex perf`'s session takes one build through a seeded, person-like session:
+jumps to new places at view sizes from 1 to 150 kb, pans, zooms and returns to
+places seen before, 100 ms apart. Only actions that fetch are timed, and they
+fetch as REX does, the view with a margin either side. The same seed gives any
+build the same session, so PROD and this build can be run one after the other
+on the same BAM. The file cache is warmed first by a session nobody times, so
+neither is flattered by file pages the other left in memory. Its engines part
+runs both engines of one build side by side, through fixed window sizes, first
+read and again, and the same session.
 
 ### Results
 
@@ -238,12 +238,12 @@ drawing is timed separately, above.
 
 ## End to end
 
-`rex session1 <bam> --seed S --tour <file>` writes the seeded session as a
-tour: every change of view, the same pause apart, each run under `timed`,
-which times it until the view has landed and every read view shows its whole
-picture, and records the longest the main thread was held meanwhile. The same
-tour runs in any build that has `timed`; for the last PROD it was patched into
-a copy of prod-2026-09-30.3.
+`rex perf` writes the seeded session as a tour too, `session.tour`: every
+change of view, the same pause apart, each run under `timed`, which times it
+until the view has landed and every read view shows its whole picture, and
+records the longest the main thread was held meanwhile. The same tour runs in
+any build that has `timed`; for the last PROD it was patched into a copy of
+prod-2026-09-30.3.
 
 | Date | Build | Session | Changes of view | Until each picture is whole | Main thread held, in all | Median | 90th percentile | Slowest |
 |---|---|---|---|---|---|---|---|---|

@@ -145,6 +145,7 @@ about any read, only whether bytes differ and where.
 | `rendercheck` | Draws each read view in the background, in bands, as the screen shows it, and compares it with the view drawing itself: fails on any byte more than one shade apart |
 | `drawtime [n]` | Times a bitmap of each read view, n times |
 | `rendertime [n]` | Times a background render of each read view, n times |
+| `memory <label>` | Writes the app's memory, now and at its peak, as Activity Monitor counts it |
 | `pickbases <from> <to> [hold]` | What Select Bases and a drag across a read do: the topmost read covering both positions gives its bases to a strip; with `hold`, the drag is not let go |
 | `redactedshot` | What the screenshot button saves, names covered, written beside the frames instead of to Downloads |
 | `clickraw <target>` | A press and release with no help taking the first click, as a window not in front gets them |

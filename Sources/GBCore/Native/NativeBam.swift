@@ -23,6 +23,14 @@ public enum ReadEngine: String, Sendable {
            let engine = ReadEngine(rawValue: named) { return engine }
         return .native
     }()
+
+    /// Lets go of every pooled and native reader, the windows they built and
+    /// the decompressed blocks they share, so that what runs next starts as a
+    /// freshly opened REX does. For measuring: REX itself never calls it.
+    public static func dropCaches() {
+        ReaderPool.shared.evictAll()
+        NativeBlockCache.shared.removeAll()
+    }
 }
 
 /// REX's native reader of one BAM, shared by every BamReader open on it.

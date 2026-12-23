@@ -4,7 +4,7 @@ What each released tag changed, newest first. At each release, the issues closed
 one become that tag's release notes and its section here. Work not yet released is in the
 repository's issues and on its develop branch.
 
-## v0.5.2 (2026-12-22)
+## v0.5.2 (2026-12-23)
 
 ### Functional
 

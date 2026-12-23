@@ -364,6 +364,8 @@ final class BrowserModel {
         didSet {
             // Colour by Consensus reads the view again with the tags it needs.
             if rules.colourTags != settings.colourBy.tags { rules.colourTags = settings.colourBy.tags }
+            // A sort by base reads clipped bases only while they are shown.
+            if settings.showSoftClips != oldValue.showSoftClips, rules.sortKey == .base { reloadBoth() }
             shareLook(from: Look(oldValue, rules))
         }
     }
@@ -2963,6 +2965,7 @@ final class BrowserModel {
         // Sorting by base puts calls other than the reference first, so it
         // needs the reference's own base at the line.
         let sortReference = activeRules.sortKey == .base ? referenceBases(at: [line + 1], on: target.contig)?.first : nil
+        let softClipsShown = settings.showSoftClips
         let includeUnmapped = settings.showUnmapped
         // Each BAM's own steps, which the overlay over its reads says.
         let requests = liveSources.map { source -> (UUID, ReaderPool.Key, LoadProgress) in
@@ -2977,6 +2980,7 @@ final class BrowserModel {
                         (id, await Self.loadWindow(key, locus: target, junction: junction, viewAsPairs: pairs,
                                                    pinned: pinned, loadSequence: loadSequence,
                                                    rules: activeRules, sortAt: line, sortReference: sortReference,
+                                                   softClipsShown: softClipsShown,
                                                    includeUnmapped: includeUnmapped, junctions: junctions,
                                                    lowQuality: lowQuality, progress: progress))
                     }
@@ -3420,6 +3424,7 @@ final class BrowserModel {
                                                locus: Locus, junction: ReadRules.JunctionContext, viewAsPairs: Bool,
                                                pinned: Set<UInt64>, loadSequence: Bool,
                                                rules: ReadRules, sortAt line: Int, sortReference: UInt8?,
+                                               softClipsShown: Bool,
                                                includeUnmapped: Bool, junctions: [Int], lowQuality: Int,
                                                progress: LoadProgress? = nil)
         async -> Result<AlignmentWindow, Error> {
@@ -3438,6 +3443,7 @@ final class BrowserModel {
                                                   viewAsPairs: viewAsPairs,
                                                   pinned: pinned, loadSequence: loadSequence,
                                                   rules: rules, sortAt: line, sortReference: sortReference,
+                                                  softClipsShown: softClipsShown,
                                                   includeUnmapped: includeUnmapped, junctions: junctions,
                                                   junction: junction, alleleMinimumQuality: lowQuality,
                                                   progress: progress, shouldStop: stopped)

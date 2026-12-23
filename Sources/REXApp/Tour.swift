@@ -497,6 +497,12 @@ final class Tour {
             await settle()
             measurements += drawTimes(times: Int(rest) ?? 20)
 
+        case "memory":
+            // memory <label> : the app's memory now and at its highest, as
+            // Activity Monitor's Memory column counts it.
+            await settle()
+            measurements.append(memoryLine(label: rest))
+
         case "zoom":
             // zoom <factor> <steps> [hold] : one frame per step, about the view's centre.
             guard let factor = words.first.flatMap(Double.init) else {
@@ -1790,7 +1796,8 @@ final class Tour {
         for source in model.sources {
             guard let window = source.window else { continue }
             for index in window.nameHash.indices where window.nameHash[index] == hash {
-                let point = insertion ? window.insertion(index, after: position) : window.point(index, at: position)
+                let point = insertion ? window.insertion(index, after: position)
+                    : window.point(index, at: position, softClips: model.settings.showSoftClips)
                 if let point { return (source, index, point) }
             }
         }
@@ -2336,6 +2343,19 @@ final class Tour {
                                 area.width, area.height, elapsed[elapsed.count / 2], elapsed[0]))
         }
         return lines
+    }
+
+    /// The process's physical footprint, now and at its peak, in bytes.
+    private func memoryLine(label: String) -> String {
+        var info = task_vm_info_data_t()
+        var count = mach_msg_type_number_t(MemoryLayout<task_vm_info_data_t>.size / MemoryLayout<integer_t>.size)
+        let status = withUnsafeMutablePointer(to: &info) {
+            $0.withMemoryRebound(to: integer_t.self, capacity: Int(count)) {
+                task_info(mach_task_self_, task_flavor_t(TASK_VM_INFO), $0, &count)
+            }
+        }
+        guard status == KERN_SUCCESS else { return "memory \(label): unknown" }
+        return "memory \(label): footprint \(info.phys_footprint) bytes, peak \(info.ledger_phys_footprint_peak) bytes"
     }
 
     /// The window's content as a bitmap, cropped to what the app lays out.

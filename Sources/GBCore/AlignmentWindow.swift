@@ -226,65 +226,84 @@ public struct AlignmentWindow: Sendable {
     /// Reuse one buffer across the reads in a drawing band.
     public func segments(_ i: Int, includeSoftClips: Bool, into result: inout [Segment]) {
         result.removeAll(keepingCapacity: true)
+        place(i, softClips: includeSoftClips) { segment in
+            result.append(segment)
+            return true
+        }
+    }
+
+    /// Where each of a read's operations sits on the reference, in order, as
+    /// REX draws it. This is the one place that decides where a soft clipped
+    /// base goes: the drawing, the base under the pointer and Sort by base
+    /// all read it from here. A clip leads when only operations that take no
+    /// place come before it, as Cigar.softClips counts it, and ends where the
+    /// alignment starts; any other starts where the alignment has reached.
+    /// Without `softClips`, a clip takes no place. `body` returns false to stop.
+    @inline(__always)
+    func place(_ i: Int, softClips: Bool, _ body: (Segment) -> Bool) {
         var reference = Int(start[i])
         var query = 0
+        var leading = true
         let base = Int(cigarOffset[i])
         for op in 0..<Int(cigarCount[i]) {
             let packed = cigarArena[base + op]
             let raw = gb_cigar_op(packed)
             let operation = CigarOperation(raw)
             let length = Int(gb_cigar_oplen(packed))
-            let consumesReference = (gb_cigar_type(raw) & 2) != 0
-            let consumesQuery = (gb_cigar_type(raw) & 1) != 0
+            let type = gb_cigar_type(raw)
+            let consumesReference = type & 2 != 0
+            let consumesQuery = type & 1 != 0
+            let wasLeading = leading
+            if type != 0 { leading = false }
 
             if operation == .softClip {
-                if includeSoftClips {
-                    // A leading clip extends left of the alignment start, a
-                    // trailing clip right of the current reference cursor.
-                    let clipStart = result.isEmpty ? reference - length : reference
-                    result.append(Segment(referenceStart: clipStart,
-                                          referenceEnd: clipStart + length,
-                                          queryStart: query,
-                                          operation: .softClip,
-                                          queryLength: length))
+                if softClips {
+                    let clipStart = wasLeading ? reference - length : reference
+                    guard body(Segment(referenceStart: clipStart, referenceEnd: clipStart + length,
+                                       queryStart: query, operation: .softClip, queryLength: length)) else { return }
                 }
                 query += length
                 continue
             }
 
             if operation == .insertion {
-                result.append(Segment(referenceStart: reference, referenceEnd: reference,
-                                      queryStart: query, operation: .insertion, queryLength: length))
+                guard body(Segment(referenceStart: reference, referenceEnd: reference,
+                                   queryStart: query, operation: .insertion, queryLength: length)) else { return }
                 query += length
                 continue
             }
 
             if consumesReference {
-                result.append(Segment(referenceStart: reference,
-                                      referenceEnd: reference + length,
-                                      queryStart: consumesQuery ? query : -1,
-                                      operation: operation,
-                                      queryLength: consumesQuery ? length : 0))
+                guard body(Segment(referenceStart: reference,
+                                   referenceEnd: reference + length,
+                                   queryStart: consumesQuery ? query : -1,
+                                   operation: operation,
+                                   queryLength: consumesQuery ? length : 0)) else { return }
                 reference += length
             }
             if consumesQuery { query += length }
         }
     }
 
-    public func point(_ i: Int, at position: Int) -> ReadPoint? {
-        let hit = segments(i, includeSoftClips: true).first {
-            $0.operation != .insertion && position >= $0.referenceStart && position < $0.referenceEnd
+    /// What a read has at a reference position, as it is drawn: with
+    /// `softClips` as the view shows them.
+    public func point(_ i: Int, at position: Int, softClips: Bool = true) -> ReadPoint? {
+        var found: ReadPoint?
+        place(i, softClips: softClips) { segment in
+            guard segment.operation != .insertion, position >= segment.referenceStart,
+                  position < segment.referenceEnd else { return true }
+            switch segment.operation {
+            case .match, .equal, .diff, .softClip:
+                found = .base(position: position, queryOffset: segment.queryStart + position - segment.referenceStart,
+                              clipped: segment.operation == .softClip)
+            case .deletion:
+                found = .deletion(position: position)
+            default:
+                break
+            }
+            return false
         }
-        guard let segment = hit else { return nil }
-        switch segment.operation {
-        case .match, .equal, .diff, .softClip:
-            return .base(position: position, queryOffset: segment.queryStart + position - segment.referenceStart,
-                         clipped: segment.operation == .softClip)
-        case .deletion:
-            return .deletion(position: position)
-        default:
-            return nil
-        }
+        return found
     }
 
     public func insertionSites(in view: Locus, minimumReads: Int = 2, share: Double = 0.05,
@@ -491,6 +510,9 @@ public struct AlignmentWindow: Sendable {
     /// time, and between the steps after: true, the fetch throws
     /// `CancellationError` and keeps nothing. A view zoomed past it no longer
     /// wants it, and left to run, every step of a zoom out ran one to its end.
+    ///
+    /// `softClipsShown` says whether a sort by base reads clipped bases, as
+    /// the view draws them, or finds nothing there.
     public static func fetch(reader: BamReader,
                              locus: Locus,
                              safetyCeiling: Int = .max,
@@ -501,6 +523,7 @@ public struct AlignmentWindow: Sendable {
                              rules: ReadRules = ReadRules(),
                              sortAt line: Int? = nil,
                              sortReference: UInt8? = nil,
+                             softClipsShown: Bool = true,
                              includeUnmapped: Bool = false,
                              junctions: [Int] = [],
                              junction: ReadRules.JunctionContext = .init(),
@@ -518,6 +541,8 @@ public struct AlignmentWindow: Sendable {
                                         includeSecondary: includeSecondary, viewAsPairs: viewAsPairs,
                                         pinned: pinned, loadSequence: loadSequence, rules: rules,
                                         line: line, sortReference: sortReference,
+                                        // Only a sort by base reads it.
+                                        softClipsShown: rules.sortKey == .base ? softClipsShown : true,
                                         includeUnmapped: includeUnmapped, junctions: junctions, junction: junction,
                                         alleleMinimumQuality: alleleMinimumQuality)
         if shouldStop() { throw CancellationError() }
@@ -593,7 +618,8 @@ public struct AlignmentWindow: Sendable {
             reader.referenceId(partner.contig).map { (tid: $0, position: partner.position) }
         }
         window.packRows(viewAsPairs: viewAsPairs, pinned: pinned, rules: rules, at: at,
-                        junctions: junctions.isEmpty ? [at] : junctions, reference: sortReference, packed: packed,
+                        junctions: junctions.isEmpty ? [at] : junctions, reference: sortReference,
+                        softClipsShown: softClipsShown, packed: packed,
                         trace: trace)
         window.indexRows()
         profile?.end(packing)
@@ -932,6 +958,7 @@ public struct AlignmentWindow: Sendable {
     /// is reserved across the whole span between them.
     private mutating func packRows(viewAsPairs: Bool, pinned: Set<UInt64>,
                                    rules: ReadRules, at line: Int, junctions: [Int], reference: UInt8? = nil,
+                                   softClipsShown: Bool = true,
                                    packed: PartFollower? = nil, trace: NativeTrace? = nil) {
         evaluateRules(rules)
         trace?.mark("rules")
@@ -1027,7 +1054,8 @@ public struct AlignmentWindow: Sendable {
         let sort = LineSort(key: rules.sortKey, tag: rules.sortTag, descending: rules.sortDescending, line: line,
                             junctions: junctions, reference: reference,
                             ranks: rules.sortKey == .tag ? tagTextRanks(rules.sortTag) : [:],
-                            counts: rules.sortKey == .base ? baseCounts(at: line) : [])
+                            counts: rules.sortKey == .base ? baseCounts(at: line, clips: softClipsShown) : [],
+                            clips: softClipsShown)
         var rows = rowEnds.count
         if rules.groupBy == .none {
             rows += packOutward(unpinned, floor: rows, viewAsPairs: viewAsPairs, pairs: pairs, sort: sort)
@@ -1062,6 +1090,7 @@ public struct AlignmentWindow: Sendable {
         let reference: UInt8?
         let ranks: [String: Double]
         let counts: [Int]
+        let clips: Bool
     }
 
     /// Places `reads`, given in the order they are drawn from, in rows from
@@ -1142,10 +1171,43 @@ public struct AlignmentWindow: Sendable {
     /// reverse reads sank to the bottom of the pile. Most arrive in this order
     /// already, so they are only sorted when they do not.
     private func drawnOrder() -> [Int] {
-        guard (1..<max(1, count)).allSatisfy({ drawnFrom[$0 - 1] <= drawnFrom[$0] }) else {
-            return (0..<count).sorted { drawnFrom[$0] != drawnFrom[$1] ? drawnFrom[$0] < drawnFrom[$1] : $0 < $1 }
+        // Reads arrive by start, so only a read clipped on its left is drawn
+        // from before reads ahead of it. Those are sorted on their own, by a
+        // packed key, and merged with the rest, which are in order already:
+        // the same order as every read sorted by where it is drawn from, then
+        // as it came.
+        var rest: [Int] = []
+        rest.reserveCapacity(count)
+        var behind: [UInt64] = []
+        var last = Int32.min
+        for i in 0..<count {
+            let from = drawnFrom[i]
+            if from >= last {
+                rest.append(i)
+                last = from
+            } else {
+                behind.append(UInt64(UInt32(bitPattern: from ^ Int32.min)) << 32 | UInt64(i))
+            }
         }
-        return Array(0..<count)
+        guard !behind.isEmpty else { return rest }
+        behind.sort()
+        var order: [Int] = []
+        order.reserveCapacity(count)
+        var r = 0, b = 0
+        while r < rest.count, b < behind.count {
+            let late = Int(truncatingIfNeeded: behind[b] & 0xFFFF_FFFF)
+            let i = rest[r]
+            if drawnFrom[late] < drawnFrom[i] || (drawnFrom[late] == drawnFrom[i] && late < i) {
+                order.append(late)
+                b += 1
+            } else {
+                order.append(i)
+                r += 1
+            }
+        }
+        order.append(contentsOf: rest[r...])
+        for key in behind[b...] { order.append(Int(truncatingIfNeeded: key & 0xFFFF_FFFF)) }
+        return order
     }
 
     /// Reads by their aligned start, then as they came, as downsampling bins
@@ -1153,9 +1215,17 @@ public struct AlignmentWindow: Sendable {
     /// do not.
     private func startOrder() -> [Int] {
         guard (1..<max(1, count)).allSatisfy({ start[$0 - 1] <= start[$0] }) else {
-            return (0..<count).sorted { start[$0] != start[$1] ? start[$0] < start[$1] : $0 < $1 }
+            return Self.ordered(start)
         }
         return Array(0..<count)
+    }
+
+    /// Indices by their value, then as they came: each as one number, its
+    /// value above it, sorted as numbers, without looking values up to compare.
+    private static func ordered(_ values: ContiguousArray<Int32>) -> [Int] {
+        var keys = values.indices.map { UInt64(UInt32(bitPattern: values[$0]) ^ 0x8000_0000) << 32 | UInt64($0) }
+        keys.sort()
+        return keys.map { Int($0 & 0xFFFF_FFFF) }
     }
 
     /// The units the line crosses, one to a row from the top in the order
@@ -1227,7 +1297,12 @@ public struct AlignmentWindow: Sendable {
     private static func outwards(_ left: [Int], to: ContiguousArray<Int32>) -> [Int] {
         let reversed = Array(left.reversed())
         guard (1..<max(1, reversed.count)).allSatisfy({ to[reversed[$0 - 1]] >= to[reversed[$0]] }) else {
-            return reversed.sorted { to[$0] != to[$1] ? to[$0] > to[$1] : $0 > $1 }
+            // Each unit as one number, its end above where it is in `left`,
+            // sorted as numbers: of those ending together, the last drawn
+            // first, without looking either up again to compare.
+            var keys = left.indices.map { UInt64(UInt32(bitPattern: to[left[$0]]) ^ 0x8000_0000) << 32 | UInt64($0) }
+            keys.sort(by: >)
+            return keys.map { left[Int($0 & 0xFFFF_FFFF)] }
         }
         return reversed
     }
@@ -1246,7 +1321,7 @@ public struct AlignmentWindow: Sendable {
     private func lineSortValue(_ i: Int, _ sort: LineSort) -> Double {
         switch sort.key {
         case .tag: tagSortValue(i, tag: sort.tag, ranks: sort.ranks)
-        case .base: baseSortValue(i, at: sort.line, reference: sort.reference, counts: sort.counts)
+        case .base: baseSortValue(i, at: sort.line, reference: sort.reference, counts: sort.counts, clips: sort.clips)
         default: sortValue(i, key: sort.key, at: sort.line, junctions: sort.junctions)
         }
     }
@@ -1376,10 +1451,10 @@ public struct AlignmentWindow: Sendable {
 
     /// How many reads make each call at `position`, by `baseRank`, over the
     /// whole window, as IGV counts a column to sort by base.
-    public func baseCounts(at position: Int) -> [Int] {
+    public func baseCounts(at position: Int, clips: Bool = true) -> [Int] {
         var counts = [Int](repeating: 0, count: 8)
         for i in 0..<count where Int(drawnFrom[i]) <= position && position < Int(drawnTo[i]) {
-            counts[Int(baseRank(i, at: position))] += 1
+            counts[Int(baseRank(i, at: position, clips: clips))] += 1
         }
         return counts
     }
@@ -1389,8 +1464,9 @@ public struct AlignmentWindow: Sendable {
     /// deletion, an N, a gap such as an intron, the reference, and last a
     /// read with nothing there. Without the reference, the rarest call comes
     /// first, which still puts a variant's reads on top.
-    public func baseSortValue(_ i: Int, at position: Int, reference: UInt8?, counts: [Int]) -> Double {
-        let rank = Int(baseRank(i, at: position))
+    public func baseSortValue(_ i: Int, at position: Int, reference: UInt8?, counts: [Int],
+                              clips: Bool = true) -> Double {
+        let rank = Int(baseRank(i, at: position, clips: clips))
         let referenceRank = reference.flatMap { Array("ACGT".utf8).firstIndex(of: $0 & 0xDF) }
         switch rank {
         case 0...3 where rank == referenceRank: return 4_000_000_000
@@ -1403,33 +1479,28 @@ public struct AlignmentWindow: Sendable {
     }
 
     /// A read's call at a reference position, as a rank: A, C, G, T, N, then
-    /// a deletion, then a gap such as an intron, then nothing there.
-    func baseRank(_ i: Int, at position: Int) -> Double {
-        var reference = Int(start[i]), query = 0
-        for operation in operations(i) {
-            let length = Int(gb_cigar_oplen(operation))
-            switch gb_cigar_op(operation) {
-            case UInt32(BAM_CMATCH), UInt32(BAM_CEQUAL), UInt32(BAM_CDIFF):
-                if position < reference + length {
-                    let call = Character(UnicodeScalar(base(i, queryOffset: query + position - reference)))
-                    return Double(["A", "C", "G", "T"].firstIndex(of: call) ?? 4)
-                }
-                reference += length
-                query += length
-            case UInt32(BAM_CINS), UInt32(BAM_CSOFT_CLIP):
-                query += length
-            case UInt32(BAM_CDEL):
-                if position < reference + length { return 5 }
-                reference += length
-            case UInt32(BAM_CREF_SKIP):
-                if position < reference + length { return 6 }
-                reference += length
-            default:
-                break
+    /// a deletion, then a gap such as an intron, then nothing there. With
+    /// `clips`, as when soft clips are shown, a clip's bases are calls where
+    /// they are drawn.
+    func baseRank(_ i: Int, at position: Int, clips: Bool = true) -> Double {
+        var rank = 7.0
+        place(i, softClips: clips) { segment in
+            guard segment.operation != .insertion, position < segment.referenceEnd else { return true }
+            guard position >= segment.referenceStart else { return false }
+            switch segment.operation {
+            case .match, .equal, .diff, .softClip:
+                let call = base(i, queryOffset: segment.queryStart + position - segment.referenceStart)
+                rank = Double(Self.calls.firstIndex(of: call) ?? 4)
+            case .deletion: rank = 5
+            case .referenceSkip: rank = 6
+            default: break
             }
+            return false
         }
-        return 7
+        return rank
     }
+
+    private static let calls = Array("ACGT".utf8)
 
     /// Assigns each read the first colour rule it satisfies.
     private mutating func evaluateRules(_ rules: ReadRules) {
@@ -1655,6 +1726,7 @@ extension AlignmentWindow {
             ("groups", groups == other.groups),
             ("group of each read", groupOf == other.groupOf),
             ("coverage", coverage == other.coverage),
+            ("alleles", alleles == other.alleles),
             ("loads sequence", loadsSequence == other.loadsSequence),
             ("fetched", totalFetched == other.totalFetched),
             ("omitted", omitted == other.omitted),

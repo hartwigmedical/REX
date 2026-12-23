@@ -4,6 +4,21 @@ What each released tag changed, newest first. At each release, the issues closed
 one become that tag's release notes and its section here. Work not yet released is in the
 repository's issues and on its develop branch.
 
+## v0.5.2 (2026-12-23)
+
+### Functional
+
+- `rex perf` replaces eight timing commands, such as benchmark, speed and zoombench
+
+### Improvement
+
+- Views with many reads load a quarter to a third faster, every read still shown
+
+### Bug
+
+- Sort by Base Here ignored soft-clipped bases
+- Hover and click found clipped bases away from their drawing, or while Clips was Hidden
+
 ## v0.5.1 (2026-12-16)
 
 ### Functional

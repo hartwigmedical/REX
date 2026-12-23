@@ -1,4 +1,5 @@
 import CHTSlib
+import Foundation
 
 extension AlignmentWindow {
     /// What the reads say at one reference position, as IGV's coverage track
@@ -25,41 +26,88 @@ extension AlignmentWindow {
         try checkCancellation()
         var counts = [UInt32](repeating: 0, count: locus.length * 4)
         var qualities = [UInt32](repeating: 0, count: locus.length * 4)
+        // Each stretch of the window is counted on a core of its own, from
+        // every read over it. No two stretches share a column, so the counts
+        // are exactly those of one pass over the reads, in any order.
+        let bounds = stretches(count >= 1_000 ? NativeThreads.interactive : 1)
+        counts.withUnsafeMutableBufferPointer { countBuffer in
+            qualities.withUnsafeMutableBufferPointer { qualityBuffer in
+                nonisolated(unsafe) let counted = countBuffer.baseAddress!, summed = qualityBuffer.baseAddress!
+                DispatchQueue.concurrentPerform(iterations: bounds.count - 1) { piece in
+                    countCalls(from: bounds[piece], to: bounds[piece + 1], minimumQuality: minimumQuality,
+                               into: counted, qualities: summed)
+                }
+            }
+        }
+        // Counts made while the window was let go are not kept.
+        try checkCancellation()
+        return AlleleCounts(start: locus.start, counts: counts, qualities: qualities)
+    }
+
+    /// Where `pieces` stretches of the window begin and end, each over about
+    /// as many aligned bases as the others, as the coverage counts them: the
+    /// calls are what takes the time, and they bunch up over exons and
+    /// pileups.
+    private func stretches(_ pieces: Int) -> [Int] {
+        let width = locus.length
+        return coverage.withUnsafeBufferPointer { depth -> [Int] in
+            let total = depth.count == width ? depth.reduce(0) { $0 + Int($1) } : 0
+            guard pieces > 1, total > 0 else { return (0...pieces).map { locus.start + width * $0 / pieces } }
+            var bounds = [locus.start]
+            var sum = 0, at = 0
+            while at < width {
+                let next = min(width, at + 256)
+                for offset in at..<next { sum += Int(depth[offset]) }
+                at = next
+                while bounds.count < pieces, sum * pieces >= total * bounds.count { bounds.append(locus.start + at) }
+            }
+            while bounds.count <= pieces { bounds.append(locus.end) }
+            return bounds
+        }
+    }
+
+    /// The calls the reads make in [from, to), added to that stretch's slots alone.
+    private func countCalls(from: Int, to: Int, minimumQuality: Int,
+                            into counts: UnsafeMutablePointer<UInt32>, qualities: UnsafeMutablePointer<UInt32>) {
+        guard from < to else { return }
         // BAM stores two calls per byte, high nibble first. Only the four
         // unambiguous codes (1, 2, 4, 8) contribute to the coverage colours.
         let kinds = [-1, 0, 1, -1, 2, -1, -1, -1, 3, -1, -1, -1, -1, -1, -1, -1]
         var buffer: [Segment] = []
-        for i in 0..<count {
-            if i & 511 == 511 { try checkCancellation() }
-            let length = Int(sequenceLength[i])
-            guard length > 0 else { continue }
-            let bases = Int(sequenceOffset[i])
-            guard bases >= 0, bases + (length + 1) / 2 <= sequenceArena.count else { continue }
-            let scores = Int(qualityOffset[i])
-            let hasScores = scores >= 0 && scores + length <= qualityArena.count
-            segments(i, includeSoftClips: false, into: &buffer)
-            for segment in buffer where segment.operation == .match || segment.operation == .equal
-                || segment.operation == .diff {
-                let first = max(segment.referenceStart, locus.start)
-                let last = min(segment.referenceEnd, locus.end)
-                guard first < last else { continue }
-                let query = segment.queryStart + first - segment.referenceStart
-                let span = min(last - first, length - query)
-                guard span > 0 else { continue }
-                for offset in 0..<span {
-                    let q = query + offset
-                    let raw = hasScores ? qualityArena[scores + q] : 0xff
-                    if raw != 0xff, Int(raw) < minimumQuality { continue }
-                    let packed = sequenceArena[bases + q / 2]
-                    let kind = kinds[Int(q.isMultiple(of: 2) ? packed >> 4 : packed & 15)]
-                    guard kind >= 0 else { continue }
-                    let slot = (first - locus.start + offset) * 4 + kind
-                    counts[slot] += 1
-                    qualities[slot] += raw == 0xff ? 1 : UInt32(max(1, raw))
+        sequenceArena.withUnsafeBufferPointer { sequence in
+            qualityArena.withUnsafeBufferPointer { quality in
+                for i in 0..<count where Int(start[i]) < to && Int(end[i]) > from {
+                    let length = Int(sequenceLength[i])
+                    guard length > 0 else { continue }
+                    let bases = Int(sequenceOffset[i])
+                    guard bases >= 0, bases + (length + 1) / 2 <= sequence.count else { continue }
+                    let scores = Int(qualityOffset[i])
+                    let hasScores = scores >= 0 && scores + length <= quality.count
+                    segments(i, includeSoftClips: false, into: &buffer)
+                    for segment in buffer where segment.operation == .match || segment.operation == .equal
+                        || segment.operation == .diff {
+                        let first = max(segment.referenceStart, from)
+                        let last = min(segment.referenceEnd, to)
+                        guard first < last else { continue }
+                        let query = segment.queryStart + first - segment.referenceStart
+                        let span = min(last - first, length - query)
+                        guard span > 0 else { continue }
+                        // The slot of query offset q is column + q * 4.
+                        let column = (first - locus.start - query) * 4
+                        for q in query..<(query + span) {
+                            let raw = hasScores ? quality[scores + q] : 0xff
+                            if raw != 0xff, Int(raw) < minimumQuality { continue }
+                            let packed = sequence[bases + q / 2]
+                            let kind = kinds[Int(q.isMultiple(of: 2) ? packed >> 4 : packed & 15)]
+                            guard kind >= 0 else { continue }
+                            let slot = column + q * 4 + kind
+                            counts[slot] += 1
+                            qualities[slot] += raw == 0xff ? 1 : UInt32(max(1, raw))
+                        }
+                    }
                 }
             }
         }
-        return AlleleCounts(start: locus.start, counts: counts, qualities: qualities)
     }
 
     /// Nil when the window holds no bases, zoomed out past them.

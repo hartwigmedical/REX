@@ -132,14 +132,16 @@ struct ChangedOnDiskTests {
             let model = BrowserModel(preferences: preferences)
             await model.open(path: bam, at: "chr1:207-410")?.value
             try await settle(model)
-            let warning = try #require(model.diagnostics.banner)
-            #expect(warning.what == "Reference genome mismatch")
+            // Tests find no gene cache, and its warning can reach the banner
+            // after this one under load, so this one is found by name.
+            let mismatch = "Reference genome mismatch"
+            let warning = try #require(model.diagnostics.problems.first(where: { $0.what == mismatch }))
             #expect(warning.detail.contains("chr1") && warning.detail.contains("local.fa"))
             #expect(model.preferences.referencePath == local)
             #expect(model.reference == nil && model.referenceBases == nil)
             let matching = try fasta("matching.fa", length: 10000)
             model.loadReference(path: matching)
-            #expect(model.diagnostics.banner == nil)
+            #expect(model.diagnostics.banner?.what != mismatch)
             #expect(model.referencePathInUse == matching)
         }
     }

@@ -144,7 +144,7 @@ rex lookup    <bam> <readname>   # resolve a read to its alignments
 rex bench     <dir>              # validate the test bench
 rex selftest  <bam>              # invariant checks, no test framework
 rex truthset  <bam> [--full]     # the native engine held to htslib
-rex session1  <bam> [--seed S] [--tour file]   # time a person-like session; or write it as an app tour
+rex perf      <bam> --out <folder>  # time how REX reads; tools/perf.py runs it with the app's checks
 ```
 
 The app builds the read name index itself in the background when a BAM is

@@ -3663,13 +3663,23 @@ final class BrowserModel {
 
         Task {
             let found = await Task.detached(priority: .userInitiated) {
-                try? ReaderPool.shared.withReader(key) { try $0.detail(contig: contig, record: record) }
+                Result { try ReaderPool.shared.withReader(key) { try $0.detail(contig: contig, record: record) } }
             }.value
             self.activity.end(job)
             // A later click has already been made.
             guard generation == self.inspectGeneration else { return }
-            self.selectedRead = found ?? nil
+            self.selectedRead = try? found.get()
             self.realignment = ReadRealignment()
+            switch found {
+            case .success(.some): break
+            case .success(nil):
+                self.diagnostics.record(.warning, what: "That read was not found again",
+                                        detail: "\(self.shownName(of: source)) no longer has it at \(contig):\(coordinate(Int(record.position))).",
+                                        remedy: "Reload, in the View menu, reads the view again.")
+            case .failure(let error):
+                self.diagnostics.record(error, what: "Could not open that read", remedy: "Click it again to try again.",
+                                        reference: self.shownName(of: source), hiding: [source.path])
+            }
             if let read = self.selectedRead {
                 self.selectedReadSource = sourceId
                 self.inspections += 1

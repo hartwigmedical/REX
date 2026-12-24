@@ -65,6 +65,26 @@ struct ReadIdentityTests {
         }
     }
 
+    /// A click on a read whose record could not be read again emptied the
+    /// Read pane and said nothing.
+    @Test func aClickThatCannotReadItsReadSaysWhy() async throws {
+        try await withFolder { folder in
+            let model = try await open(try madeUpBam("a", [read("alpha", at: 1_000)], in: folder))
+            @MainActor func said(_ what: String) -> Bool { model.diagnostics.problems.contains { $0.what == what } }
+            ReaderPool.shared.evictAll()
+            let bam = URL(fileURLWithPath: model.sources[0].path), aside = folder.appendingPathComponent("aside")
+            try FileManager.default.moveItem(at: bam, to: aside)
+            model.inspect(sourceId: model.sources[0].id, index: 0)
+            try await waitUntil { said("Could not open that read") }
+            #expect(said("Could not open that read") && model.selectedRead == nil)
+
+            try FileManager.default.moveItem(at: aside, to: bam)
+            model.inspect(sourceId: model.sources[0].id, index: 0)
+            try await waitUntil { model.selectedRead != nil }
+            #expect(model.selectedRead?.name == "alpha", "another click reads it")
+        }
+    }
+
     /// The first BAM's name index alone was looked in.
     @Test func aNameIsFoundInAnyBamOpen() async throws {
         try await withFolder { folder in

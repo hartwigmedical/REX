@@ -101,10 +101,10 @@ public final class GeneCatalog: @unchecked Sendable {
 
     public var count: Int { genes.count }
 
-    /// - Parameter directory: an `ensembl_data_cache/<build>` directory.
-    /// Genes listed in the driver panel, with their classification.
-    private var drivers: [String: String] = [:]
+    /// Genes listed in the driver panel.
+    public private(set) var driverCount = 0
 
+    /// - Parameter directory: an `ensembl_data_cache/<build>` directory.
     public init(directory: String) throws {
         let path = directory + "/ensembl_gene_data.csv"
         guard let contents = try? String(contentsOfFile: path, encoding: .utf8) else {
@@ -158,7 +158,7 @@ public final class GeneCatalog: @unchecked Sendable {
             classifications[String(name).uppercased()] = type
         }
 
-        drivers = classifications
+        driverCount = classifications.count
         for index in genes.indices {
             if let type = classifications[genes[index].name.uppercased()] {
                 genes[index].isDriver = true
@@ -166,10 +166,6 @@ public final class GeneCatalog: @unchecked Sendable {
             }
         }
     }
-
-    public var driverCount: Int { drivers.count }
-
-
 
     /// Positional access, for scans over the whole catalogue.
     public func gene(atIndex index: Int) -> Gene? {
@@ -194,7 +190,7 @@ public final class GeneCatalog: @unchecked Sendable {
         for candidate in sortedNames where abs(candidate.count - needle.count) <= 1 {
             guard let slip = Self.slip(needle, Array(candidate)), let index = byUppercasedName[candidate] else { continue }
             let gene = genes[index]
-            found.append((gene.name, drivers[gene.name] != nil, slip))
+            found.append((gene.name, gene.isDriver, slip))
         }
         return found.sorted { ($0.driver ? 0 : 1, $0.slip, $0.name) < ($1.driver ? 0 : 1, $1.slip, $1.name) }
             .prefix(limit).map(\.name)

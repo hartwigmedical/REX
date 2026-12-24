@@ -90,7 +90,7 @@ final class BrowserModel {
                 self.showWithoutBam(track.contigs, at: track.first.map { Locus(contig: $0.contig, start: $0.start, end: $0.end) })
                 self.refreshVariantsInView()
                 let holds = track.holds("structural variant")
-                self.log.info("variants", "\(track.name), \(holds)")
+                self.log.info("variants", "opened, \(holds)")
                 self.status = "\(track.name), \(holds)"
                 if let read = track.damagedAfter {
                     self.diagnostics.record(.warning, what: "\(shown) is damaged part way, so the rest of it is missing",
@@ -172,7 +172,7 @@ final class BrowserModel {
             } else if let contig = contigs.first {
                 locus = Locus(contig: contig.name, start: 0, end: min(1000, contig.length))
             }
-            log.info("open", "tracks without a BAM, at \(locus.displayString)")
+            log.info("open", "tracks without a BAM")
         }
         reload()
         if openingFirst, reference == nil { attachReference(besideBam: nil) }
@@ -233,7 +233,7 @@ final class BrowserModel {
             self.featureTracks[id] = track
             self.settings.trackOrder.append(.features(id))
             self.showWithoutBam(track.contigs, at: track.first.map { Locus(contig: $0.contig, start: $0.start, end: $0.end) })
-            self.log.info("features", "\(track.name), \(track.count) features, \(track.skipped) rows without a place")
+            self.log.info("features", "\(track.count) features, \(track.skipped) rows without a place")
             self.status = "\(track.name): \(Coordinates.grouped(track.count)) features"
                 + (track.skipped > 0 ? ", \(Coordinates.grouped(track.skipped)) rows without a place" : "")
         }
@@ -268,7 +268,7 @@ final class BrowserModel {
         featureTracks[id] = made
         settings.trackOrder.append(.features(id))
         showWithoutBam(made.contigs, at: made.first.map { Locus(contig: $0.contig, start: $0.start, end: $0.end) })
-        log.info("features", "\(made.name), \(made.count) features")
+        log.info("features", "\(made.count) features")
         return id
     }
 
@@ -353,7 +353,7 @@ final class BrowserModel {
             jump(to: Locus.around(variant.start.edge, on: first, span: 1200))
             openCompare(Locus.around(end.edge, on: second, span: 1200))
         }
-        log.info("variants", "showing \(variant.label) at \(variant.start.place)")
+        log.info("variants", "showing one")
     }
 
     /// The structural variant on screen, marked in its table.
@@ -588,7 +588,7 @@ final class BrowserModel {
 
     func openCompare(_ target: Locus) {
         compareLocus = clamp(target)
-        log.info("compare", "second locus \(compareLocus?.displayString ?? "")")
+        log.info("compare", "second locus opened")
         reloadCompare()
     }
 
@@ -603,7 +603,7 @@ final class BrowserModel {
         guard let parsed = Locus.parse(trimmed, base: base, contigLength: { name in
             self.contigs.first { $0.name == name }?.length
         }) else {
-            log.warning("compare", "could not read '\(text)' as a locus")
+            log.warning("compare", "could not read what was given as a locus")
             status = "Could not read '\(text)' as a locus"
             return
         }
@@ -825,7 +825,7 @@ final class BrowserModel {
                 let ends = found.flatMap { [$0.up, $0.down] }
                 self.showWithoutBam(ends.map { ($0.chromosome, $0.position) },
                                     at: found.first.map { Locus.around($0.up.edge, on: $0.up.chromosome, span: 1200) })
-                self.log.info("fusions", "\(found.count) from \(shown)")
+                self.log.info("fusions", "\(found.count) read")
             case .failure(let error):
                 self.diagnostics.record(error, what: "Could not read the fusions", reference: shown, hiding: [path])
             }
@@ -874,7 +874,7 @@ final class BrowserModel {
         pinnedRead = nil
         jump(to: up)
         openCompare(down)
-        log.info("fusions", "showing \(fusion.up.gene)_\(fusion.down.gene)")
+        log.info("fusions", "showing one")
     }
 
     /// A contig as the BAM names it, with or without chr in front.
@@ -958,7 +958,7 @@ final class BrowserModel {
         let span = max(400, ghost.referenceSpan * 4)
         let centre = ghost.position - 1 + ghost.referenceSpan / 2
         jump(to: Locus(contig: ghost.contig, start: max(0, centre - span / 2), end: centre + span / 2))
-        log.info("ghost", "\(ghost.origin) placement at \(ghost.contig):\(ghost.position)")
+        log.info("ghost", "\(ghost.origin) placement shown")
     }
 
     func clearGhost() { ghost = nil }
@@ -979,7 +979,7 @@ final class BrowserModel {
     func pinMarker(at position: Int, in shown: Locus, resorting: Bool = true) {
         markers.removeAll { $0.contig == shown.contig && shown.start <= $0.position && $0.position <= shown.end }
         markers.append(Marker(contig: shown.contig, position: position))
-        log.info("marker", "pinned \(shown.contig):\(Coordinates.format(position))")
+        log.info("marker", "a line pinned")
         if resorting { resortAtLine() }
     }
 
@@ -992,7 +992,7 @@ final class BrowserModel {
 
     func removeMarker(at position: Int, on contig: String) {
         markers.removeAll { $0 == Marker(contig: contig, position: position) }
-        log.info("marker", "removed \(contig):\(Coordinates.format(position))")
+        log.info("marker", "a line removed")
         resortAtLine()
     }
 
@@ -1742,7 +1742,7 @@ final class BrowserModel {
                             startAt: start.trimmingCharacters(in: .whitespacesAndNewlines), startBase: startBase,
                             order: openRequests)
         opening.append(entry)
-        let job = activity.begin("Opening \(shown)", detail: "reading the header and index")
+        let job = activity.begin("Opening", file: shown, detail: "reading the header and index")
         status = "Opening \(shown)..."
 
         // CRAM cannot decode a record without a reference, so a local one is
@@ -1935,7 +1935,7 @@ final class BrowserModel {
                 self.contigs.first { $0.name == name }?.length
             }) {
                 locus = clamp(asked)
-                log.info("open", "opened at \(locus.displayString)")
+                log.info("open", "opened at the region asked for")
             } else if let shown, case let contig = viewContig(ensemblContig(forBam: shown.contig)),
                       contigs.contains(where: { $0.name == contig }) {
                 locus = clamp(Locus(contig: contig, start: shown.start, end: shown.end))
@@ -1949,8 +1949,7 @@ final class BrowserModel {
         }
 
         bamName = sources.map(\.name).joined(separator: ", ")
-        let opened = "\(source.name), \(source.contigs.count) contigs"
-            + (source.isCram ? ", CRAM" : "") + (source.isRemote ? ", remote" : "")
+        let opened = "a \(source.isCram ? "CRAM" : "BAM"), \(source.contigs.count) contigs" + (source.isRemote ? ", remote" : "")
         if let host = Ping.host(of: source.path) {
             Task { self.log.info("open", opened + ((await Ping.shared.slowest(of: [host])).map { ", ping \($0) ms" } ?? "")) }
         } else {
@@ -1996,7 +1995,7 @@ final class BrowserModel {
             self.locus = self.clamp(Locus(contig: found.contig,
                                           start: max(0, found.position - 500),
                                           end: found.position + 1_500))
-            self.log.info("open", "opened at \(self.locus.displayString)")
+            self.log.info("open", "opened at the first read")
             self.reload()
         }
     }
@@ -2037,10 +2036,10 @@ final class BrowserModel {
         var account = ""
         for cloud in paths { account = try await CloudStorage.shared.authorise(cloud) }
         if CloudStorage.isS3(path) {
-            log.info("s3", "opening \(RemoteRequest.redacted(path)) with \(account)")
+            log.info("s3", "opening from a bucket with " + (account == CloudStorage.unsigned ? account : "the AWS login"))
         } else {
-            log.info("gcs", "opening \(RemoteRequest.redacted(path)) as \(account), with the gcloud login"
-                     + (RequesterPays.project(for: path).map { ", its bucket's reads billed to \($0), as it is requester pays" } ?? ""))
+            log.info("gcs", "opening from a bucket with the gcloud login"
+                     + (RequesterPays.project(for: path) == nil ? "" : ", its reads billed, as it is requester pays"))
         }
         startCloudRenewal()
     }
@@ -2240,8 +2239,7 @@ final class BrowserModel {
         // it was, rather than indexing a BAM as though it were a FASTA.
         let lowered = path.lowercased()
         if lowered.hasSuffix(".bam") || lowered.hasSuffix(".cram") {
-            log.info("reference", "\(URL(fileURLWithPath: path).lastPathComponent) holds reads, "
-                     + "so it was opened as a BAM and the reference is unchanged")
+            log.info("reference", "the file chosen holds reads, so it was opened as a BAM and the reference is unchanged")
             open(path: path)
             return
         }
@@ -2566,7 +2564,7 @@ final class BrowserModel {
         pendingStart = nil
         if let gene = geneSuggestions(start).first(where: { $0.name.caseInsensitiveCompare(start) == .orderedSame }) {
             go(toGene: gene)
-            log.info("open", "opened at \(gene.name)")
+            log.info("open", "opened at the gene asked for")
             return
         }
         diagnostics.record(.warning, what: "Could not open at '\(start)'",
@@ -2664,12 +2662,12 @@ final class BrowserModel {
         guard let parsed = Locus.parse(text, base: Coordinates.base, contigLength: { name in
             self.contigs.first { $0.name == name }?.length
         }) else {
-            log.warning("navigate", "could not read '\(text)' as a locus")
+            log.warning("navigate", "could not read what was given as a locus")
             status = "Could not read '\(text)' as a locus"
             return
         }
         jump(to: parsed)
-        log.detail("navigate", "\(text) parsed as \(locus.displayString)")
+        log.detail("navigate", "went to the region given")
     }
 
     /// Bumped as a remote reference's bases the gene track asked for land,
@@ -3401,7 +3399,7 @@ final class BrowserModel {
             isLoading = false
             showWithoutFetching(view)
             findFusionSupport()
-            log.detail("fetch", "\(view.displayString), shown from the reads kept while zoomed out")
+            log.detail("fetch", "shown from the reads kept while zoomed out")
             return
         }
 
@@ -3441,7 +3439,7 @@ final class BrowserModel {
             self.refreshVariantsInView()
             let elapsed = Date().timeIntervalSince(startedAt)
             let fetchedCount = results.compactMap { try? $0.1.get() }.reduce(0) { $0 + $1.count }
-            let line = "\(target.displayString), \(fetchedCount) reads in \(Int(elapsed * 1000)) ms"
+            let line = "\(fetchedCount) reads over \(target.length) bases in \(Int(elapsed * 1000)) ms"
             if let pinging, results.allSatisfy({ (try? $0.1.get()) != nil }) {
                 // Logged once the ping is back, all but always before the reads
                 // are; they land meanwhile, without waiting for it.
@@ -3471,8 +3469,6 @@ final class BrowserModel {
                 // and all, is a credential: shown as its host and name. The
                 // index first, whose address can begin with the file's.
                 let hidden = [source?.indexPath, source?.path].compactMap { $0 }.filter(BamReader.isRemote)
-                let detail = hidden.reduce("\(error)") { $0.replacingOccurrences(of: $1, with: RemoteRequest.redacted($1)) }
-                self.log.error("fetch", "\(name) at \(target.displayString): \(detail)")
                 self.diagnostics.record(error,
                                         what: "Could not read \(name)",
                                         reference: target.regionString,
@@ -3687,7 +3683,7 @@ final class BrowserModel {
         guard !name.isEmpty else { return }
         let hash = NameHash.of(name)
         let (pinned, mode, read) = (settings.highlighted, settings.focusMode, pinnedRead)
-        log.info("focus", "pinning \(name)")
+        log.info("focus", "pinning a read")
         pin(hash)
 
         // Not found: the pin is undone, so nothing dims for a read not there,
@@ -3696,7 +3692,7 @@ final class BrowserModel {
             settings.highlighted = pinned
             settings.focusMode = mode
             pinnedRead = read
-            log.warning("focus", message)
+            log.warning("focus", "the read was not found")
             status = message
         }
 
@@ -4027,8 +4023,8 @@ final class BrowserModel {
             case .success(let result):
                 self.log.info("tars", "\(counted((result.route == .bwa ? result.aligned : result.lifted).count, "record")) in "
                               + String(format: "%.1f s", result.elapsedSeconds))
-            case .failure(let error):
-                self.log.warning("tars", "\(error)")
+            case .failure:
+                self.log.warning("tars", "the read could not be aligned")
             }
         }
     }
@@ -4743,7 +4739,7 @@ final class BrowserModel {
             case .failure(is Stopped):
                 self.exportStatus = "Stopped. Nothing was written."
             case .success(let summary):
-                self.log.info("export", "\(counted(summary.recordsWritten, "record")) to \(URL(fileURLWithPath: summary.outputPath).lastPathComponent)")
+                self.log.info("export", "wrote \(counted(summary.recordsWritten, "record"))")
                 self.exportStatus = "Wrote \(counted(summary.recordsWritten, "record"))"
                     + (summary.indexPath == nil ? ", but could not write its index" : "")
                 self.lastExport = URL(fileURLWithPath: summary.outputPath)
@@ -4791,7 +4787,7 @@ final class BrowserModel {
             case .failure(is Stopped):
                 self.exportStatus = "Stopped. Nothing was written."
             case .success(let summary):
-                self.log.info("export", "\(counted(summary.recordsWritten, "row")) to \(URL(fileURLWithPath: summary.outputPath).lastPathComponent)")
+                self.log.info("export", "wrote \(counted(summary.recordsWritten, "row"))")
                 self.exportStatus = "Wrote \(counted(summary.recordsWritten, "row"))"
                 self.lastExport = URL(fileURLWithPath: summary.outputPath)
             case .failure(let error):
@@ -4876,7 +4872,7 @@ final class BrowserModel {
         sliceOutcome = nil
         sliceProgress = (0, "opening \(shown)")
         let stop = OSAllocatedUnfairLock(initialState: false)
-        let job = activity.begin("Slicing \(shown)", detail: entries.joined(separator: "; "),
+        let job = activity.begin("Slicing", file: shown, detail: entries.joined(separator: "; "),
                                  stop: { [weak self] in self?.stopSlice() })
         runningSlice = (job, stop)
         let reference = loadedReference

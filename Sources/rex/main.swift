@@ -373,7 +373,7 @@ do {
             guard let probeRegion else { return "nothing to decode" }
             var described = "region had no records"
             _ = try reader.forEachRecord(region: probeRegion) { record in
-                described = "\(record.queryName), \(gbQueryLength(record)) bases, "
+                described = "\(gbQueryLength(record)) bases, "
                     + "\(record.isReverse ? "reverse" : "forward")"
                 return false
             }
@@ -487,7 +487,7 @@ func runSelfTest(bamPath: String) throws {
     check("sidecar is current for its BAM", index.isCurrent(forBam: bamPath))
 
     let hits = index.candidates(for: name)
-    check("known read resolves through the index", !hits.isEmpty, "\(name) -> \(hits.count) candidate(s)")
+    check("known read resolves through the index", !hits.isEmpty, "\(hits.count) candidate(s)")
     check("missing read resolves to nothing", index.candidates(for: "READ_DOES_NOT_EXIST").isEmpty)
 
     var sorted = true

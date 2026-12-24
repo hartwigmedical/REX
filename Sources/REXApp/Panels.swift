@@ -3050,7 +3050,7 @@ struct ProblemsPanel: View {
         PanelFrame(title: "Problems",
                    trailing: { HStack(spacing: 6) {
                        if model.diagnostics.hasProblems {
-                           CopyButton(value: model.diagnostics.copyableLog, label: "Copy the whole log")
+                           CopyButton(value: model.diagnostics.copyable, label: "Copy every problem")
                            Button("Clear") { model.diagnostics.clear() }.uiControlSize(.small)
                        }
                    } }) {

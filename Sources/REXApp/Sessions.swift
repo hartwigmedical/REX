@@ -455,7 +455,7 @@ enum Sessions {
         }
         workspace.sessionPath = url.path
         SessionHistory.shared.remember(url.path)
-        model.log.info("session", "saved \(url.lastPathComponent), \(counted(session.tabs.count, "tab"))")
+        model.log.info("session", "saved, \(counted(session.tabs.count, "tab"))")
         model.status = "Saved \(url.lastPathComponent)"
         if !leftOut.isEmpty {
             model.diagnostics.record(.note, what: "Left out of the session: \(counted(leftOut.count, "signed URL"))",
@@ -518,8 +518,7 @@ enum Sessions {
         workspace.sessionPath = isLast ? nil : url.path
         if !isLast { SessionHistory.shared.remember(url.path) }
         let model = workspace.active
-        model.log.info("session", "opened \(isLast ? "the last session" : url.lastPathComponent), "
-                       + counted(session.tabs.count, "tab"))
+        model.log.info("session", "opened\(isLast ? " the last one" : ""), \(counted(session.tabs.count, "tab"))")
         if session.version > Session.currentVersion {
             model.diagnostics.record(.note, what: "This session was saved by a newer REX",
                                      detail: "What this REX does not know of it is left out.",

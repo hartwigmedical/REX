@@ -44,6 +44,16 @@ struct LoadedFiles: View {
     }
 }
 
+extension VariantTrack {
+    /// What it holds in words, an SV called what is given: some callers write
+    /// both kinds to one file.
+    func holds(_ structural: String) -> String {
+        let events = structuralVariants.count
+        return [callCount > 0 || events == 0 ? counted(callCount, "variant") : nil,
+                events > 0 ? counted(events, structural) : nil].compactMap { $0 }.joined(separator: ", ")
+    }
+}
+
 extension BrowserModel {
     /// A file as a panel lists it: its name, or a URL's host and name, since
     /// a signed URL's address is a credential.
@@ -55,9 +65,7 @@ extension BrowserModel {
     var loadedVariantFiles: [LoadedFile] {
         settings.trackOrder.compactMap(\.variantId).filter { variantTracks[$0] != nil }.enumerated().map { index, id in
             let track = variantTracks[id]!
-            let detail = track.structuralVariants.isEmpty
-                ? counted(track.variantCount, "variant") : counted(track.structuralVariants.count, "SV")
-            return LoadedFile(id: "variants \(index)", name: track.name, detail: detail) { [weak self] in
+            return LoadedFile(id: "variants \(index)", name: track.name, detail: track.holds("SV")) { [weak self] in
                 self?.removeTrack(.variants(id))
             }
         }

@@ -20,7 +20,10 @@ struct IntervalIndex<Record: TrackInterval>: Sendable {
     var maxEnd: Int { ends[1] }
 
     init(_ input: [Record]) {
-        records = input.sorted { $0.start < $1.start }
+        // Most files are in order as they come, and a copy of a whole genome's
+        // calls is not a small one.
+        let ordered = zip(input, input.dropFirst()).allSatisfy { $0.start <= $1.start }
+        records = ordered ? input : input.sorted { $0.start < $1.start }
         var leaves = 1
         while leaves * Self.blockSize < input.count { leaves *= 2 }
         var tree = Array(repeating: 0, count: 2 * leaves)

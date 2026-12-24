@@ -4,11 +4,11 @@ import CHTSlib
 /// A structural variant as an SV caller's VCF has it: its two breakends joined
 /// from the records that name each other as mates, or one alone for a single
 /// breakend. Read from the VCF's text, so any caller that writes SVTYPE and
-/// MATEID, bracket notation, or a symbolic ALT with END reads the same way:
+/// MATEID, bracket notation, or an ALT with END or SVLEN reads the same way:
 /// Esvee, GRIDSS or Manta.
-public struct StructuralVariant: Sendable, Identifiable, Hashable {
+public struct StructuralVariant: Sendable, Hashable {
     public enum Kind: String, Sendable, CaseIterable {
-        case deletion = "DEL", duplication = "DUP", inversion = "INV", insertion = "INS"
+        case deletion = "DEL", duplication = "DUP", inversion = "INV", insertion = "INS", copyNumber = "CNV"
         case translocation = "BND", single = "SGL"
     }
 
@@ -28,12 +28,15 @@ public struct StructuralVariant: Sendable, Identifiable, Hashable {
         public var place: String { "\(contig):\(Coordinates.grouped(position))" }
     }
 
+    /// Its SVID, or its record's ID: `.` when the VCF gives it none, so no
+    /// two events can be told apart by it alone.
     public let id: String
     public let kind: Kind
     public let start: Breakend
     /// None for a single breakend.
     public let end: Breakend?
-    public let quality: Double
+    /// None when its record gives no QUAL.
+    public let quality: Double?
     public let filter: String
     /// Bases identical either side of the junction, when the caller says.
     public let homology: String
@@ -97,58 +100,95 @@ public enum StructuralVariantFile {
         bcf_hdr_id2int(header, BCF_DT_ID, "SVTYPE") >= 0
     }
 
-    public static func load(_ path: String) throws -> [StructuralVariant] {
-        parse(try TextFile.contents(of: path))
-    }
-
-    /// One VCF line, as far as an SV needs it.
-    private struct Record {
-        let id: String
+    /// One VCF line, as far as a call needs it.
+    struct Record {
         let contig: String
         let position: Int
+        let id: String
         let reference: String
         let alternate: String
-        let quality: Double
+        let quality: Double?
         let filter: String
-        let info: [String: String]
-        let fields: [StructuralVariant.Field]
+        /// Its INFO, only when it is a structural variant's.
+        fileprivate let fields: [StructuralVariant.Field]
+        fileprivate let info: [String: String]
+        /// Its SVTYPE, or its ALT's symbol, without the detail some callers
+        /// add, as in DUP:TANDEM.
+        fileprivate let type: String
+
+        /// Whether it is a structural variant: it has an SVTYPE, or an ALT in
+        /// the notation of one. VarDict and TNscope declare SVTYPE and write
+        /// small calls without it, each of which showed as a single breakend.
+        let isStructural: Bool
+
+        init?(_ line: String) {
+            let columns = line.utf8.split(separator: UInt8(ascii: "\t"), maxSplits: 8, omittingEmptySubsequences: false)
+                .map { Substring($0) }
+            guard columns.count >= 8, let position = number(columns[1]) else { return nil }
+            contig = String(columns[0])
+            self.position = position
+            id = String(columns[2])
+            reference = String(columns[3])
+            alternate = String(columns[4])
+            quality = Double(columns[5]).flatMap { $0.isNaN ? nil : $0 }
+            filter = String(columns[6])
+
+            let entries = columns[7].utf8.split(separator: UInt8(ascii: ";"))
+            isStructural = entries.contains { $0.starts(with: "SVTYPE=".utf8) } || isNotation(alternate)
+            guard isStructural else {
+                (fields, info, type) = ([], [:], "")
+                return
+            }
+            fields = entries.compactMap { entry in
+                let pair = entry.split(separator: UInt8(ascii: "="), maxSplits: 1, omittingEmptySubsequences: false)
+                    .map { String(Substring($0)) }
+                return pair[0].isEmpty || pair[0] == "." ? nil : .init(key: pair[0], value: pair.count == 2 ? pair[1] : "")
+            }
+            info = Dictionary(fields.map { ($0.key, $0.value) }, uniquingKeysWith: { _, last in last })
+            let named = info["SVTYPE"] ?? (alternate.hasPrefix("<") ? String(alternate.dropFirst()) : "")
+            type = String(named.prefix { $0 != ":" && $0 != ">" })
+        }
     }
 
-    static func parse(_ text: String) -> [StructuralVariant] {
-        var records: [Record] = []
-        for line in text.split(whereSeparator: \.isNewline) where !line.hasPrefix("#") {
-            let fields = line.split(separator: "\t", maxSplits: 8, omittingEmptySubsequences: false)
-            guard fields.count >= 8, let position = Int(fields[1]) else { continue }
-            var info: [String: String] = [:]
-            var ordered: [StructuralVariant.Field] = []
-            for entry in fields[7].split(separator: ";") {
-                let pair = entry.split(separator: "=", maxSplits: 1)
-                let key = String(pair[0]), value = pair.count == 2 ? String(pair[1]) : ""
-                info[key] = value
-                ordered.append(StructuralVariant.Field(key: key, value: value))
-            }
-            records.append(Record(id: String(fields[2]), contig: String(fields[0]), position: position,
-                                  reference: String(fields[3]), alternate: String(fields[4]),
-                                  quality: Double(fields[5]) ?? 0, filter: String(fields[6]), info: info,
-                                  fields: ordered))
-        }
+    /// Whether an ALT is written as a structural variant's: a symbol, a
+    /// breakend's brackets, or a single breakend's dot.
+    private static func isNotation(_ alternate: String) -> Bool {
+        if alternate.hasPrefix("<") { return alternate != "<*>" && alternate != "<NON_REF>" }
+        return alternate.contains { $0 == "[" || $0 == "]" }
+            || alternate.count > 1 && (alternate.hasPrefix(".") || alternate.hasSuffix("."))
+    }
 
-        let byId = Dictionary(records.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
-        var joined = Set<String>()
+    /// A place or a length as written, when a genome could hold it: one near
+    /// the largest number there is would overflow where it is added to.
+    private static func number(_ text: some StringProtocol) -> Int? {
+        Int(text).flatMap { $0.magnitude < 1 << 40 ? $0 : nil }
+    }
+
+    /// The events the records make, two that are each other's mates as one.
+    static func joined(_ records: [Record]) -> [StructuralVariant] {
+        let byId = Dictionary(records.indices.filter { records[$0].id != "." }.map { (records[$0].id, $0) },
+                              uniquingKeysWith: { first, _ in first })
+        // The records by where each lies and faces, for those with no MATEID.
+        lazy var byBreakend = Dictionary(grouping: records.indices) { breakend(of: records[$0]) }
+        var used = [Bool](repeating: false, count: records.count)
         var variants: [StructuralVariant] = []
-        for record in records where !joined.contains(record.id) {
-            let start = breakend(of: record)
+        for index in records.indices where !used[index] {
+            used[index] = true
+            let record = records[index], start = breakend(of: record)
             var end: StructuralVariant.Breakend?
-            if let mateId = record.info["MATEID"], let mate = byId[mateId], mate.id != record.id {
-                end = breakend(of: mate)
-                joined.insert(mate.id)
-            } else if let endPosition = record.info["END"].flatMap({ Int($0) }), record.alternate.hasPrefix("<") {
-                // A symbolic ALT names its other end in END.
-                let type = record.info["SVTYPE"] ?? ""
-                end = StructuralVariant.Breakend(contig: record.contig, position: endPosition,
-                                                 orientation: type == "DUP" ? 1 : type == "INV" ? 1 : -1)
+            if let mate = record.info["MATEID"].flatMap({ byId[$0] }), !used[mate] {
+                used[mate] = true
+                end = breakend(of: records[mate])
+            } else if let partner = partner(in: record.alternate) {
+                // Its ALT names its other end whether or not a record of that
+                // end's own is here, to be joined when it names this one back.
+                end = partner
+                if let mate = byBreakend[partner]?.first(where: {
+                    !used[$0] && self.partner(in: records[$0].alternate) == start
+                }) { used[mate] = true }
+            } else {
+                end = farEnd(of: record)
             }
-            joined.insert(record.id)
             variants.append(StructuralVariant(
                 id: record.info["SVID"] ?? record.id, kind: kind(of: record, start: start, end: end),
                 start: start, end: end, quality: record.quality, filter: record.filter,
@@ -166,16 +206,42 @@ public enum StructuralVariantFile {
         let alternate = record.alternate
         let startsOpen = alternate.hasPrefix("[") || alternate.hasPrefix("]") || alternate.hasPrefix(".")
         let written = record.info["BEOR"].flatMap { Int($0) }
-        let orientation = written ?? (record.info["SVTYPE"] == "DUP" && alternate.hasPrefix("<") ? -1 : startsOpen ? -1 : 1)
-        return StructuralVariant.Breakend(contig: record.contig, position: record.position, orientation: orientation)
+        let duplicates = record.type == "DUP" && partner(in: alternate) == nil
+        return StructuralVariant.Breakend(contig: record.contig, position: record.position,
+                                          orientation: written ?? (startsOpen || duplicates ? -1 : 1))
+    }
+
+    /// The other end a breakend's ALT names: `[p[` runs on from it to the
+    /// right, `]p]` up to it from the left.
+    private static func partner(in alternate: String) -> StructuralVariant.Breakend? {
+        guard let open = alternate.firstIndex(where: { $0 == "[" || $0 == "]" }) else { return nil }
+        let place = alternate[alternate.index(after: open)...].prefix { $0 != alternate[open] }
+        // An HLA contig's name has colons of its own.
+        guard let colon = place.lastIndex(of: ":"), let position = number(place[place.index(after: colon)...]) else { return nil }
+        return StructuralVariant.Breakend(contig: String(place[..<colon]), position: position,
+                                          orientation: alternate[open] == "[" ? -1 : 1)
+    }
+
+    /// The other end of an event on one contig that names no mate: its END,
+    /// or as far on as its SVLEN, or as its REF for a deletion written out.
+    private static func farEnd(of record: Record) -> StructuralVariant.Breakend? {
+        guard record.alternate.hasPrefix("<") || ["DEL", "DUP", "INV"].contains(record.type) else { return nil }
+        // What an insertion adds takes up none of the contig.
+        let length = record.type == "INS" ? nil : record.info["SVLEN"].flatMap { number($0) }.map(abs)
+            ?? (record.type == "DEL" && record.reference.count > 1 ? record.reference.count - 1 : nil)
+        guard let position = record.info["END"].flatMap({ number($0) }) ?? length.map({ record.position + $0 }) else {
+            return nil
+        }
+        return StructuralVariant.Breakend(contig: record.contig, position: position,
+                                          orientation: record.type == "DUP" || record.type == "INV" ? 1 : -1)
     }
 
     /// The caller's own type, or, for a pair it calls BND, the one its ends make.
     private static func kind(of record: Record, start: StructuralVariant.Breakend,
                              end: StructuralVariant.Breakend?) -> StructuralVariant.Kind {
-        if let type = record.info["SVTYPE"], type != "BND", let named = StructuralVariant.Kind(rawValue: type) {
-            return named
-        }
+        if record.type != "BND", let named = StructuralVariant.Kind(rawValue: record.type) { return named }
+        // A count of copies as a symbol, <CN0> or <CN3>, with no SVTYPE.
+        if record.type.hasPrefix("CN") { return .copyNumber }
         guard let end else { return .single }
         if end.contig != start.contig { return .translocation }
         if end.orientation == start.orientation { return .inversion }

@@ -47,7 +47,7 @@ struct StructuralVariantDetails: View {
         }
         end("FROM", variant.start)
         if let other = variant.end { end("TO", other) }
-        row("ID", variant.id)
+        if variant.id != "." { row("ID", variant.id) }
         if let length = variant.length { row("Length", "\(Coordinates.grouped(length)) bp") }
         if !variant.homology.isEmpty { row("Homology", variant.homology) }
         if !variant.inserted.isEmpty {
@@ -77,9 +77,9 @@ struct VariantCard: View {
         built.add("\(variant.contig):\(Coordinates.grouped(variant.start + 1))", font, .labelColor, value: true)
         built.add("  ", font)
         built.add("\(variant.reference) > \(variant.alternate)", font, .labelColor, value: true)
-        if variant.id != "." && !variant.id.isEmpty {
+        if variant.name != "." {
             built.newline()
-            built.add(variant.id, font, Theme.dimText, value: true)
+            built.add(variant.name, font, Theme.dimText, value: true)
         }
         if let mate = variant.mate {
             built.newline()
@@ -98,7 +98,7 @@ struct VariantCard: View {
                 Text(variant.isPass ? "PASS" : variant.filter)
                     .panelTag(variant.isPass ? Theme.swiftUIHealthy : Theme.swiftUIWarning)
                 Spacer(minLength: 8)
-                Text("QUAL \(Int(variant.quality))").panelNote()
+                Text(Variant.label(quality: variant.quality)).panelNote()
             }
 
             if let structural = variant.structural {
@@ -127,7 +127,7 @@ struct VariantCard: View {
 
     /// The variant on a line, as Copy puts it, here and in its track's menu.
     static func summary(_ variant: Variant) -> String {
-        [variant.label, "\(variant.contig):\(variant.start + 1)", variant.id, variant.filter]
+        [variant.label, "\(variant.contig):\(variant.start + 1)", variant.name, variant.filter]
             .filter { !$0.isEmpty && $0 != "." }.joined(separator: " ")
     }
 }

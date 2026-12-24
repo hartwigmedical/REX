@@ -72,9 +72,14 @@ final class BrowserModel {
                 self.gatherStructuralVariants()
                 self.showWithoutBam(track.contigs, at: track.first.map { Locus(contig: $0.contig, start: $0.start, end: $0.end) })
                 self.refreshVariantsInView()
-                let noun = track.structuralVariants.isEmpty ? "variants" : "structural variants"
-                self.log.info("variants", "\(track.name), \(track.variantCount) \(noun)")
-                self.status = "\(track.name), \(Coordinates.grouped(track.variantCount)) \(noun)"
+                let holds = track.holds("structural variant")
+                self.log.info("variants", "\(track.name), \(holds)")
+                self.status = "\(track.name), \(holds)"
+                if let read = track.damagedAfter {
+                    self.diagnostics.record(.warning, what: "\(shown) is damaged part way, so the rest of it is missing",
+                                            detail: "Read before that: \(counted(read, "record")).",
+                                            remedy: "Copy or make the file again, then open it again.", reference: shown)
+                }
             case .failure(let error):
                 self.diagnostics.record(error, what: "Could not open \(shown)",
                                         remedy: "Check the file is a VCF or BCF and is readable.",

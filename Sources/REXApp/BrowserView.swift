@@ -743,7 +743,7 @@ struct BrowserView: View {
             VariantTrackRepresentable(locus: shownLocus,
                                       variants: model.variantTrack(id)?.variants(in: shownLocus) ?? [],
                                       onSelect: { model.selectVariant($0) },
-                                      selected: model.selectedVariant?.id,
+                                      selected: model.selectedVariant,
                                       onOpen: { model.openVariant($0) },
                                       onShowInPanel: { variant in
                                           model.selectVariant(variant)

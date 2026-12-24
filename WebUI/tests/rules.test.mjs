@@ -10,14 +10,14 @@ const rule = (fields) => ({ tag: '', condition: 'present', value: '', upperValue
 test('a rule saved with a tag and a sign shows as the expression the engine reads it as', () => {
   // The engine's own cases, ExpressionTests' aRuleSavedWithATagAndASignReadsAsItsExpression.
   assert.deepEqual([rule({ tag: 'NM' }), rule({ tag: 'NM', condition: 'absent' }), rule({ tag: 'NM', condition: 'atLeast', value: '3' }),
-    rule({ tag: 'RG', condition: 'notEquals', value: 'groupA' }), rule({ tag: 'AS', condition: 'between', value: '100', upperValue: '140' })].map(tagExpression),
-  ['NM', '!NM', 'NM >= 3', 'RG && RG != "groupA"', 'AS >= 100 && AS <= 140']);
-  assert.equal(tagExpression(rule({ tag: 'NM', condition: 'equals', value: '0' })), 'NM == 0');
-  assert.equal(tagExpression(rule({ tag: 'xy', condition: 'present' })), 'has(xy)', 'a name not written as a tag is asked for by has');
+    rule({ tag: 'RG', condition: 'notEquals', value: 'groupA' }), rule({ tag: 'AS', condition: 'between', value: '100', upperValue: '140' }),
+    rule({ tag: 'RG', condition: 'equals', value: '1' })].map(tagExpression),
+  ['[NM]', '![NM]', '[NM] >= 3', '[RG] != "groupA"', '[AS] >= 100 && [AS] <= 140', '[RG] == 1 || [RG] == "1"']);
+  assert.equal(tagExpression(rule({ tag: 'NM', condition: 'notEquals', value: '3' })), '[NM] != 3 && [NM] != "3"', 'a read group named 3 is told from a number too');
   assert.equal(tagExpression(rule({ tag: '' })), '', 'a rule with no tag picks nothing');
   assert.equal(whenOf(rule({ tag: 'NM', whenExpression: 'mapq < 30' })), 'mapq < 30', 'an expression beats the tag it hides');
   assert.equal(ruleSummary(rule({ whenExpression: ' NM > 3 ', colourExpression: 'orange' })), 'NM > 3 | orange');
-  assert.equal(ruleSummary(rule({ tag: 'NM', condition: 'lessThan', value: '2' })), 'NM < 2');
+  assert.equal(ruleSummary(rule({ tag: 'NM', condition: 'lessThan', value: '2' })), '[NM] < 2');
 });
 
 test('the engine says what is wrong with a rule, and the colour a written colour stands for', { skip }, async t => {

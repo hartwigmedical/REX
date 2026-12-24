@@ -10,17 +10,24 @@ export interface TagRule { id?: string; tag: string; condition: string; value: s
  */
 export function tagExpression(rule: TagRule): string {
   const tag = rule.tag?.trim(); if (!tag) return '';
-  const has = /^[A-Z][A-Z0-9]$/.test(tag) ? tag : `has(${tag})`, literal = (text: string) => text.trim() && Number.isFinite(Number(text)) ? text : `"${text}"`;
+  // As samtools writes a tag, [NM]: alone, true when the read has it.
+  const named = `[${tag}]`;
+  // The tag and sign went by how a value is written alone, and so took 1 for a number's and a text's, which an
+  // expression tells apart.
+  const written = (sign: string, either: string) => {
+    const text = `${named} ${sign} "${rule.value}"`;
+    return rule.value.trim() && Number.isFinite(Number(rule.value)) ? `${named} ${sign} ${rule.value} ${either} ${text}` : text;
+  };
   switch (rule.condition) {
-    case 'present': return has;
-    case 'absent': return '!' + has;
-    case 'equals': return `${tag} == ${literal(rule.value)}`;
-    case 'notEquals': return `${has} && ${tag} != ${literal(rule.value)}`;
-    case 'greaterThan': return `${tag} > ${rule.value}`;
-    case 'atLeast': return `${tag} >= ${rule.value}`;
-    case 'lessThan': return `${tag} < ${rule.value}`;
-    case 'atMost': return `${tag} <= ${rule.value}`;
-    case 'between': return `${tag} >= ${rule.value} && ${tag} <= ${rule.upperValue}`;
+    case 'present': return named;
+    case 'absent': return '!' + named;
+    case 'equals': return written('==', '||');
+    case 'notEquals': return written('!=', '&&');
+    case 'greaterThan': return `${named} > ${rule.value}`;
+    case 'atLeast': return `${named} >= ${rule.value}`;
+    case 'lessThan': return `${named} < ${rule.value}`;
+    case 'atMost': return `${named} <= ${rule.value}`;
+    case 'between': return `${named} >= ${rule.value} && ${named} <= ${rule.upperValue}`;
     default: return '';
   }
 }

@@ -48,9 +48,9 @@ struct SashimiCard: View {
 
     private func measure() async {
         let view = model.renderedLocus
-        let windows = model.sources.compactMap { source in source.window.map { (source.id, source.name, $0) } }
+        let windows = model.sources.compactMap { source in source.window.map { (source.id, model.shownName(of: source), $0) } }
         let columns = 360
-        plots = await Task.detached(priority: .userInitiated) {
+        let measured = await Task.detached(priority: .userInitiated) {
             windows.compactMap { id, name, window -> SashimiPlot? in
                 let junctions = window.junctions(over: view)
                 guard !junctions.isEmpty else { return nil }
@@ -58,6 +58,9 @@ struct SashimiCard: View {
                                    junctions: junctions)
             }
         }.value
+        // The view has moved on, and its own are being counted.
+        guard !Task.isCancelled else { return }
+        plots = measured
     }
 
     /// A plot's junctions with as many reads as asked for on the strand asked

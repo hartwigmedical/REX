@@ -455,6 +455,7 @@ final class BrowserModel {
     /// One per BAM open, in the order they are.
     private(set) var contigCoverage: [SourceCoverage] = []
     private(set) var coverageWorking = false
+    @PerceptionIgnored private var coverageSurveys = 0
 
     /// Runs `survey` on every BAM open at once, each on a reader of its own,
     /// and gives back what they found in the order the BAMs are.
@@ -484,6 +485,14 @@ final class BrowserModel {
         let atDepth: Double
     }
 
+    /// One BAM's exons of a transcript, or why they could not be measured.
+    struct MeasuredExons: Identifiable, Sendable {
+        /// The BAM's.
+        let id: UUID
+        var exons: [ExonDepth] = []
+        var problem: String?
+    }
+
     var coverageDepths: [Int] {
         get { Array(Set(preferences.coverageDepths.filter { $0 > 0 })).sorted() }
         set { preferences.coverageDepths = newValue }
@@ -499,30 +508,31 @@ final class BrowserModel {
         set { preferences.exonDepth = max(1, newValue) }
     }
 
-    func measureExons(of transcript: Transcript, on contig: String) async -> [(source: String, exons: [ExonDepth])] {
-        let bams = sources.map { (name: $0.name, key: readerKey(for: $0)) }
+    /// Stops when the task asking is cancelled, for another gene or filter.
+    func measureExons(of transcript: Transcript, on contig: String) async -> [MeasuredExons] {
+        let bams = sources.map { (id: $0.id, key: readerKey(for: $0)) }
         let filter = rules.filter
         let exons = transcript.exons.sorted { $0.rank < $1.rank }
         let atLeast = exonDepth
-        let task = Task.detached(priority: .utility) { () -> [(source: String, exons: [ExonDepth])] in
-            var measured: [(source: String, exons: [ExonDepth])] = []
-            for bam in bams {
-                let depths: [ExonDepth] = (try? ReaderPool.shared.withReader(bam.key) { reader -> [ExonDepth] in
-                    var out: [ExonDepth] = []
-                    for exon in exons {
-                        // Ensembl's exons run from 1, ends included.
-                        let depth = try CoverageSurvey.interval(reader: reader, contig: contig, start: exon.start - 1,
-                                                                end: exon.end, filter: filter, atLeast: atLeast)
-                        out.append(ExonDepth(rank: exon.rank, start: exon.start, end: exon.end,
-                                             mean: depth.meanDepth, atDepth: depth.fractionAtLeast))
-                    }
-                    return out
-                }) ?? []
-                measured.append((bam.name, depths))
+        let task = Task.detached(priority: .utility) { () -> [MeasuredExons] in
+            bams.map { bam in
+                do {
+                    return MeasuredExons(id: bam.id, exons: try ReaderPool.shared.withReader(bam.key) { reader in
+                        try exons.map { exon in
+                            try Task.checkCancellation()
+                            // Ensembl's exons run from 1, ends included.
+                            let depth = try CoverageSurvey.interval(reader: reader, contig: contig, start: exon.start - 1,
+                                                                    end: exon.end, filter: filter, atLeast: atLeast)
+                            return ExonDepth(rank: exon.rank, start: exon.start, end: exon.end,
+                                             mean: depth.meanDepth, atDepth: depth.fractionAtLeast)
+                        }
+                    })
+                } catch {
+                    return MeasuredExons(id: bam.id, problem: "\(error)")
+                }
             }
-            return measured
         }
-        return await task.value
+        return await withTaskCancellationHandler { await task.value } onCancel: { task.cancel() }
     }
 
     /// Whole genome read counts, which the index already holds. Cheap enough
@@ -531,6 +541,8 @@ final class BrowserModel {
     func surveyContigCoverage() {
         guard !sources.isEmpty else { return }
         coverageWorking = true
+        coverageSurveys += 1
+        let survey = coverageSurveys
         let job = activity.begin("Reading index coverage")
         let expected = sources.count
 
@@ -540,12 +552,15 @@ final class BrowserModel {
                                       unplaced: (try? CoverageSurvey.unplaced(reader: reader)) ?? 0)
             }
             self.activity.end(job)
+            // A later one, of the BAMs open by then, has started.
+            guard survey == self.coverageSurveys else { return }
             self.coverageWorking = false
             if found.count < expected {
                 self.diagnostics.record(.warning, what: "Could not read coverage",
                                         detail: "An index could not be read.")
             }
-            self.contigCoverage = found
+            // Less any BAM closed meanwhile.
+            self.contigCoverage = found.filter { self.source($0.id) != nil }
             self.log.info("coverage", "\(counted(found.count, "BAM")) from the index")
         }
     }

@@ -11,7 +11,12 @@ import CHTSlib
 public final class ReferenceSequence: @unchecked Sendable {
 
     private let index: OpaquePointer
+    /// What bases are read through, one read at a time: `index`, until a read
+    /// over the network fails, as with a token that has lapsed. Its file stays
+    /// in error from then on, so the next read opens it afresh.
+    private var opened: OpaquePointer?
     public let path: String
+    private let indexPath: String?
     /// Read over the network, from gs:// or a URL.
     public let isRemote: Bool
     /// Bases kept a chunk at a time: a remote reference's, or in a test a
@@ -43,26 +48,23 @@ public final class ReferenceSequence: @unchecked Sendable {
     init(path: String, indexPath: String?, chunked: Bool) throws {
         isRemote = BamReader.isRemote(path)
         self.chunked = chunked
-        let loaded: OpaquePointer?
-        if let indexPath {
-            loaded = fai_load3(path, indexPath, nil, 0)
-        } else if isRemote {
-            // Never indexed where it is: with no .fai, faidx would read the
-            // whole genome over the network to build one.
-            loaded = fai_load3(path, nil, nil, 0)
-        } else {
-            loaded = fai_load(path)
-        }
-        guard let loaded else {
+        self.indexPath = indexPath
+        // A remote one is never indexed where it is: with no .fai, faidx would
+        // read the whole genome over the network to build one.
+        guard let loaded = isRemote || indexPath != nil ? fai_load3(path, indexPath, nil, 0) : fai_load(path) else {
             // A signed URL's query is its signature, so only its name is said.
             let name = isRemote ? URL(string: path)?.lastPathComponent ?? "the reference" : path
             throw HtsError.openFailed("\(name) (no .fai alongside it?)")
         }
         index = loaded
+        opened = loaded
         self.path = path
     }
 
-    deinit { fai_destroy(index) }
+    deinit {
+        if let opened, opened != index { fai_destroy(opened) }
+        fai_destroy(index)
+    }
 
     public var contigs: [(name: String, length: Int)] {
         (0..<faidx_nseq(index)).compactMap { position in
@@ -143,8 +145,13 @@ public final class ReferenceSequence: @unchecked Sendable {
 
     private func fetch(_ contig: String, _ start: Int, _ end: Int) -> [UInt8]? {
         var fetched: Int32 = 0
-        guard let buffer = faidx_fetch_seq(index, contig, Int32(start), Int32(end - 1), &fetched),
-              fetched > 0 else {
+        if opened == nil { opened = fai_load3(path, indexPath, nil, 0) }
+        guard let from = opened else { return nil }
+        guard let buffer = faidx_fetch_seq(from, contig, Int32(start), Int32(end - 1), &fetched), fetched > 0 else {
+            if isRemote {
+                if from != index { fai_destroy(from) }
+                opened = nil
+            }
             return nil
         }
         defer { free(buffer) }

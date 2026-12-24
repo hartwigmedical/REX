@@ -290,7 +290,7 @@ struct REXApp: App {
                     // As a browser's: the reads read again, for when a view is stuck.
                     Button("Reload") { model.reloadFresh() }
                         .keyCommand("reload")
-                        .disabled(model.sources.isEmpty)
+                        .disabled(!model.showsTracks)
                     Divider()
                     Button("Zoom In") { model.zoomInPlace(by: 0.5) }
                         .keyCommand("zoomIn")

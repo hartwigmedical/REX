@@ -685,7 +685,7 @@ final class BrowserModel {
     /// for when the view is stuck, as on a fetch that never came back or a
     /// reader left in a bad way. What was read already is read again.
     func reloadFresh() {
-        guard !sources.isEmpty else { return }
+        guard showsTracks else { return }
         for source in sources { ReaderPool.shared.evict(path: source.path) }
         log.info("fetch", "reloaded by hand")
         reloadBoth()
@@ -3099,20 +3099,37 @@ final class BrowserModel {
     }
 
     /// Reads a remote reference's bases for a view off the main thread, then
-    /// gives them to each half still showing it. Read once: a view whose read
-    /// failed is left without bases rather than asked for again.
+    /// gives them to each half still showing it. A gs:// one's token can lapse
+    /// while the Mac sleeps, so a read that fails is tried once more with a
+    /// new one, as the reads' is. Failing again, the view is left without
+    /// bases, and says so, rather than asking on and on.
     private func readReferenceLater(_ view: Locus, contig: String) {
         guard let reference else { return }
+        unreadReference = nil
         Task {
-            await Task.detached(priority: .userInitiated) {
-                reference.prefetch(contig: contig, start: view.start, end: view.end)
-            }.value
-            guard reference === self.reference, reference.holds(contig: contig, start: view.start, end: view.end) else { return }
+            func read() async -> Bool {
+                await Task.detached(priority: .userInitiated) {
+                    reference.prefetch(contig: contig, start: view.start, end: view.end)
+                }.value
+                return reference.holds(contig: contig, start: view.start, end: view.end)
+            }
+            var held = await read()
+            if !held, CloudStorage.isCloud(reference.path),
+               (try? await CloudStorage.shared.renew(ifOlderThan: 0)) != nil { held = await read() }
+            guard reference === self.reference else { return }
+            guard held else {
+                self.unreadReference = view
+                self.log.warning("reference", "its bases for the view could not be read")
+                return
+            }
             let bases = reference.bases(contig: contig, start: view.start, end: view.end)
             if self.renderedLocus == view { self.referenceBases = bases }
             if self.compareRenderedLocus == view { self.compareReferenceBases = bases }
         }
     }
+
+    /// A view whose bases a remote reference could not be read for.
+    private(set) var unreadReference: Locus?
 
     /// Starts reading a remote reference's bases over the span a view's reads
     /// are fetched for, alongside them. A local reference's are read as the
@@ -3258,7 +3275,8 @@ final class BrowserModel {
         // A remote reference's bases on their way over the network.
         if reference.isRemote, view.length <= Self.baseSpanLimit, let contig = referenceContig(view.contig),
            !reference.holds(contig: contig, start: view.start, end: view.end) {
-            return "Reading the reference's bases"
+            return unreadReference == view ? "Could not read the reference's bases. Reload\(KeyCommand.hint("reload")) tries again"
+                                           : "Reading the reference's bases"
         }
         // The track's name says it is the reference.
         return "Zoom in to read bases"

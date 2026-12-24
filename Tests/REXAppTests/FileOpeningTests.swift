@@ -137,4 +137,34 @@ struct FileOpeningTests {
             #expect(try NameIndexReader(path: index).isCurrent(forBam: path))
         }
     }
+
+    /// Bases a remote reference could not be read for were said to be on their
+    /// way for good.
+    @Test func aReferenceThatCannotBeReadSaysSo() async throws {
+        try await withFolder { folder in
+            // Four contigs' worth of bases past what one request reads ahead.
+            let length = 3_000_000
+            let fasta = ">chr1\n" + String(repeating: "ACGT", count: length / 4) + "\n"
+            try fasta.write(to: folder.appendingPathComponent("g.fa"), atomically: true, encoding: .utf8)
+            try "chr1\t\(length)\t6\t\(length)\t\(length + 1)\n"
+                .write(to: folder.appendingPathComponent("g.fa.fai"), atomically: true, encoding: .utf8)
+            let server = try await RangeServer(folder: folder)
+            let model = BrowserModel(preferences: Preferences())
+            model.loadReference(path: server.url("g.fa"), remember: false)
+            try await waitUntil { model.showsTracks || model.referenceName == "g.fa" }
+            try await waitUntil { model.referenceBases != nil }
+            #expect(model.referenceBases != nil)
+
+            server.refuses = true
+            let view = Locus(contig: "chr1", start: 2_000_000, end: 2_000_100)
+            model.jump(to: view)
+            try await waitUntil { model.unreadReference != nil }
+            #expect(model.referenceNote(for: model.renderedLocus).hasPrefix("Could not read the reference's bases."))
+
+            server.refuses = false
+            model.reloadFresh()
+            try await waitUntil { model.referenceBases != nil }
+            #expect(model.referenceBases?.count == model.renderedLocus.length)
+        }
+    }
 }

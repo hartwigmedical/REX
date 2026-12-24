@@ -129,8 +129,8 @@ test('a slice takes several regions, each read with its mate', { skip }, async t
 test('realignment runs minimap2 over the reads picked and gives each piece a verdict', { skip: skip || !has('minimap2') }, async t => {
   const engine = engineFor(); t.after(() => engine.close());
   const data = await decoded(engine, { ...window, sourceID: 'r', contig: 'chr1', start: 2000, end: 2200 }), c = data.columns;
-  const picks = Array.from({ length: Math.min(20, c.start.length) }, (_, i) => [c.hash[i], c.start[i], c.flag[i]]);
-  const run = (await engine.request({ method: 'realign', path: fixture, contig: 'chr1', picks, tool: 'minimap2', references: [reference], sources: ['Full read'], minimumLength: 20,
+  const picks = Array.from({ length: Math.min(20, c.start.length) }, (_, i) => ['chr1', c.hash[i], c.start[i], c.flag[i], c.cigarHash[i]]);
+  const run = (await engine.request({ method: 'realign', bams: [{ path: fixture, picks }], tool: 'minimap2', references: [reference], sources: ['Full read'], minimumLength: 20,
     reporting: { allAlignments: false, xaHitLimit: 50, xaHitLimitLowScore: 200, maxSeedOccurrence: 500, minimumScore: 30, expandTags: true } })).result;
   assert.equal(run.failures.length, 0); assert.ok(run.outcomes.length > 0);
   assert.ok(run.outcomes.every(outcome => /^[0-9a-f]{16}$/.test(outcome.hash) && outcome.verdict));

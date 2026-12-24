@@ -69,6 +69,33 @@ test('a view’s reads are given to a batch whole, one record for each end of ea
   assert.equal((await ask({ method: 'view-picks', sourceID: 'picks', pane: 'main', hashes: [] })).total, 0);
 });
 
+test('a batch realigns the reads of every BAM open, a read two of them hold once, and says which end each is', { skip: skip || !has('minimap2') }, async t => {
+  const ask = engineFor(t), directory = await scratch(t), copy = path.join(directory, 'copy.bam');
+  copyFileSync(fixture, copy); copyFileSync(fixture + '.bai', copy + '.bai');
+  const sequence = execFileSync('samtools', ['faidx', reference, 'chr2:5001-5100'], { encoding: 'utf8' }).split('\n').slice(1).join('');
+  const third = await made(directory, 'third', [`ONLY_HERE\t0\tchr2\t5001\t60\t100M\t*\t0\t0\t${sequence}\t${quality}`]);
+  const run = bams => ask({ method: 'realign', bams, tool: 'minimap2', references: [reference], sources: ['Full read'], minimumLength: 20, reporting: { minimumScore: 30 } });
+  const ends = reply => new Set(reply.outcomes.map(outcome => `${outcome.name} ${outcome.mate}`));
+  await drawn(ask, { path: fixture, contig: 'chr1', start: 3000, end: 3200 });
+  const { picks } = await ask({ method: 'view-picks', sourceID: 'picks', pane: 'main', contig: 'chr1', start: 3000, end: 3200 });
+  const one = await run([{ path: fixture, picks }]);
+  assert.equal(one.reads, picks.length); assert.deepEqual([...new Set(one.outcomes.map(outcome => outcome.mate))].sort(), ['R1', 'R2']);
+  await drawn(ask, { path: third, sourceID: 'third', contig: 'chr2', start: 4900, end: 5200 });
+  const { picks: others } = await ask({ method: 'view-picks', sourceID: 'third', pane: 'main', contig: 'chr2', start: 4900, end: 5200 });
+  const all = await run([{ path: fixture, picks }, { path: copy, picks }, { path: third, picks: others }]);
+  assert.equal(all.reads, picks.length + 1, 'the copy’s are the first’s'); assert.equal(ends(all).size, ends(one).size + 1);
+  assert.ok(all.outcomes.some(outcome => outcome.name === 'ONLY_HERE' && outcome.contig === 'chr2'));
+  // Picked with its mates, a read is asked for by its name at each place, and each end goes.
+  const [, hash, position] = picks.find(pick => pick[3] & 0x40 && picks.some(other => other[1] === pick[1] && other[3] & 0x80));
+  const [, , mate] = picks.find(pick => pick[1] === hash && pick[3] & 0x80);
+  const named = await run([{ path: fixture, picks: [['chr1', hash, position], ['chr1', hash, mate]] }]);
+  assert.deepEqual([...new Set(named.outcomes.map(outcome => outcome.mate))].sort(), ['R1', 'R2']);
+  // No more than 2,000 a batch, over all its BAMs.
+  const many = await run([{ path: fixture, picks: Array(1990).fill(picks[0]) }, { path: third, picks: Array(20).fill(others[0]) }, { path: copy, picks: [picks[1]] }]);
+  assert.deepEqual([...new Set(many.outcomes.map(outcome => outcome.name))].length, 2, 'the third’s first ten, and none of the last’s');
+  await assert.rejects(run([]), /No reads to realign/);
+});
+
 test('a read a BAM holds with no place is found there by its name', { skip }, async t => {
   const ask = engineFor(t), bam = await made(await scratch(t), 'unplaced', [`placed\t0\tchr1\t1501\t60\t100M\t*\t0\t0\t${bases}\t${quality}`, `lost\t77\t*\t0\t0\t*\t*\t0\t0\t${bases}\t${quality}`]);
   const unaligned = name => ask({ method: 'unaligned', path: bam, name });

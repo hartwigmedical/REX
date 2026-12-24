@@ -47,10 +47,15 @@ enum WebHosting {
         let method = request["method"] as? String ?? ""
         if let what = refused[method] { throw Refusal(description: "A shared REX server does not \(what)") }
         for key in serverKeys { request[key] = nil }
-        for key in readKeys { if let path = request[key] as? String, !path.isEmpty { try allow(path) } }
+        for path in readPaths(of: request) { try allow(path) }
         for key in readLists { for path in request[key] as? [String] ?? [] { try allow(path) } }
         // An export or slice is written to the session's folder, under the name asked for, to be downloaded from there.
         if let output = request["output"] as? String { request["output"] = try exportPath(output) }
+    }
+
+    /// The files and addresses a request reads, those of each BAM of a batch too.
+    static func readPaths(of request: [String: Any]) -> [String] {
+        ([request] + (request["bams"] as? [[String: Any]] ?? [])).flatMap { part in readKeys.compactMap { part[$0] as? String } }.filter { !$0.isEmpty }
     }
 
     /// Whether a session may read a path or address.

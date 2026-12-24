@@ -2613,54 +2613,68 @@ function realignPanel(): PanelParts {
         infoMark('Each ticked piece of every read goes as a query of its own. The full read and both clips make three per read, which is often what you want: the clips say where the read wanted to go, the full read where it settled. A short clip aligns anywhere and tells you nothing, and identical sequences are aligned once.'))
       + card('Run', `<label class="picker"><span>Reads</span><select data-setting="batchScope"><option value="view"${s.batchScope === 'view' ? ' selected' : ''}>Everything in view</option><option value="selection"${s.batchScope === 'selection' ? ' selected' : ''}>Command clicked reads</option></select></label>`
         + `<div class="line start"><button class="small" data-action="run-realign"${result.running || blocker ? ' disabled' : ''}>${icon('play')} Realign</button>${result.running ? '<span class="spinner"></span>' : blocker ? `<span class="dim small">${escape(blocker)}</span>` : ''}</div>`
-        + (result.status ? `<p class="dim small">${escape(result.status)}</p>` : ''))
+        + (result.status ? `<p id="realign-status" class="dim small">${escape(result.status)}</p>` : ''))
       + (result.outcomes.length ? card('Verdicts', `<label class="check"><input type="checkbox" data-setting="onlyInteresting"${s.onlyInteresting ? ' checked' : ''}>Show only interesting reads</label><p class="dim small">Colour by is set to Realignment verdict, so the pileup shows this.</p>`
           + tallies.map(([verdict, count]) => `<div class="verdict-row" title="${escape(verdictMeaning[verdict])}"><span class="dot" style="background:${palette.verdicts[verdict]}"></span>${escape(verdict)}<span class="spacer"></span><code>${grouped(count)}</code></div>`).join(''),
           infoMark('Where each piece\'s best hit landed, against where its read sits now: nearby within 1 kb, far within 1 Mb, very far beyond, or on another contig. MAPQ 0 is checked first, as ambiguous.'))
         + card('Results', reads.slice(0, 60).map(read => `<div class="result-read"><span class="dot" style="background:${palette.verdicts[read.verdict]}"></span><code data-sensitive>${escape(read.name)}</code>${copyMark('Copy name', () => read.name)}</div>`
-          + read.outcomes.slice(0, 6).map(outcome => `<button class="result-hit" data-hit="${escape(JSON.stringify({ contig: outcome.contig, position: outcome.position, name: outcome.name, piece: outcome.piece }))}"><small class="mono">${escape(outcome.piece)}</small><span>${escape(outcome.contig)}:${grouped(outcome.position)}</span><small>MQ ${outcome.mapq}</small><small class="dim">${escape(outcome.reference)}</small></button>`).join('')).join('')
+          + read.outcomes.slice(0, 6).map(outcome => `<button class="result-hit" data-hit="${escape(JSON.stringify({ contig: outcome.contig, position: outcome.position }))}"><small class="mono">${escape([outcome.mate, outcome.piece].filter(Boolean).join(' '))}</small><span>${escape(outcome.contig)}:${shown(outcome.position - 1)}</span><small>MQ ${outcome.mapq}</small><small class="dim">${escape(outcome.reference)}</small></button>`).join('')
+          + (read.outcomes.length > 6 ? `<p class="dim small">${grouped(read.outcomes.length - 6)} more. Copy for the rest.</p>` : '')).join('')
           + (reads.length > 60 ? `<p class="dim small">Showing 60 of ${grouped(reads.length)}. Copy for the rest.</p>` : '')) : '') };
 }
-const realignTable = () => ['read\tpiece\treference\tcontig\tposition\tmapq\tcigar\tnm\tmatched\tquery\tverdict', ...state.realign.outcomes.map(outcome =>
-  [outcome.name, outcome.piece, outcome.reference, outcome.contig, outcome.position, outcome.mapq, outcome.cigar, outcome.nm ?? '', outcome.matched, outcome.query, outcome.verdict].join('\t'))].join('\n');
+const realignTable = () => ['read\tmate\tpiece\treference\tcontig\tposition\tmapq\tcigar\tnm\tmatched\tquery\tverdict', ...state.realign.outcomes.map(outcome =>
+  [outcome.name, outcome.mate, outcome.piece, outcome.reference, outcome.contig, outcome.position, outcome.mapq, outcome.cigar, outcome.nm ?? '', outcome.matched, outcome.query, outcome.verdict].join('\t'))].join('\n');
 async function refreshReferences() {
   const s = state.settings;
   state.realign.references = (await rpc<RealignReference[]>('realign-references', { tool: realignTool(), references: s.realignReferences })).result;
   if (state.panel === 'realign') renderPanel();
 }
-/** The reads the batch covers, picked from the view as the desktop picks them: one a name unless picked one by one, no more than 2,000. */
-function realignPicks(): { source: Source; contig: string; picks: [string, number, number][] } | null {
-  const view = [...trackViews.values()].find(candidate => candidate.pane === 'main' && candidate.data && !candidate.source.demo);
-  if (!view?.data) return null;
-  const c = view.data.columns, shownView = state.locus, selecting = state.settings.batchScope === 'selection', grabs = state.settings.selectionGrabsMates;
-  const keys = new Set([...state.selected.keys()]), picks: [string, number, number][] = [], seen = new Set<string>();
-  for (let i = 0; i < c.start.length && picks.length < 2000; i++) {
-    const key = selectionKey({ source: view.source, hash: c.hash[i], flag: c.flag[i], position: c.start[i] });
-    if (selecting ? !keys.has(key) : c.end[i] <= shownView.start || c.start[i] >= shownView.end) continue;
-    const pick = selecting && !grabs ? `${c.hash[i]}:${c.flag[i]}:${c.start[i]}` : c.hash[i];
-    if (seen.has(pick)) continue;
-    seen.add(pick); picks.push([c.hash[i], c.start[i], c.flag[i]]);
+/** The most reads a batch sends: each is read again by its place, which on a remote BAM is a round trip. */
+const BATCH_LIMIT = 2000;
+/**
+ * The reads the batch covers in every BAM, as the desktop picks them, the first 2,000 of `total`: each end of each read
+ * in view, or those command clicked, wherever they were, one picked with its mates at its mate's place too.
+ */
+async function realignPicks(): Promise<{ bams: (ReturnType<typeof sourceInput> & { picks: unknown[] })[]; sent: number; total: number }> {
+  const selecting = state.settings.batchScope === 'selection', grabs = state.settings.selectionGrabsMates;
+  const bams: (ReturnType<typeof sourceInput> & { picks: unknown[] })[] = [];
+  let sent = 0, total = 0;
+  if (selecting) { if (grabs) await loadSelectedNames(); }
+  else if ([...trackViews.values()].some(view => view.pane === 'main' && view.pending)) throw new Error('The view is still loading. Realign once its reads show');
+  for (const source of bamSources()) {
+    const reads = [...state.selected.values()].filter(read => read.source.id === source.id);
+    const inView = selecting || state.locus.end - state.locus.start > READ_SPAN_LIMIT ? null
+      : (await rpc<{ total: number; picks: ViewPick[] } | null>('view-picks', { sourceID: source.id, pane: 'main', ...state.locus })).result;
+    const picks: unknown[] = !selecting ? inView?.picks ?? [] : grabs ? reads.flatMap(read => placesPicked(read).map(([contig, position]) => [contig, read.hash, position]))
+      : reads.map(read => [read.contig, read.hash, read.position, read.flag, read.cigarHash ?? 0]);
+    const taken = picks.slice(0, BATCH_LIMIT - sent);
+    total += inView?.total ?? picks.length; sent += taken.length;
+    if (taken.length) bams.push({ ...sourceInput(source), picks: taken });
   }
-  return { source: view.source, contig: view.data.locus.contig, picks };
+  return { bams, sent, total };
 }
 async function runRealign() {
-  const s = state.settings, batch = realignPicks(), result = state.realign;
-  if (!batch?.picks.length) { result.status = s.batchScope === 'selection' ? 'Nothing selected. Command click some reads first.' : 'No reads in view.'; renderPanel(); return; }
-  const started = performance.now();
-  result.running = true; result.status = `Reading ${counted(batch.picks.length, 'read')}`; renderPanel();
-  const ticker = setInterval(() => { if (state.realign.running) { const element = document.querySelector('#panel .card p.dim.small:last-child'); result.status = `Realigning ${counted(batch.picks.length, 'read')}, ${Math.round((performance.now() - started) / 1000)} s`; if (state.panel === 'realign' && element) element.textContent = result.status; } }, 1000);
+  const s = state.settings, result = state.realign;
+  if (result.running) return;
+  result.running = true; result.status = 'Finding the reads'; renderPanel();
+  const started = performance.now(); let said = '', ticker: ReturnType<typeof setInterval> | undefined;
   try {
+    const batch = await realignPicks();
+    if (!batch.total) { result.status = s.batchScope === 'selection' ? 'Nothing selected. Command click some reads first.' : 'No reads in view.'; return; }
+    const cut = batch.sent < batch.total ? `the first ${grouped(batch.sent)} of ${counted(batch.total, 'read')}` : '';
+    said = result.status = `Realigning ${cut || counted(batch.total, 'read')}`; renderPanel();
+    ticker = setInterval(() => { result.status = `${said}, ${Math.round((performance.now() - started) / 1000)} s`; const line = document.getElementById('realign-status'); if (state.panel === 'realign' && line) line.textContent = result.status; }, 1000);
     const references = result.references.filter(reference => s.realignEnabled.includes(reference.path) && !reference.problem).map(reference => reference.path);
-    const { result: run } = await rpc<{ reads: number; queries: number; outcomes: RealignOutcome[]; failures: string[] }>('realign', { ...sourceInput(batch.source), contig: batch.contig, picks: batch.picks,
+    const { result: run } = await rpc<{ reads: number; queries: number; outcomes: RealignOutcome[]; failures: string[] }>('realign', { bams: batch.bams,
       tool: realignTool(), references, sources: s.realignSources, minimumLength: s.realignMinimum, arguments: extraArguments(), reporting: s.reporting });
-    if (!run.queries) { result.status = `None of those ${run.reads} reads has a piece longer than ${s.realignMinimum} bp.`; return; }
+    if (!run.queries) { result.status = run.reads ? `None of those ${counted(run.reads, 'read')} has a piece of ${s.realignMinimum} bp or more.` : 'None of those reads was found again.'; return; }
     // A read's verdict is the most interesting any of its pieces gave, since one clip landing elsewhere is the finding.
     const verdicts: Record<string, string> = {};
     for (const outcome of run.outcomes) if (!verdicts[outcome.hash] || verdictOrder.indexOf(outcome.verdict) > verdictOrder.indexOf(verdicts[outcome.hash])) verdicts[outcome.hash] = outcome.verdict;
     result.outcomes = run.outcomes; result.verdicts = verdicts;
     const interesting = Object.values(verdicts).filter(verdict => verdict !== 'Nearby').length;
-    result.status = `${counted(run.outcomes.length, 'alignment')} over ${counted(Object.keys(verdicts).length, 'read')}, ${grouped(interesting)} worth a look`;
-    for (const failure of run.failures) log('warning', 'library', failure);
+    result.status = `${counted(run.outcomes.length, 'alignment')} over ${counted(Object.keys(verdicts).length, 'read')}, ${grouped(interesting)} worth a look${cut ? `. Only ${cut} went` : ''}`;
+    for (const failure of run.failures) log('warning', 'library', 'A reference gave no alignments', failure);
     log('info', 'library', `${counted(run.outcomes.length, 'alignment')} over ${counted(references.length, 'reference')} in ${Math.round((performance.now() - started) / 1000)} s`);
     colourBy('Realignment verdict'); saveSettings(); scheduleDraw(true);
   } catch (error) { result.status = error.message; throw error; }

@@ -97,7 +97,7 @@ export interface FeatureLayout { contig: number; start: number; end: number | nu
 /** A track below the reads: a VCF's variants, or a table laid out on the genome. */
 export interface TrackSpec { path: string; kind?: 'variants' | 'features'; layout?: FeatureLayout; name?: string; labelHeading?: string; count?: number; columns?: string[] }
 /** One realigned piece, as the engine's batch reports it. */
-export interface RealignOutcome { hash: string; name: string; piece: string; reference: string; contig: string; position: number; mapq: number; cigar: string; nm: number | null; matched: number; query: number; reverse: boolean; verdict: string }
+export interface RealignOutcome { hash: string; name: string; mate: string; piece: string; reference: string; contig: string; position: number; mapq: number; cigar: string; nm: number | null; matched: number; query: number; reverse: boolean; verdict: string }
 /** A reference the Realign panel lists, with what keeps the chosen aligner from it. */
 export interface RealignReference { path: string; label: string; added: boolean; problem: string | null; canBuild: boolean; direct: boolean }
 export interface AppState {

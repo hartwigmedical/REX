@@ -91,11 +91,9 @@ final class WebEngine {
                     progress.step("Listing the folder for a FASTA with its .fai")
                     request["reference"] = try await Self.fasta(inFolder: asked)
                 }
-                for key in ["path", "index", "reference", "referenceIndex"] {
-                    if let path = request[key] as? String, CloudStorage.isCloud(path) {
-                        progress.step(token)
-                        _ = try await CloudStorage.shared.authorise(path)
-                    }
+                for path in WebHosting.readPaths(of: request) where CloudStorage.isCloud(path) {
+                    progress.step(token)
+                    _ = try await CloudStorage.shared.authorise(path)
                 }
                 let payload: Data, type: String
                 let reply: Reply
@@ -187,7 +185,7 @@ final class WebEngine {
 
     /// Whether a request reads a gs:// path whose bucket is requester pays with no project to bill.
     private static func isUnbilled(_ request: [String: Any]) -> Bool {
-        ["path", "index"].contains { (request[$0] as? String).map { RequesterPays.isUnbilled($0) } ?? false }
+        WebHosting.readPaths(of: request).contains { RequesterPays.isUnbilled($0) }
     }
 
     /// The request under way, and the requests the server has asked to stop, which may come before the loop takes up the
@@ -1465,25 +1463,37 @@ final class WebEngine {
         }] as [String: Any]
     }
 
-    /// The Realign panel's batch: the reads the page picked, from the view or those command clicked, each piece asked
-    /// for sent as a query of its own against every ticked reference, and a verdict for where each landed. Run by the
-    /// background engine, so the view keeps moving while an aligner works.
+    /// The Realign panel's batch: the reads the page picked of each BAM, `bams`, each pick a contig and a record as
+    /// recordKey takes one, or with no flag every end its name has there; each piece asked for sent as a query of its own
+    /// against every ticked reference, and a verdict for where each landed. A read two BAMs hold in one place goes once.
+    /// Run by the background engine, so the view keeps moving while an aligner works.
     private func realign(_ input: [String: Any]) throws -> [String: Any] {
-        let tool = try selectedTool(input), contig = try required(input, "contig")
+        let tool = try selectedTool(input)
         var library = ReferenceLibrary()
         library.targets = (input["references"] as? [String] ?? []).map { RealignmentTarget(path: NSString(string: $0).expandingTildeInPath, tool: tool) }
         library.sources = (input["sources"] as? [String] ?? []).compactMap(Realigner.SequenceSource.init(rawValue:))
         library.minimumLength = max(1, number(input, "minimumLength", 20))
         guard library.isRunnable(for: tool) else { throw Problem("Register at least one ready reference and one piece to send.") }
-        let picks = (input["picks"] as? [[Any]] ?? []).prefix(2_000).compactMap { pick -> (position: Int, hash: UInt64, flag: UInt16)? in
-            guard pick.count == 3, let hash = (pick[0] as? String).flatMap({ UInt64($0, radix: 16) }),
-                  let position = (pick[1] as? NSNumber)?.intValue, let flag = (pick[2] as? NSNumber)?.intValue else { return nil }
-            return (position, hash, UInt16(truncatingIfNeeded: flag))
-        }
-        guard !picks.isEmpty else { throw Problem("No reads to realign.") }
-        let reads = try withReader(input) { reader in
-            picks.compactMap { try? reader.detail(contig: contig, position: $0.position, nameHash: $0.hash, flag: $0.flag) }
-        }
+        let bams = (input["bams"] as? [[String: Any]] ?? []).filter { !($0["picks"] as? [Any] ?? []).isEmpty }
+        guard !bams.isEmpty else { throw Problem("No reads to realign.") }
+        var sent = Set<[String]>(), left = Self.batchLimit
+        let reads = try bams.flatMap { bam in
+            let picks = (bam["picks"] as? [[Any]] ?? []).prefix(left)
+            left -= picks.count
+            return try withReader(bam) { reader -> [ReadDetail] in
+                var single: [ReadDetail] = [], named: [ReadDetail] = []
+                for pick in picks {
+                    guard let contig = pick.first as? String else { continue }
+                    if let record = Self.recordKey(Array(pick.dropFirst())) {
+                        if let read = try reader.detail(contig: contig, record: record) { single.append(read) }
+                    } else if pick.count == 3, let hash = (pick[1] as? String).flatMap({ UInt64($0, radix: 16) }),
+                              let position = (pick[2] as? NSNumber)?.intValue {
+                        named += try reader.details(contig: contig, position: position, nameHash: hash)
+                    }
+                }
+                return single + BatchRealigner.oneForEachEnd(named) { (NameHash.of($0.name), $0.flag) }
+            }
+        }.filter { sent.insert([$0.name, $0.pairEnd, $0.contig, "\($0.position)", $0.cigar]).inserted }
         let queries = BatchRealigner.queries(for: reads, library: library)
         guard !queries.isEmpty else { return ["reads": reads.count, "queries": 0, "outcomes": [Any](), "failures": [String]()] }
         let reporting = (input["reporting"] as? [String: Any]).flatMap {
@@ -1493,7 +1503,7 @@ final class WebEngine {
                                          extraArguments: input["arguments"] as? String ?? "", reporting: reporting) { _ in }
         return ["reads": reads.count, "queries": queries.count, "failures": run.failures.map { "\($0.reference): \($0.reason)" },
                 "outcomes": run.outcomes.map { outcome -> [String: Any] in
-                    ["hash": Self.hex(outcome.nameHash), "name": outcome.readName, "piece": outcome.source.short, "reference": outcome.targetLabel,
+                    ["hash": Self.hex(outcome.nameHash), "name": outcome.readName, "mate": outcome.mate, "piece": outcome.source.short, "reference": outcome.targetLabel,
                      "contig": outcome.contig, "position": outcome.position, "mapq": outcome.mappingQuality, "cigar": outcome.cigar,
                      "nm": outcome.editDistance as Any? ?? NSNull(), "matched": outcome.matchedBases, "query": outcome.queryLength,
                      "reverse": outcome.isReverse, "verdict": outcome.verdict.rawValue]

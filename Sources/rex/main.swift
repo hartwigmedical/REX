@@ -51,9 +51,10 @@ rex, the Read EXaminer command line harness
   rex locus <text> [more...]
         Parse locus strings against a fixed contig list and print the result.
 
-  rex aligners
-        List the aligners installed and which references each can use, with
-        the reason for any it cannot.
+  rex aligners [folder...]
+        List the aligners installed and which references in those folders each
+        can use, with the reason for any it cannot. With no folder given, the
+        one $REX_REFERENCE is in.
 
   rex selftest <bam>
         Framework-free invariant checks. XCTest and swift-testing both ship
@@ -394,12 +395,14 @@ do {
     case "aligners":
         print("installed  " + (Realigner.availableTools.map(\.rawValue).joined(separator: ", ")))
         print("")
-        let searchRoots = [
-            "~/Documents/hartwig/data/rna/ref_genome/38",
-            "~/Documents/hartwig/data/rna/ref_genome/37",
-            "~/Documents/hartwig/pipeline-resources/reference_genome/38",
-            "~/Documents/hartwig/pipeline-resources/reference_genome_rna/38",
-        ].map { NSString(string: $0).expandingTildeInPath }
+        var searchRoots = arguments.dropFirst().map { NSString(string: $0).expandingTildeInPath }
+        if searchRoots.isEmpty, let chosen = ProcessInfo.processInfo.environment["REX_REFERENCE"], !chosen.isEmpty {
+            searchRoots = [(NSString(string: chosen).expandingTildeInPath as NSString).deletingLastPathComponent]
+        }
+        guard !searchRoots.isEmpty else {
+            print("Give the folders your references are in to see which of them each can use.")
+            break
+        }
 
         for tool in Realigner.Tool.allCases {
             let installed = Realigner.resolveExecutable(tool.executableName) != nil

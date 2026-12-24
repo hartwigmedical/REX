@@ -123,10 +123,11 @@ public enum Realigner {
         }
 
         /// NM counts mismatched, inserted and deleted bases together, so the
-        /// gap bases come back out to leave substitutions alone.
+        /// last two come back out to leave substitutions alone. The bases an
+        /// intron skips are not in it.
         public var mismatchCount: Int {
             guard let editDistance else { return 0 }
-            return max(0, editDistance - queryGapBases - targetGapBases)
+            return max(0, editDistance - runs.filter { "ID".contains($0.operation) }.reduce(0) { $0 + $1.length })
         }
 
         /// Aligned bases that actually agree with the reference.

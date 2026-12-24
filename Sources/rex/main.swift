@@ -458,19 +458,26 @@ func runSelfTest(bamPath: String) throws {
     print("rex selftest, \(URL(fileURLWithPath: bamPath).lastPathComponent)")
 
     check("index record is 16 bytes", MemoryLayout<NameIndexRecord>.stride == 16)
-    check("hash is stable", NameHash.of("READ00000001") == NameHash.of("READ00000001"))
+    check("hash is stable", NameHash.of("READ00000001") == 0x6b6b_fea6_91cf_3032)
     check("hash separates names", NameHash.of("READ00000001") != NameHash.of("READ00000002"))
     check("empty name hashes to FNV offset basis", NameHash.of("") == 0xcbf2_9ce4_8422_2325)
 
     let bam = try BamReader(path: bamPath)
-    let total = try bam.countRecords()
+    // Counted for each contig on the way, to hold the region query to.
+    var placed: [Int32: Int] = [:]
+    let total = try bam.forEachRecord { record in
+        placed[record.tid, default: 0] += 1
+        return true
+    }
     check("whole-file scan returns records", total > 0, "\(total) records")
 
-    guard let contig = bam.referenceNames.first else {
-        print("no references in header"); exit(1)
+    guard let first = placed.keys.filter({ $0 >= 0 }).min(), let held = placed[first],
+          let contig = bam.referenceName(first) else {
+        print("no record is placed on a contig"); exit(1)
     }
     let regionCount = try bam.countRecords(region: contig)
-    check("region query works", regionCount >= 0, "\(contig) -> \(regionCount)")
+    check("region query returns every record on its contig", regionCount == held,
+          "\(contig) -> \(regionCount) of \(held)")
 
     var sampleName: String? = nil
     _ = try bam.forEachRecord { record in

@@ -139,6 +139,140 @@ private let expressions = [
     }
 }
 
+/// REX's own words and its older ones, those samtools can say another way.
+private let rexExpressions = [
+    "insert > 200", "insert <= 200 and proper", "clip > 0 or has(SA)", "has(mapq)", "length == 50", "span > 60",
+    "elsewhere", "!elsewhere", "elsewhere == 1", "reverse == 1", "not reverse and paired", "duplicate || secondary && first",
+    "supplementary or secondary or duplicate", "contig = 'chr2'", "NM > 2 and !XS", "NM", "tag(\"UT\") == 'DUAL'",
+    "abs(tlen) <= 200", "abs([NM] - 3) > 1", "abs([XX]) == 0", "true && mapq > 20", "(mapq > 20) == true",
+    "1 - 2 - 3 == -4", "1 - (2 - 3) == 2", "2 * (3 + 4) == 14", "-(1 + 2) == -3", "!(!flag.dup)", "- -mapq == mapq",
+    "10 % 4 * 2 == 4", "(5 & 3) == 1 && (flag.dup || (mapq > 20 && flag.paired))", "qname == \"a\\\\b\\\"c\"",
+]
+
+/// An expression in samtools' own words, given to htslib, picks what it does
+/// in REX, and one with a word samtools has nothing for says which.
+@Test func anExpressionIsPutInSamtoolsWords() throws {
+    try withBam(records, contigs: ["chr1", "chr2"], header: ["@RG\tID:a\tLB:libA", "@RG\tID:b\tLB:libB"]) { bam in
+        let reader = try BamReader(path: bam, engine: .htslib)
+        var disagreements: [String] = []
+        for expression in expressions + rexExpressions {
+            var filter = ReadRules.Filter()
+            filter.onlyExpression = expression
+            let checks = try #require(RecordChecks(filter, header: reader.expressionHeader))
+            let words = try Expression.compile(expression).inSamtoolsWords()
+            let samtools = try #require(hts_filter_init(words))
+            defer { hts_filter_free(samtools) }
+            try reader.forEachRecord { record in
+                let theirs = sam_passes_filter(reader.headerPointer, record, samtools)
+                if theirs < 0 || (theirs > 0) != checks.passes(record) {
+                    disagreements.append("\(expression), as \(words), on \(record.queryName) \(record.flag): "
+                                         + "samtools \(theirs), REX \(checks.passes(record))")
+                }
+                return true
+            }
+        }
+        #expect(disagreements.isEmpty, "\(disagreements.joined(separator: "\n"))")
+    }
+    #expect(try Expression.compile("[NM] > 3 && mapq >= 20 && !flag.dup").inSamtoolsWords() == "[NM] > 3 && mapq >= 20 && !flag.dup")
+    for word in ["mismatches", "indels", "leftclip", "rightclip", "introns", "intron"] {
+        #expect(throws: Expression.Failure("samtools has no word for \(word)")) {
+            try Expression.compile("mapq > 3 && \(word) > 0").inSamtoolsWords()
+        }
+    }
+    #expect(throws: Expression.Failure.self) { try Expression.compile("min(mapq, 30) > 20").inSamtoolsWords() }
+}
+
+private func filter(_ set: (inout ReadRules.Filter) -> Void) -> ReadRules.Filter {
+    var made = ReadRules.Filter()
+    set(&made)
+    return made
+}
+
+/// Every setting Filter has, and a few together.
+private let filters: [(String, ReadRules.Filter)] = [
+    ("as REX starts", filter { _ in }),
+    ("duplicates shown", filter { $0.hideDuplicates = false }),
+    ("MAPQ 30", filter { $0.minimumMappingQuality = 30 }),
+    ("no secondary", filter { $0.hideSecondary = true }),
+    ("no supplementary", filter { $0.hideSupplementary = true }),
+    ("soft clipped", filter { $0.requireSoftClip = true }),
+    ("insert at least 210", filter { $0.minimumInsertSize = 210; $0.hideDuplicates = false }),
+    ("insert at most 210", filter { $0.maximumInsertSize = 210 }),
+    ("30 bases or more", filter { $0.minimumReadLength = 30 }),
+    ("49 bases or fewer", filter { $0.maximumReadLength = 49 }),
+    ("motif", filter { $0.motif = "CCCA" }),
+    ("motif at the start", filter { $0.motif = "CCNR"; $0.motifPlace = .start }),
+    ("motif at the end", filter { $0.motif = "rtnn"; $0.motifPlace = .end }),
+    ("motif both strands read alike", filter { $0.motif = "ACGT" }),
+    ("a motif that is none", filter { $0.motif = "XX" }),
+    ("expression", filter { $0.onlyExpression = "[NM] > 0 || flag.reverse" }),
+    ("older expression", filter { $0.onlyExpression = "clip > 0 or elsewhere" }),
+    ("an expression that is none", filter { $0.onlyExpression = "mapg > 3" }),
+    ("all at once", filter {
+        $0.minimumMappingQuality = 1
+        $0.set(.only, for: .mateElsewhere)
+        $0.set(.only, for: .clipped)
+        $0.set(.hide, for: .split)
+        $0.maximumReadLength = 60
+        $0.motif = "GT"
+        $0.onlyExpression = "[SA] =~ \"chr2\" || mapq > 20"
+    }),
+] + ReadRules.Filter.Kind.allCases.flatMap { kind in
+    [ReadRules.Filter.Choice.hide, .only].map { choice in ("\(kind) \(choice)", filter { $0.set(choice, for: kind) }) }
+}
+
+/// The records a samtools view line keeps: its -q, -F and -e asked of each by
+/// htslib itself.
+private func kept(by line: String, reader: BamReader, region: String) throws -> [String] {
+    func value(_ option: String) -> String? {
+        guard let from = line.range(of: " \(option) ")?.upperBound else { return nil }
+        return line[from] == "'" ? String(line[line.index(after: from)...].prefix { $0 != "'" })
+            : String(line[from...].prefix { $0 != " " })
+    }
+    let quality = value("-q").flatMap(Int.init) ?? 0
+    let excluded = value("-F").flatMap { UInt16($0.dropFirst(2), radix: 16) } ?? 0
+    let filter = try value("-e").map { try #require(hts_filter_init($0)) }
+    defer { filter.map(hts_filter_free) }
+    var kept: [String] = []
+    try reader.forEachRecord(region: region) { record in
+        if record.mappingQuality >= quality, record.flag & excluded == 0,
+           filter.map({ sam_passes_filter(reader.headerPointer, record, $0) }) ?? 1 == 1 {
+            kept.append("\(record.position) \(record.flag)")
+        }
+        return true
+    }
+    return kept.sorted()
+}
+
+/// Whatever Filter hides, everything in view is exported as the view shows
+/// it, and the samtools line shown beside it writes the same reads.
+@Test func theViewItsExportAndTheSamtoolsLineHoldTheSameReads() throws {
+    try withBam(records, contigs: ["chr1", "chr2"], header: ["@RG\tID:a\tLB:libA", "@RG\tID:b\tLB:libB"]) { bam in
+        let view = Locus(contig: "chr1", start: 0, end: 1_000)
+        let reader = try BamReader(path: bam)
+        for (label, filter) in filters {
+            for unmapped in [false, true] {
+                var rules = ReadRules()
+                rules.filter = filter
+                let window = try AlignmentWindow.fetch(reader: reader, locus: view, rules: rules, includeUnmapped: unmapped,
+                                                       cacheWindow: false)
+                let shown = (0..<window.count).map { "\(window.start[$0]) \(window.flag[$0])" }.sorted()
+
+                let selection = Exporter.Selection(regions: [view], includeUnmapped: unmapped, filter: rules.filter)
+                var written: [String] = []
+                _ = try Exporter.gather(reader: reader, index: nil, selection: selection) {
+                    written.append("\($0.position) \($0.flag)")
+                }
+                #expect(written.sorted() == shown, "\(label), unmapped \(unmapped)")
+
+                let line = try Exporter.samtoolsCommand(sourcePath: "in.bam", selection: selection, outputPath: "out.bam",
+                                                        namesFile: nil)
+                #expect(try kept(by: line, reader: reader, region: view.regionString) == shown, "\(label): \(line)")
+            }
+        }
+    }
+}
+
 /// Every bare word the help lists is one the engine reads, and every samtools
 /// field it reads is listed but for mrname and mpos, rnext's and pnext's
 /// other names.

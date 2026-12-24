@@ -1080,21 +1080,34 @@ final class BrowserModel {
     /// clear what a given button operates on, because each panel described
     /// its own inputs in its own words, or not at all. Every panel that acts
     /// on reads asks this, so they all say it the same way.
-    func scopeSentence(_ scope: ExportScope) -> String {
+    ///
+    /// `source` is the BAM it acts on, when it acts on one alone: with
+    /// several open, an export of one said the reads of them all.
+    func scopeSentence(_ scope: ExportScope, of source: BamSource? = nil) -> String {
         switch scope {
         case .view:
             // Those the view shows, not the margin fetched either side of it,
             // which said 607 for an export of 375.
-            let total = sources.compactMap(\.window).reduce(0) { $0 + $1.count(overlapping: renderedLocus) }
+            let windows = (source.map { [$0] } ?? sources).compactMap(\.window)
+            let total = windows.reduce(0) { $0 + $1.count(overlapping: renderedLocus) }
             return "\(counted(total, "read")) in view, \(renderedLocus.displayString)"
         case .selection:
             // Records when picked one by one, reads when with their mates.
             return selectedNames.isEmpty
                 ? "nothing command clicked yet"
                 : "\(counted(selectedNames.count, settings.selectionGrabsMates ? "read" : "record")) command clicked"
+                    + (settings.selectionGrabsMates ? withoutNameIndex("their other records outside the view") : "")
         case .names:
             let count = exportNameList.count
-            return count == 0 ? "no read names entered" : counted(count, "read name")
+            return count == 0 ? "no read names entered"
+                : counted(count, "read name") + withoutNameIndex("records outside the view")
+        }
+
+        /// What of the reads named a BAM without a read-name index gives no
+        /// way to find, as a remote one is: unsaid, the file looked whole.
+        func withoutNameIndex(_ missed: String) -> String {
+            guard let source, source.nameIndex == nil else { return "" }
+            return ". This BAM has no read name index, so \(missed) are left out"
         }
     }
 
@@ -4438,18 +4451,25 @@ final class BrowserModel {
         }
     }
 
-    private var exportSelection: Exporter.Selection {
-        // Duplicates and MAPQ as the Filter panel has them: by the time a
-        // read is exported, whether those show has been settled there.
-        Exporter.Selection(names: exportNameHashes,
-                           regions: [renderedLocus] + exportPlaces,
-                           includeSupplementary: exportIncludeSupplementary,
-                           includeSecondary: exportIncludeSecondary,
-                           includeDuplicates: !rules.filter.hideDuplicates,
-                           minimumMappingQuality: rules.filter.minimumMappingQuality,
-                           // Picked one by one, a selection exports those records alone.
-                           records: exportScope == .selection && !settings.selectionGrabsMates
-                               ? settings.selectedRecords : nil)
+    var exportSelection: Exporter.Selection {
+        // Everything in view goes by all of Filter, as the view does. Reads
+        // picked or named are asked for whatever else hides them, so of it
+        // only duplicates and MAPQ hold: by the time a read is exported,
+        // whether those show has been settled there.
+        let inView = exportScope == .view
+        var filter = inView ? rules.filter : ReadRules.Filter()
+        filter.hideDuplicates = rules.filter.hideDuplicates
+        filter.minimumMappingQuality = rules.filter.minimumMappingQuality
+        return Exporter.Selection(names: exportNameHashes,
+                                  regions: [renderedLocus] + exportPlaces,
+                                  includeSupplementary: exportIncludeSupplementary,
+                                  includeSecondary: exportIncludeSecondary,
+                                  includeUnmapped: !inView || settings.showUnmapped,
+                                  filter: filter,
+                                  pinned: inView ? settings.highlighted : [],
+                                  // Picked one by one, a selection exports those records alone.
+                                  records: exportScope == .selection && !settings.selectionGrabsMates
+                                      ? settings.selectedRecords : nil)
     }
 
     /// Where the command clicked reads were seen, outside the view: without
@@ -4502,17 +4522,31 @@ final class BrowserModel {
         exportPrefixInUse + (table ? ".\(exportTableExtension)" : ".bam")
     }
 
-    var exportSamtoolsCommand: String {
-        guard let source = exportSource else { return "" }
-        let prefix = exportPrefixInUse
-        // Written beside the export by writeNameList, so the command shown
-        // can actually be run.
-        let names = exportNameHashes.isEmpty ? nil : prefix + ".readnames.txt"
-        return Exporter.samtoolsCommand(sourcePath: source.path,
-                                        selection: exportSelection,
-                                        outputPath: prefix + ".bam",
-                                        namesFile: names)
+    /// The samtools line that writes the reads Export does, nil when there is
+    /// none, and what to know of it.
+    var exportSamtools: (command: String?, notes: [String]) {
+        guard let source = exportSource else { return (nil, []) }
+        do {
+            // Its location, without a signed URL's query, which is a credential.
+            let command = try Exporter.samtoolsCommand(sourcePath: source.location, selection: exportSelection,
+                                                       outputPath: exportPrefixInUse + ".bam",
+                                                       namesFile: exportNameHashes.isEmpty ? nil : exportNamesFile,
+                                                       hasNameIndex: source.nameIndex != nil)
+            var notes = ["Copy this to apply the same selection to other BAMs."]
+            if source.location != source.path {
+                notes.append("The address is without its signature, which lets anyone read the file: put a signed one in its place.")
+            }
+            if exportScope == .view, !settings.highlighted.isEmpty {
+                notes.append("The reads pinned to the top are exported whatever Filter hides. This line goes by Filter alone.")
+            }
+            return (command, notes)
+        } catch {
+            return (nil, ["No samtools line writes the same reads: \(error)."])
+        }
     }
+
+    /// Where the names the samtools line looks for are written, beside the BAM.
+    private var exportNamesFile: String { exportPrefixInUse + ".readnames.txt" }
 
     /// What export writes to, less the extension the writer adds: the name
     /// given, or the default, in the folder chosen.
@@ -4576,37 +4610,35 @@ final class BrowserModel {
         }
     }
 
-    /// Writes the read name list the samtools command refers to.
-    ///
-    /// Without it the command shown could be copied but not run, which is
-    /// worse than not showing one.
-    @discardableResult
-    func writeNameList() -> String? {
-        let names: [String]
+    /// The read names the samtools line looks for: none when it goes by the
+    /// view, and none picked one by one, which it has no line for.
+    private var exportNamesListed: [String] {
         switch exportScope {
-        case .view: return nil
-        case .selection: names = selectedNames.map(\.name).filter { !$0.isEmpty }
-        case .names: names = exportNameList
+        case .view: []
+        case .selection: settings.selectionGrabsMates ? selectedNames.map(\.name).filter { !$0.isEmpty } : []
+        case .names: exportNameList
         }
-        guard !names.isEmpty else { return nil }
-        let prefix = exportPrefixInUse
-        let path = prefix + ".readnames.txt"
+    }
+
+    /// Writes the read name list the samtools line refers to, once its export
+    /// is written.
+    ///
+    /// Without it the line shown could be copied but not run, which is worse
+    /// than not showing one.
+    private func writeNameList(_ names: [String], to path: String) {
+        guard !names.isEmpty else { return }
         do {
-            try ReadOnly.check(path, against: sources.flatMap { [$0.path, $0.indexPath] })
-            try names.joined(separator: "\n").appending("\n")
-                .write(toFile: path, atomically: true, encoding: .utf8)
+            try ReadOnly.write(Data((names.joined(separator: "\n") + "\n").utf8), to: path,
+                               against: sources.flatMap { [$0.path, $0.indexPath] })
             log.info("export", "wrote \(counted(names.count, "read name"))")
-            return path
         } catch {
-            diagnostics.record(error, what: "Could not write the read name list",
-                               reference: path)
-            return nil
+            diagnostics.record(error, what: "Could not write the read name list", reference: path)
         }
     }
 
     func exportBam() {
         guard let source = exportSource else { return }
-        writeNameList()
+        let (names, namesFile) = (exportNamesListed, exportNamesFile)
         let prefix = exportPrefixInUse
         let selection = exportSelection
         let path = source.path
@@ -4637,7 +4669,9 @@ final class BrowserModel {
             case .success(let summary):
                 self.log.info("export", "\(counted(summary.recordsWritten, "record")) to \(URL(fileURLWithPath: summary.outputPath).lastPathComponent)")
                 self.exportStatus = "Wrote \(counted(summary.recordsWritten, "record"))"
+                    + (summary.indexPath == nil ? ", but could not write its index" : "")
                 self.lastExport = URL(fileURLWithPath: summary.outputPath)
+                self.writeNameList(names, to: namesFile)
             case .failure(let error):
                 self.exportStatus = "Export failed: \(error.localizedDescription)"
                 self.diagnostics.record(error, what: "BAM export failed",
@@ -4802,6 +4836,7 @@ final class BrowserModel {
                 // Said here too, for when the dialog was closed while it cut.
                 self.status = "Slice written: \(Coordinates.grouped(summary.recordsWritten)) records · "
                     + URL(fileURLWithPath: summary.outputPath).lastPathComponent
+                    + (summary.indexPath == nil ? ", without its index, which could not be written" : "")
             case .failure(is Stopped):
                 self.log.info("slice", "stopped")
                 self.status = "Slice stopped"

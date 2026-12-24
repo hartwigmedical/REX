@@ -15,10 +15,13 @@ public enum Exporter {
         public var regions: [Locus]
         public var includeSupplementary: Bool
         public var includeSecondary: Bool
-        /// Duplicates are excluded by default, matching what the pileup shows.
-        public var includeDuplicates: Bool
-        /// Records below it are left out, as the pileup leaves them out.
-        public var minimumMappingQuality: Int
+        /// Unmapped reads, placed beside their mates.
+        public var includeUnmapped: Bool
+        /// What every record must pass, as in the view: duplicates are out
+        /// unless it says otherwise. Its Downsample leaves none out here.
+        public var filter: ReadRules.Filter
+        /// Reads written whatever the filter says, as the view shows them.
+        public var pinned: Set<UInt64>
         /// Only these records of the names, when they were picked one by one
         /// rather than with their mates and other alignments.
         public var records: Set<AlignmentWindow.RecordKey>?
@@ -26,15 +29,16 @@ public enum Exporter {
         /// A read's mate and its other alignments share its name, so a read
         /// exported by name brings them with it; there is no choice to make.
         public init(names: Set<UInt64> = [], regions: [Locus] = [],
-                    includeSupplementary: Bool = true, includeSecondary: Bool = true,
-                    includeDuplicates: Bool = false, minimumMappingQuality: Int = 0,
+                    includeSupplementary: Bool = true, includeSecondary: Bool = true, includeUnmapped: Bool = true,
+                    filter: ReadRules.Filter = ReadRules.Filter(), pinned: Set<UInt64> = [],
                     records: Set<AlignmentWindow.RecordKey>? = nil) {
             self.names = names
             self.regions = regions
             self.includeSupplementary = includeSupplementary
             self.includeSecondary = includeSecondary
-            self.includeDuplicates = includeDuplicates
-            self.minimumMappingQuality = minimumMappingQuality
+            self.includeUnmapped = includeUnmapped
+            self.filter = filter
+            self.pinned = pinned
             self.records = records
         }
     }
@@ -85,37 +89,40 @@ public enum Exporter {
     ///
     /// From the selection alone, the same one the export runs with, so the
     /// command and the file cannot disagree; the view's own filters once went
-    /// into the command and not into the file.
+    /// into the command and not into the file. Throws, saying why, when no
+    /// samtools line picks the same reads. `namesFile` lists the selection's
+    /// names, looked for in the whole file when `hasNameIndex`, as an export
+    /// with one looks, and in the regions when not.
     public static func samtoolsCommand(sourcePath: String,
                                        selection: Selection,
                                        outputPath: String,
-                                       namesFile: String?) -> String {
+                                       namesFile: String?,
+                                       hasNameIndex: Bool = false) throws -> String {
+        guard selection.records == nil else {
+            throw HtsError.ioFailed("samtools picks reads by name, with every record they have, not one by one")
+        }
+        let filter = selection.filter
         var arguments = ["samtools", "view", "-b"]
-
-        if selection.minimumMappingQuality > 0 {
-            arguments += ["-q", "\(selection.minimumMappingQuality)"]
-        }
+        if filter.minimumMappingQuality > 0 { arguments += ["-q", "\(filter.minimumMappingQuality)"] }
         var excluded = 0
-        if !selection.includeDuplicates { excluded |= 0x400 }
-        if !selection.includeSecondary { excluded |= 0x100 }
-        if !selection.includeSupplementary { excluded |= 0x800 }
-        if excluded != 0 {
-            arguments += ["-F", "0x" + String(excluded, radix: 16).uppercased()]
-        }
+        if !selection.includeUnmapped { excluded |= 0x4 }
+        if filter.hideSecondary || !selection.includeSecondary { excluded |= 0x100 }
+        if filter.hideDuplicates { excluded |= 0x400 }
+        if filter.hideSupplementary || !selection.includeSupplementary { excluded |= 0x800 }
+        if excluded != 0 { arguments += ["-F", "0x" + String(excluded, radix: 16).uppercased()] }
+        if let expression = try filter.samtoolsExpression() { arguments += ["-e", shellQuoted(expression)] }
 
+        var regions = selection.regions
         if let namesFile, !selection.names.isEmpty {
-            arguments += ["-N", namesFile]
+            arguments += ["-N", shellQuoted(namesFile)]
+            if hasNameIndex { regions = [] }
         }
+        // A read two regions reach comes out once with -M, and in the file's order.
+        if regions.count > 1 { arguments.append("-M") }
 
         arguments += ["-o", shellQuoted(outputPath), shellQuoted(sourcePath)]
-
-        if selection.names.isEmpty {
-            arguments += selection.regions.map { shellQuoted($0.regionString) }
-        }
-
-        var lines = [arguments.joined(separator: " ")]
-        lines.append("samtools index " + shellQuoted(outputPath))
-        return lines.joined(separator: " \\\n  && ")
+        arguments += regions.map { shellQuoted($0.regionString) }
+        return arguments.joined(separator: " ") + " \\\n  && samtools index " + shellQuoted(outputPath)
     }
 
     public static func shellQuoted(_ value: String) -> String {
@@ -148,13 +155,16 @@ public enum Exporter {
             return visited % 4_096 == 0 && shouldStop()
         }
 
+        // The view's own two checks, so what it hides is not written.
+        let checks = RecordChecks(selection.filter, header: reader.expressionHeader)
         func accept(_ record: UnsafeMutablePointer<bam1_t>) -> Bool {
             if record.isSecondary && !selection.includeSecondary { return false }
-            if record.pointee.core.flag & 0x400 != 0 && !selection.includeDuplicates {
-                return false
-            }
             if record.isSupplementary && !selection.includeSupplementary { return false }
-            if Int(record.pointee.core.qual) < selection.minimumMappingQuality { return false }
+            if record.isUnmapped && !selection.includeUnmapped { return false }
+            let isPinned = !selection.pinned.isEmpty
+                && selection.pinned.contains(record.withQueryNameBytes { NameHash.of($0) })
+            if !isPinned, !AlignmentWindow.passes(record, filter: selection.filter)
+                || checks?.passes(record) == false { return false }
             if !selection.names.isEmpty {
                 let hash = record.withQueryNameBytes { NameHash.of($0) }
                 guard selection.names.contains(hash) else { return false }

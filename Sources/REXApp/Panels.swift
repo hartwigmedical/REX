@@ -2660,14 +2660,19 @@ struct ExportPanel: View {
     /// The command line that writes the same reads, put away until asked
     /// for: most exports want the file, not the command.
     private var samtools: some View {
-        DisclosureGroup(isExpanded: $showsSamtools) {
+        let (command, notes) = model.exportSamtools
+        return DisclosureGroup(isExpanded: $showsSamtools) {
             VStack(alignment: .leading, spacing: 4) {
-                Text(model.exportSamtoolsCommand)
-                    .font(.ui(size: 9, design: .monospaced))
-                    .textSelection(.enabled)
-                    .fixedSize(horizontal: false, vertical: true)
-                Text("Copy this to apply the same selection to other BAMs.")
-                    .panelNote(size: 9)
+                if let command {
+                    Text(command)
+                        .font(.ui(size: 9, design: .monospaced))
+                        .textSelection(.enabled)
+                        .fixedSize(horizontal: false, vertical: true)
+                        .namesASample()
+                }
+                ForEach(notes, id: \.self) { note in
+                    Text(note).panelNote(size: 9).fixedSize(horizontal: false, vertical: true)
+                }
             }
             .padding(9)
             .frame(maxWidth: .infinity, alignment: .leading)
@@ -2677,7 +2682,7 @@ struct ExportPanel: View {
                 Text("EQUIVALENT SAMTOOLS")
                     .panelHeading()
                 Spacer()
-                CopyButton(value: model.exportSamtoolsCommand, label: "Copy the samtools command")
+                if let command { CopyButton(value: command, label: "Copy the samtools command") }
             }
         }
     }
@@ -2697,7 +2702,7 @@ struct ExportPanel: View {
                 .namesASample()
                 .pickerLabel("From")
             }
-            ScopeBanner(model: model, scope: model.exportScope,
+            ScopeBanner(model: model, scope: model.exportScope, source: model.exportSource,
                         onChange: { model.exportScope = $0 })
 
             if model.exportScope == .selection, !model.selectedNames.isEmpty {
@@ -2723,9 +2728,10 @@ struct ExportPanel: View {
     }
 
     private var include: some View {
-        panelCard("Include", info: "Records picked one by one go alone; a read picked with its mates and "
-                  + "supplementaries brings those of its records these let through. Duplicates and MAPQ "
-                  + "follow the Filter panel, as the pileup does.") {
+        panelCard("Include", info: "Everything in view goes by the Filter panel, as the pileup does, but for "
+                  + "Downsample: the reads it leaves out are written too. Command clicked and named reads go by its "
+                  + "duplicates and MAPQ alone. Records picked one by one go alone; a read picked with its mates "
+                  + "and supplementaries brings those of its records these let through.") {
             Toggle("Supplementary", isOn: $model.exportIncludeSupplementary)
             Toggle("Secondary", isOn: $model.exportIncludeSecondary)
         }
@@ -3940,6 +3946,8 @@ struct SelectableLog: NSViewRepresentable {
 struct ScopeBanner: View {
     @Perception.Bindable var model: BrowserModel
     let scope: BrowserModel.ExportScope
+    /// The BAM it acts on, when it is one of several.
+    var source: BamSource?
     var onChange: ((BrowserModel.ExportScope) -> Void)?
 
     var body: some View { WithPerceptionTracking { tracked } }
@@ -3960,7 +3968,7 @@ struct ScopeBanner: View {
                 }
                 Spacer(minLength: 0)
             }
-            Text(model.scopeSentence(scope))
+            Text(model.scopeSentence(scope, of: source))
                 .panelNote(size: 10, design: .monospaced)
                 .fixedSize(horizontal: false, vertical: true)
         }

@@ -19,8 +19,6 @@ final class BrowserModel {
     private(set) var referenceBases: [UInt8]?
     private(set) var renderedLocusValue: Locus?
 
-    var reader: BamReader? { sources.first?.reader }
-    var nameIndex: NameIndexReader? { sources.first?.nameIndex }
     var window: AlignmentWindow? { sources.first?.window }
     /// The locus actually on screen, which lags `locus` while a fetch is in flight.
     var renderedLocus: Locus { renderedLocusValue ?? locus }

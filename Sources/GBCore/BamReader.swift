@@ -16,7 +16,7 @@ public final class BamReader {
     private var index: OpaquePointer?
     private let threads: Int32
     /// Reference handed to htslib, which CRAM needs in order to decode records.
-    private var referenceFasta: String?
+    private let referenceFasta: String?
 
     /// Offset of the first record, captured once the header has been consumed,
     /// so that a whole-file scan can be repeated. Negative for formats that are
@@ -133,22 +133,6 @@ public final class BamReader {
 
     /// True for a CRAM, which cannot be read without a reference.
     public var isCram: Bool { gb_is_cram(file) != 0 }
-
-    /// Points htslib at a reference and reopens, since the reference has to be
-    /// in place before the first record is read.
-    public func useReference(_ fastaPath: String) throws {
-        guard referenceFasta != fastaPath else { return }
-        let reopened = try Self.openFile(path: path, threads: threads,
-                                         referenceFasta: fastaPath)
-        if let index { hts_idx_destroy(index) }
-        index = nil
-        sam_hdr_destroy(header)
-        hts_close(file)
-        file = reopened.file
-        header = reopened.header
-        referenceFasta = fastaPath
-        dataStart = gb_bgzf(file).map { gb_bgzf_tell($0) } ?? -1
-    }
 
     deinit {
         if let index { hts_idx_destroy(index) }

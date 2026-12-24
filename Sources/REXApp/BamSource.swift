@@ -176,11 +176,10 @@ final class BamSource: Identifiable {
         staleSidecarDetail = opened.staleSidecarDetail
     }
 
-    /// Points the reader at a reference, needed before a CRAM decodes records.
-    func useReference(_ path: String) {
-        referenceFasta = path
-        try? reader.useReference(path)
-    }
+    /// The reference a CRAM's records are decoded with from now on. Its own
+    /// reader is asked for the header alone, so stays as it is: opened again
+    /// with the reference, a remote one held the window still for its header.
+    func useReference(_ path: String) { referenceFasta = path }
 
     /// The most a read name index takes before it is built only when asked
     /// for: a whole genome's runs to tens of gigabytes, 40 GB for a 120 GB BAM.

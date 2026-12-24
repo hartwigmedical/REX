@@ -14,6 +14,11 @@ func counted(_ count: Int, _ noun: String) -> String {
 final class BrowserModel {
 
     private(set) var sources: [BamSource] = []
+    /// This tab's BAMs and CRAMs, and the indexes named for them.
+    var ownFiles: [String] { sources.flatMap { [$0.path, $0.indexPath].compactMap { $0 } } }
+    /// Every tab's, which nothing is ever written over: a writer that asked
+    /// about its own tab's alone could replace a BAM open in another.
+    var openFiles: [String] { ownFiles + (Workspace.shared?.tabs.filter { $0 !== self }.flatMap(\.ownFiles) ?? []) }
     private(set) var reference: ReferenceSequence?
 
     private(set) var referenceBases: [UInt8]?
@@ -3997,7 +4002,7 @@ final class BrowserModel {
         isRunningTars = true
         let build = build
         let jar = Bundle.main.path(forResource: "tars", ofType: "jar")
-        let sources = self.sources.flatMap { [$0.path, $0.indexPath] }
+        let sources = openFiles
         let job = activity.begin(route == .bwa ? "bwa" : "bwa-mem2 + TARS", detail: "one read")
         let progress = LoadProgress(read.mappedMate == nil ? "Finding the genome and its index"
                                                            : "Reading the mate, to align the pair")
@@ -4700,7 +4705,7 @@ final class BrowserModel {
         guard !names.isEmpty else { return }
         do {
             try ReadOnly.write(Data((names.joined(separator: "\n") + "\n").utf8), to: path,
-                               against: sources.flatMap { [$0.path, $0.indexPath] })
+                               against: openFiles)
             log.info("export", "wrote \(counted(names.count, "read name"))")
         } catch {
             diagnostics.record(error, what: "Could not write the read name list", reference: path)
@@ -4716,7 +4721,7 @@ final class BrowserModel {
         let indexPath = source.indexPath
         let index = source.nameIndex
         let reference = reference(for: source)
-        let open = sources.flatMap { [$0.path, $0.indexPath] }
+        let open = openFiles
         isWorking = true
         lastExport = nil
         exportProgress = 0
@@ -4763,7 +4768,7 @@ final class BrowserModel {
         let index = source.nameIndex
         let columns = exportColumns
         let tags = exportTags
-        let open = sources.flatMap { [$0.path, $0.indexPath] }
+        let open = openFiles
         isWorking = true
         lastExport = nil
         exportProgress = 0
@@ -4875,7 +4880,7 @@ final class BrowserModel {
                                  stop: { [weak self] in self?.stopSlice() })
         runningSlice = (job, stop)
         let reference = loadedReference
-        let open = sources.flatMap { [$0.path, $0.indexPath] }
+        let open = openFiles
 
         Task {
             let outcome: Result<Slicer.Summary, Error>

@@ -132,7 +132,7 @@ final class Updates {
         let target = Bundle.main.bundleURL
         let identifier = Bundle.main.bundleIdentifier ?? Self.releaseIdentifier
         // What is open, which nothing may be written over.
-        let sources = Workspace.shared?.tabs.flatMap { $0.sources.flatMap { [$0.path, $0.indexPath].compactMap { $0 } } } ?? []
+        let sources = Workspace.shared?.openFiles ?? []
         state = .installing("Fetching REX \(release.version)")
         Task {
             do {

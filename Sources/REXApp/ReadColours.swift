@@ -180,7 +180,7 @@ struct ColoursPane: View {
         panel.message = "Choose an image to use as a texture. REX keeps a small grey copy of it."
         guard panel.runModal() == .OK, let url = panel.url else { return }
         do {
-            let texture = try ReadTextureStore.add(url, against: model.sources.flatMap { [$0.path, $0.indexPath] })
+            let texture = try ReadTextureStore.add(url, against: model.openFiles)
             model.preferences.customTextures.append(texture)
             model.readColours.texture = .image(texture.id)
         } catch {
@@ -191,7 +191,7 @@ struct ColoursPane: View {
     private func removeTexture(_ custom: CustomTexture) {
         if model.readColours.texture == .image(custom.id) { model.readColours.texture = .none }
         model.preferences.customTextures.removeAll { $0.id == custom.id }
-        try? ReadTextureStore.remove(custom.id, against: model.sources.flatMap { [$0.path, $0.indexPath] })
+        try? ReadTextureStore.remove(custom.id, against: model.openFiles)
     }
 
     // MARK: Bases

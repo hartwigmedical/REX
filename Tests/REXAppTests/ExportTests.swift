@@ -50,6 +50,35 @@ struct ExportTests {
         }
     }
 
+    /// A yes to replacing a file was enough to lose a BAM open in another tab:
+    /// an export was held to its own tab's alone.
+    @Test func aBamOpenInAnotherTabIsNotWrittenOver() async throws {
+        try await withFolder { folder in
+            defer { UserDefaults.standard.removeObject(forKey: "ExportFolder") }
+            let workspace = Workspace()
+            workspace.addTab(duplicating: nil)
+            let (one, other) = (workspace.tabs[0], workspace.tabs[1])
+            let theirs = try madeUpBam("theirs", records, in: folder)
+            await one.open(path: try madeUpBam("mine", records, in: folder), at: "chr1:900-1,400")?.value
+            await other.open(path: theirs, at: "chr1:900-1,400")?.value
+            try await settled(one)
+            let before = try [theirs, theirs + ".bai"].map { try Data(contentsOf: URL(fileURLWithPath: $0)) }
+
+            one.exportFolder = folder.path
+            one.exportScope = .view
+            for (name, export) in [("theirs", one.exportBam), ("theirs.bam", one.exportBam)] {
+                one.exportName = name
+                Workspace.shared = workspace
+                export()
+                Workspace.shared = nil
+                try await waitUntil { !one.isWorking }
+                #expect(one.exportStatus.hasPrefix("Export failed"))
+            }
+            #expect(one.diagnostics.problems.first?.detail.contains("never writes over") == true)
+            #expect(try [theirs, theirs + ".bai"].map { try Data(contentsOf: URL(fileURLWithPath: $0)) } == before)
+        }
+    }
+
     /// The names the samtools line looks for are written beside an export that
     /// was written, and none beside one stopped, which said nothing was.
     @Test func aStoppedExportWritesNothing() async throws {

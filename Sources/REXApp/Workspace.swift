@@ -35,6 +35,9 @@ final class Workspace {
         tabs = [BrowserModel()]
     }
 
+    /// Every BAM and CRAM open in any tab, and the indexes named for them.
+    var openFiles: [String] { tabs.flatMap(\.ownFiles) }
+
     /// Adds an empty tab.
     ///
     /// View settings carry over so the theme and display choices stay

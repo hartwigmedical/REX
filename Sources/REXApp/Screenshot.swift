@@ -175,7 +175,7 @@ extension BrowserModel {
         }
         let image = shot.image, drawn = redacted ? shot.names : []
         let names: [String]? = redacted ? screenshotNames() : nil
-        let sources: [String?] = self.sources.flatMap { [$0.path, $0.indexPath] }
+        let sources = openFiles
         let url = Screenshot.destination()
         let job = activity.begin("Taking a screenshot", detail: redacted ? "covering sample names" : "")
         let picture = UncheckedImage(image: image)

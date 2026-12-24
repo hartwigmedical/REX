@@ -25,7 +25,7 @@ public struct TagSummary: Sendable, Equatable {
         case "i", "f":
             guard let lowest, let highest else { return "a number" }
             func written(_ value: Double) -> String {
-                value == value.rounded() ? String(Int(value)) : String(format: "%.3g", value)
+                Int(exactly: value).map(String.init) ?? String(format: "%.3g", value)
             }
             return lowest == highest ? "a number, \(written(lowest))" : "a number, \(written(lowest)) to \(written(highest))"
         case "B":

@@ -39,6 +39,12 @@ private func context() -> Expression.Context {
     #expect(!(try Expression.compile("RG == \"sampleB\"").matches(context())))
 }
 
+@Test func aNumberTooLargeForAWholeOneIsReadAsItIsWritten() throws {
+    #expect(try Expression.compile("contig == 99999999999999999999").matches(context()) == false)
+    let barcode = Expression.Context(fields: [:], tags: ["BC": "12345678901234567890"])
+    #expect(try Expression.compile("BC =~ \"^1\"").matches(barcode))
+}
+
 @Test func booleanFieldReadsDirectly() throws {
     #expect(try Expression.compile("reverse").matches(context()))
     #expect(try Expression.compile("not reverse and mapq > 0").matches(context()) == false)

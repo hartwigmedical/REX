@@ -52,8 +52,8 @@ public enum Expression {
         public var asText: String {
             switch self {
             case .text(let value): value
-            case .number(let value):
-                value == value.rounded() ? String(Int(value)) : String(value)
+            // One past the largest whole number an Int holds is written as it is.
+            case .number(let value): Int(exactly: value).map(String.init) ?? String(value)
             case .truth(let value): value ? "true" : "false"
             case .colour(let r, let g, let b):
                 "rgb(\(Int(r * 255)), \(Int(g * 255)), \(Int(b * 255)))"

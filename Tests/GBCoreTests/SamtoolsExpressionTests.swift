@@ -160,3 +160,11 @@ private let expressions = [
         #expect(byTag["ZB"]?.holds == "an array, which an expression cannot read")
     }
 }
+
+@Test func aTagsHugeNumberIsListedAsItIs() throws {
+    let record = "r1\t0\tchr1\t101\t60\t10M\t*\t0\t0\t\(String(repeating: "A", count: 10))\t*\tXF:f:1e30"
+    try withBam([record], contigs: ["chr1"]) { bam in
+        let found = try TagSummary.survey(reader: BamReader(path: bam), locus: Locus(contig: "chr1", start: 0, end: 1_000))
+        #expect(found.tags.first?.holds == "a number, 1e+30")
+    }
+}

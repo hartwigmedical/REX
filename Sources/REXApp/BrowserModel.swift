@@ -2049,6 +2049,7 @@ final class BrowserModel {
     private func startCloudRenewal() {
         guard cloudRenewal == nil else { return }
         cloudRenewal = Task { [weak self] in
+            var told = false
             while !Task.isCancelled {
                 try? await Task.sleep(for: .seconds(180))
                 guard let self else { return }
@@ -2058,9 +2059,17 @@ final class BrowserModel {
                 }
                 do {
                     try await CloudStorage.shared.renew()
+                    told = false
                     self.log.detail("gcs", "token renewed")
                 } catch {
-                    self.log.warning("gcs", "token renewal failed: \(error)")
+                    // Its reason can name the account, which the log does not,
+                    // and is told once, not at every try.
+                    self.log.warning("gcs", "token renewal failed")
+                    if !told {
+                        self.diagnostics.record(.note, what: "Could not renew the cloud login",
+                                                detail: error.localizedDescription)
+                    }
+                    told = true
                 }
             }
         }

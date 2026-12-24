@@ -953,6 +953,9 @@ async function reloadView() {
   for (const source of bams) await rpc('close', { ...sourceInput(source), sourceID: source.id });
   for (const view of trackViews.values()) { view.stop?.abort(); view.stop = undefined; view.held = undefined; view.pending = undefined; view.failed = undefined; }
   stoppedViews.clear();
+  // The Coverage panel's numbers are of the files as they were read before.
+  state.coverage = {}; Object.assign(coverageData, { key: '', exonsKey: '', exons: null });
+  if (state.panel === 'coverage' && !$('#inspector').hidden) panelOpened('coverage');
   state.version++; log('info', 'fetch', 'reloaded by hand'); scheduleDraw(true);
 }
 /** A line moved or taken away puts rows sorted or grouped at it in order again. */
@@ -1607,7 +1610,8 @@ function showPanel(name: string, open = false) {
 }
 /** What a panel reads as it opens: the chromosome chart, the references to realign against, the name indexes, what Export would run. */
 function panelOpened(name: string) {
-  if (name === 'coverage') { if (!Object.keys(state.coverage).length) attempt(surveyCoverage); refreshCoveragePanel(); }
+  // A BAM opened while the panel was closed is counted too.
+  if (name === 'coverage') { if (bamSources().some(source => !state.coverage[source.id])) attempt(surveyCoverage); refreshCoveragePanel(); }
   if (name === 'realign') attempt(refreshReferences);
   if (name === 'settings') { attempt(refreshNameIndexes); attempt(refreshAlignerIndexes); }
   if (name === 'export') attempt(refreshExportPreview);
@@ -1976,7 +1980,7 @@ function tracksPanel(): PanelParts {
 let selectedFeatureRow: { place: string; label: string; fields: [string, string][] } | null = null;
 
 // Coverage: depth over the view, the calls at a base, each exon's depth, the spliced reads, and reads per chromosome.
-interface CoverageView { name: string; depth: Depth | null; gene: Depth | null; junctions: Junction[]; profile: number[]; view: Locus }
+interface CoverageView { id: string; name: string; depth: Depth | null; gene: Depth | null; geneID?: string; junctions: Junction[]; profile: number[]; view: Locus }
 /** The gene the Coverage panel's gene card is of, by id, while it is in view: picked from its menu when several are. */
 let pickedGene: string | null = null;
 /** Each gene in view once, in the gene track's order: a gene drawn with several transcripts is listed with each. */
@@ -1989,18 +1993,21 @@ function coverageGene(genes = genesInView()) {
 /** A gene's whole span within the view, introns and all. A gene's ends count from 1, both in it. */
 const geneSpan = (gene: GeneInfo, view: Locus): Locus => ({ contig: view.contig, start: Math.max(view.start, gene.start - 1), end: Math.min(view.end, gene.end) });
 const coverageData = { key: '', views: [] as CoverageView[], at: null as { place: string; counted: { name: string; counts: BaseCounts }[] } | null,
-  exonsKey: '', exons: [] as { name: string; exons: ExonDepth[] }[], measuring: false, hovered: null as string | null };
+  exonsKey: '', exons: null as { name: string; exons: ExonDepth[]; problem?: string }[] | null, hovered: null as string | null };
+/** What was measured of the BAMs still open and of a place still on screen: once the view has gone elsewhere, it is not this view's. */
+const coverageViews = () => coverageData.views.filter(({ id, view }) => bamSources().some(bam => bam.id === id)
+  && view.contig === state.locus.contig && view.start < state.locus.end && state.locus.start < view.end);
 function coveragePanel(): PanelParts {
-  const s = state.settings, bams = state.sources.filter(source => source.kind === 'bam' && !source.demo), thresholds: number[] = s.coverageDepths;
-  const views = coverageData.views.filter(view => view.depth);
-  const gene = exonGene(), several = bams.length > 1;
+  const s = state.settings, bams = bamSources(), thresholds: number[] = s.coverageDepths;
+  const views = coverageViews().filter(view => view.depth);
+  const gene = exonGene(), measured = gene && coverageData.exonsKey === exonsKey(gene) ? coverageData.exons : null, several = bams.length > 1;
   const heading = (name: string) => several ? `<p class="bam-heading" data-sensitive>${escape(name)}</p>` : '';
   const inView = views.length ? card('This view', views.map(view => heading(view.name) + fieldRows(depthRows(view.depth!, thresholds))).join('')
     + `<label class="line start dim" title="The depths each BAM's share of bases is given at, kept between launches">Depths <input id="coverage-depths" class="mono" placeholder="1, 10, 20, 30" value="${escape(thresholds.join(', '))}" spellcheck="false"></label>`,
     infoMark('Depth over the bases in view, as the coverage track counts it: the reads the Filter panel shows, duplicates left out unless they show. A view too wide for reads has none.')) : '';
   const at = coverageData.at?.counted.length ? card(`At ${coverageData.at.place}`, coverageData.at.counted.map(entry => heading(entry.name) + fieldRows(countRows(entry.counts))).join(''),
     infoMark('What the reads call at the base last under the pointer, or at the middle of the view: each base, forward and reverse apart, a deletion over it and an insertion just after it, from the reads the Filter panel shows. The depth counts the bases and the deletions.')) : '';
-  const sashimiViews = coverageData.views.filter(view => view.junctions.length);
+  const sashimiViews = coverageViews().filter(view => view.junctions.length);
   const strand = s.sashimiStrand as SashimiStrand, minimum = Math.max(1, s.sashimiMinimum);
   const shownJunctions = (view: CoverageView) => view.junctions.map((junction): [Junction, number] => [junction, junctionReads(junction, strand)]).filter(([, reads]) => reads >= minimum);
   const sashimi = sashimiViews.length ? card('Sashimi', `<div class="line"><label class="stepper" title="Leaves out junctions fewer reads cross">At least <input id="sashimi-minimum" type="number" min="1" max="100000" value="${minimum}"> ${minimum === 1 ? 'read' : 'reads'}</label>`
@@ -2011,7 +2018,8 @@ function coveragePanel(): PanelParts {
     + copyMark('Copy sashimi', () => ['bam\tcontig\tintron_start\tintron_end\tlength\treads\tforward\treverse', ...sashimiViews.flatMap(view => shownJunctions(view).map(([junction, reads]) =>
       [view.name, view.view.contig, junction[0] + 1, junction[1], junction[1] - junction[0], reads, junction[2], junction[3]].join('\t')))].join('\n'))) : '';
   const exons = gene ? card(`Exons of ${gene.gene.name}`, `<label class="stepper" title="The depth an exon's share of bases is given at, and below 95% of which its depth shows amber">Share at <input id="exon-depth" type="number" min="1" max="10000" value="${Number(s.exonDepth) || 20}">× or more</label>`
-      + (coverageData.measuring || !coverageData.exons.length ? `<p class="dim small">Measuring ${gene.transcript.exons.length} exons...</p>` : coverageData.exons.map(entry => heading(entry.name) + exonRows(entry.exons, s.exonDepth)).join('')),
+      + (!measured ? `<p class="dim small">Measuring ${gene.transcript.exons.length} exons...</p>`
+        : measured.map(entry => heading(entry.name) + (entry.problem ? `<p class="small amber" data-sensitive>Could not measure this BAM: ${escape(entry.problem)}</p>` : exonRows(entry.exons, s.exonDepth))).join('')),
     infoMark(`Each exon of ${gene.transcript.name}, the transcript the gene track draws: its mean depth and the share of its bases at ${s.exonDepth}x or more, by the reads the Filter panel shows, measured over the exons themselves, in view or not. A click on an exon goes to it.`)) : '';
   const charts = bams.length ? bams.map(source => {
     const bars = state.coverage[source.id];
@@ -2030,7 +2038,7 @@ function coveragePanel(): PanelParts {
 }
 /** One gene's depth over its whole span in view, introns and all, from the reads already read, as the desktop's gene card. */
 function coverageGeneCard() {
-  const genes = genesInView(), gene = coverageGene(genes), views = coverageData.views.filter(view => view.gene);
+  const genes = genesInView(), gene = coverageGene(genes), views = coverageViews().filter(view => view.gene && view.geneID === gene?.id);
   if (!gene || !views.length) return '';
   const span = geneSpan(gene, state.locus), thresholds: number[] = state.settings.coverageDepths, several = views.length > 1;
   return card('Gene in view', (genes.length > 1 ? `<label class="picker"><span>Gene</span><select data-action="coverage-gene" aria-label="Gene">${genes.map(candidate => `<option value="${escape(candidate.id)}"${candidate.id === gene.id ? ' selected' : ''}>${escape(candidate.name)}</option>`).join('')}</select></label>` : field('Gene', gene.name))
@@ -2050,7 +2058,8 @@ function refreshCoveragePanel() {
   if (state.panel !== 'coverage' || $('#inspector').hidden) return;
   clearTimeout(coverageTimer);
   coverageTimer = setTimeout(() => attempt(async () => {
-    const view = state.locus, bams = state.sources.filter(source => source.kind === 'bam' && !source.demo), s = state.settings;
+    measureExons();
+    const view = state.locus, bams = bamSources(), s = state.settings;
     const pointed = state.pointed && (state.pointed.contig === view.contig && view.start <= state.pointed.position && state.pointed.position < view.end ? 'main'
       : state.compare && state.pointed.contig === state.compare.contig && state.compare.start <= state.pointed.position && state.pointed.position < state.compare.end ? 'compare' : null);
     const position = pointed ? state.pointed!.position : Math.floor((view.start + view.end) / 2), pane = pointed ?? 'main';
@@ -2064,34 +2073,46 @@ function refreshCoveragePanel() {
     for (const source of bams) {
       const { result } = await rpc<{ depth: Depth | null; gene: Depth | null; junctions: Junction[]; profile: number[] } | null>('coverage-view', { ...sourceInput(source), sourceID: source.id, pane: 'main', ...view, thresholds: s.coverageDepths, columns: 360,
         ...(span && span.end > span.start ? { gene: [span.start, span.end] } : {}) });
-      if (result) views.push({ name: source.label, depth: result.depth, gene: result.gene ?? null, junctions: result.junctions, profile: result.profile, view });
+      if (result) views.push({ id: source.id, name: nameOf(source), depth: result.depth, gene: result.gene ?? null, geneID: gene?.id, junctions: result.junctions, profile: result.profile, view });
       const counts = (await rpc<BaseCounts | null>('counts', { ...sourceInput(source), sourceID: source.id, pane, position })).result;
       if (counts) counted.push({ name: nameOf(source), counts });
     }
     if (coverageData.key !== key) return;
     coverageData.views = views; coverageData.at = { place: `${(pane === 'main' ? view : state.compare!).contig}:${shown(position)}`, counted };
-    renderPanel(); measureExons();
+    renderPanel();
   }), 150);
 }
-/** Each BAM's exons of the gene the card is of, measured over the exons themselves. */
+/** What the exon card's numbers are of: a transcript, by the filter and the depth, in the BAMs open. */
+const exonsKey = (gene: { transcript: TranscriptInfo }) =>
+  [gene.transcript.name, state.locus.contig, JSON.stringify(rules().filter), state.settings.exonDepth, ...bamSources().map(source => source.id)].join('|');
+/** Each BAM's exons of the gene the card is of, measured over the exons themselves, or why they could not be. */
 async function measureExons() {
-  const gene = exonGene(), bams = state.sources.filter(source => source.kind === 'bam' && !source.demo), s = state.settings;
-  if (!gene) { coverageData.exons = []; return; }
-  const key = [gene.transcript.name, state.locus.contig, JSON.stringify(rules().filter), s.exonDepth, ...bams.map(source => source.id)].join('|');
+  const gene = exonGene(), key = gene ? exonsKey(gene) : '', contig = state.locus.contig;
   if (key === coverageData.exonsKey) return;
-  coverageData.exonsKey = key; coverageData.measuring = true; renderPanel();
+  coverageData.exonsKey = key; coverageData.exons = null; renderPanel();
+  if (!gene) return;
   const exons = [...gene.transcript.exons].sort((a, b) => a[0] - b[0]).map(([rank, start, end]) => [rank, start, end]);
-  const measured: { name: string; exons: ExonDepth[] }[] = [];
-  try {
-    for (const source of bams) measured.push({ name: source.label, exons: (await rpc<ExonDepth[]>('exon-depths', { ...sourceInput(source), contig: state.locus.contig, exons, atLeast: s.exonDepth, rules: rules() })).result });
-  } finally { if (coverageData.exonsKey === key) { coverageData.exons = measured; coverageData.measuring = false; renderPanel(); } }
+  const measured: { name: string; exons: ExonDepth[]; problem?: string }[] = [];
+  for (const source of bamSources()) {
+    const one = await rpc<ExonDepth[]>('exon-depths', { ...sourceInput(source), contig, exons, atLeast: state.settings.exonDepth, rules: rules() })
+      .then(reply => ({ exons: reply.result }), error => ({ exons: [], problem: error.message as string }));
+    // Another gene, BAM or filter is being measured by now, and landing after it, these would show as its exons.
+    if (coverageData.exonsKey !== key) return;
+    measured.push({ name: nameOf(source), ...one });
+  }
+  coverageData.exons = measured; renderPanel();
 }
-/** Mapped reads per chromosome for each BAM, from its index alone. */
+let coverageSurveys = 0;
+/** Mapped reads per chromosome for each BAM, from its index alone. One whose index cannot be read keeps no other from being counted. */
 async function surveyCoverage() {
-  const bams = state.sources.filter(source => source.kind === 'bam' && !source.demo); if (!bams.length) return;
-  state.coverageWorking = true; renderPanel();
-  try { for (const source of bams) state.coverage[source.id] = (await rpc<{ bars: ChromosomeBar[] }>('coverage', sourceInput(source))).result.bars; }
-  finally { state.coverageWorking = false; renderPanel(); }
+  const bams = bamSources(); if (!bams.length) return;
+  const survey = ++coverageSurveys; state.coverageWorking = true; renderPanel();
+  for (const source of bams) {
+    await rpc<{ bars: ChromosomeBar[] }>('coverage', sourceInput(source)).then(reply => { state.coverage[source.id] = reply.result.bars; }, error => { if (!unwanted(error)) toast(error.message); });
+    // A later one, of the BAMs open by then, has started.
+    if (survey !== coverageSurveys) return;
+  }
+  state.coverageWorking = false; renderPanel();
 }
 
 // Selection: reads command clicked, one record each or with their mates, to pin, copy, realign or export.

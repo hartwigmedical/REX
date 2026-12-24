@@ -1,7 +1,7 @@
 import type { AppState, Settings, TrackView, PaneView, RenderWindow, Source, SourceSpec, InspectedRead, ReadDescriptor, ReadDetail, ReadPoint, Locus, Capabilities, EngineMethod, Reply, Request, TrackSpec, FeatureLayout, RealignOutcome, RealignReference, ServerInfo, TraceEntry } from './types.js';
 import { parseLocus, formatLocus, displayLocus, decodeWindow, syntheticWindow, hitRead, safeSession, alignmentIndexNames, cursorPositionAt, zoomTo, panLocus, clampLocus, fetchInterval, covers, WheelGesture, wheelZoomFactor, ZoomGesture, setViewShift, isAligned, operations, Scale, ZoomScale, READ_SPAN_LIMIT, MINIMUM_SPAN, INSERTION_SPAN_LIMIT, isProjectID, recordAt, recordKey, sameRecord, indexOfRecord, type InsertionColumn, type RecordName } from './data.js';
 import { drawRuler, drawCentre, drawReference, drawCoverage, drawReads, insertionMarks, insertionMarkAt, markStrip, COVERAGE_HEIGHT, FAR_MISMATCH_READS, defaultColours, theme, themeMode, themes, setRulerBase, patterns, textureTile, forgetTexture, surface, fonts, TOP_INSET, SHADE_CHOICES, shadedAt, type InkTexture } from './render.js';
-import { drawVariants, drawTableFeatures, svColumns, svMatches, svDetails, variantCard, variantSummary, isPass, type DrawnVariant, type TableFeature, type StructuralVariant, type VariantHit, type FeatureHit } from './variants.js';
+import { drawVariants, drawTableFeatures, svColumns, svMatches, svDetails, variantCard, variantSummary, isPass, eventKey, eventKept, byQuality, qualitySaid, breakendPlace, type DrawnVariant, type TableFeature, type StructuralVariant, type VariantHit, type FeatureHit } from './variants.js';
 import { fusionColumns, fusionMatches, fusionTitle, fusionEnd, fabricated, typedPlace, isPassing, FABRICATED, type Fusion } from './fusions.js';
 import { tableState, tableHTML, attachTables, filtered, sorted, sortBy, orderSaid, commonest, type Column, type TableState } from './tables.js';
 import { countRows, fieldRows, depthRows, exonRows, drawSashimi, sashimiList, junctionReads, chromosomeChart, chartReadout, type BaseCounts, type Depth, type ExonDepth, type Junction, type ChromosomeBar, type SashimiStrand } from './coverage.js';
@@ -10,7 +10,7 @@ import { readPanel as readPaneHTML, readPointAt, drawQualityStrip } from './read
 import { readCardHTML, readCardBase } from './readcard.js';
 import { whenOf, ruleSummary, rulesHelp, type TagRule } from './rules.js';
 import { Runner } from './runner.js';
-import { escape, icon, grouped, counted, bytes, card, field, shown, shownNumber, shown as shownPosition, setCoordinateBase, locationOf, copyPathHelp } from './ui.js';
+import { escape, icon, grouped, counted, bytes, card, field, shown, shownNumber, shown as shownPosition, placeShown, setCoordinateBase, locationOf, copyPathHelp } from './ui.js';
 import { nameHash, namesIn, ranked, tally, isDisagreement, verdictColour, primaryIn, supplementaryCount, distinctPlaces, placesOf, placeMark, referenceSpan, homologyBlock, aggregateCards,
   traceRows, contigsTouched, traceLocus, type MultimapRow, type MultimapEntry, type Ghost, type HomologyResult, type Aggregate } from './analysis.js';
 import { readViewLink, type ViewLink, type ComparRow } from './link.js';
@@ -721,7 +721,11 @@ async function ensureFeatures(pane: PaneView) {
   pane.featureLocus = asked;
   try {
     const items: (DrawnVariant[] | TableFeature[])[] = [];
-    for (const track of state.tracks) items.push((await rpc<DrawnVariant[] | TableFeature[]>('track', { path: track.path, ...interval, ...(track.layout ? { layout: track.layout } : {}) })).result);
+    for (const track of state.tracks) {
+      const { result } = await rpc<DrawnVariant[] | TableFeature[]>('track', { path: track.path, ...interval, ...(track.layout ? { layout: track.layout } : {}) });
+      for (const item of result) if ('structural' in item) item.file = track.path;
+      items.push(result);
+    }
     if (pane.featureLocus === asked) { pane.trackItems = items; pane.featureLocus = interval; scheduleDraw(true); }
   } catch (error) { if (pane.featureLocus === asked) pane.featureLocus = undefined; featuresFailedAt = performance.now(); setTimeout(() => scheduleDraw(), 3100); }
 }
@@ -737,7 +741,7 @@ function trackHit(pane: string, index: number, event: MouseEvent): VariantHit | 
   for (let at = hits.length - 1; at >= 0; at--) { const hit = hits[at]; if (x >= hit.x0 && x <= hit.x1 && y >= hit.y0 && y <= hit.y1) return hit; }
   return null;
 }
-const structuralOf = (variant: DrawnVariant) => variant.structural ? state.variantFiles.flatMap(file => file.variants).find(candidate => candidate.id === variant.structural) : undefined;
+const structuralOf = (variant: DrawnVariant) => variant.structural === null ? undefined : state.variantFiles.find(file => file.path === variant.file)?.variants[variant.structural];
 /** A click selects a variant or feature and says what it is in a card beside it, moving nothing. */
 async function clickTrack(pane: string, index: number, event: MouseEvent) {
   if (suppressClick) return;
@@ -757,7 +761,7 @@ async function clickTrack(pane: string, index: number, event: MouseEvent) {
   }
   const feature = hit.feature, track = state.tracks[index];
   state.selectedFeature = { track: index, row: feature.row }; scheduleDraw(true);
-  const place = feature.point ? `${region(pane).contig}:${shown(feature.start)}` : `${region(pane).contig}:${shown(feature.start)}-${grouped(feature.end)}`;
+  const place = feature.point ? `${region(pane).contig}:${shown(feature.start)}` : `${region(pane).contig}:${shown(feature.start)}-${shown(feature.end - 1)}`;
   const heading = track.labelHeading && feature.label ? `${track.labelHeading} ${feature.label}` : feature.label;
   const card = openCard(event.clientX, above, featureCard(place, [heading, trackName(track)].filter(Boolean).join(' · '), null, feature.point));
   const row = (await rpc<[string, string][]>('feature-row', { path: track.path, row: feature.row })).result;
@@ -786,7 +790,7 @@ function featureMenu(pane: string, index: number, event: MouseEvent): MenuItem[]
   if (!hit) return items;
   if ('variant' in hit) {
     const variant = hit.variant;
-    if (variant.structural) items.push({ label: 'Open', run: () => openVariant(variant) }, { label: 'Show in SVs', run: () => showVariantInPanel(variant) });
+    if (variant.structural !== null) items.push({ label: 'Open', run: () => openVariant(variant) }, { label: 'Show in SVs', run: () => showVariantInPanel(variant) });
     items.push({ label: 'Copy the Variant', run: () => copyToClipboard(() => variantSummary(variant)) });
   } else {
     const feature = hit.feature, contig = region(pane).contig;
@@ -885,7 +889,7 @@ async function showGeneCard(pane: string, event: MouseEvent) {
   card.onclick = click => {
     const action = (click.target as HTMLElement).closest<HTMLElement>('[data-gene-action]')?.dataset.geneAction;
     if (action === 'whole') { closeCard(); jump(geneLocus(line.gene), pane); }
-    if (action === 'copy') copyToClipboard(() => [line.gene.name, `${contig}:${line.gene.start}-${line.gene.end}`, line.gene.id, line.transcript?.name ?? '', line.transcript?.refSeq ?? ''].filter(Boolean).join(' '));
+    if (action === 'copy') copyToClipboard(() => [line.gene.name, `${contig}:${shownNumber(line.gene.start - 1)}-${shownNumber(line.gene.end - 1)}`, line.gene.id, line.transcript?.name ?? '', line.transcript?.refSeq ?? ''].filter(Boolean).join(' '));
   };
   if (!line.transcript || line.gene.imgt) return;
   // The first BAM's reads in this half, for the codons they carry.
@@ -1896,23 +1900,22 @@ function changeRule(index: number, field: string, value: string | boolean) {
 
 // Structural variants: an SV caller's VCF, its events listed, each opened where both its ends show.
 const sortKeysByShape = ['Start position', 'Strand', 'Soft clip', 'Pair orientation', 'Junction evidence', 'Base at the line'];
-const svPlace = (end: { contig: string; position: number }) => `${end.contig}:${grouped(end.position)}`;
 function structuralPanel(): PanelParts {
   const s = state.settings, all = state.variantFiles.flatMap(file => file.variants), columns = svColumns(themeMode(s)), active = state.activeVariant;
   const matching = filtered(all.filter(variant => svMatches(variant, state.svSearch) && (!state.svPass || isPass(variant.filter))), columns, state.svTable);
-  const rows = sorted(matching, columns, state.svTable, (a, b) => b.quality - a.quality);
+  const rows = sorted(matching, columns, state.svTable, byQuality);
   const pinned = `<div class="pinned-row">${picker('groupBy', 'GROUP READS', ['None', 'Junction evidence', 'Clipped side'].map(v => [v, v]))}${chip('colour-groups', 'Colour', s.colourBy === 'Group', 'Colour each read by its group')}</div>`
     + `<div class="pinned-row">${picker('sortKey', 'SORT', sortKeysByShape.map(v => [v, v]))}<button class="panel-close" data-action="sort-again" title="Sort again at the line, or the centre of the view, where it is now (⇧⌘R)">${icon('refresh')}</button></div>`;
   const filters = Object.values(state.svTable.only).filter(values => values.length).length + Object.keys(state.svTable.least).length;
   const body = pathBox('sv-path', 'An SV caller\'s VCF: Esvee, GRIDSS or Manta. A gs:// one is read with your gcloud login.')
     + loadedFiles(state.variantFiles.map(file => ({ name: shownName(file.path), detail: `${grouped(file.count)} ${file.structural ? (file.count === 1 ? 'SV' : 'SVs') : (file.count === 1 ? 'variant' : 'variants')}`, close: `variants:${file.path}` })))
-    + (active ? card(active.label, svDetails(active) + `<p class="dim small">QUAL ${grouped(active.quality)} · ${escape(active.filter)}</p>`) : '')
+    + (active ? card(placeShown(active.label), svDetails(active) + `<p class="dim small">${escape(qualitySaid(active))} · ${escape(active.filter)}</p>`) : '')
     + (!all.length ? '<p class="muted">Open... picks a VCF on this Mac; the box takes one in a bucket, at a URL or on a path.</p>'
       : `<div class="search-row"><input id="sv-search" type="search" value="${escape(state.svSearch)}" placeholder="Type, chr, chr:pos or chr:start-end" title="A type such as DEL, a chromosome, an end within a kilobase of chr:pos, or one in chr:start-end" spellcheck="false" autocomplete="off">${chip('sv-pass', 'PASS', state.svPass, 'Only variants whose FILTER is PASS')}</div>`
       + `<p class="count-line" title="Every one is listed, in the order the table is sorted. Click a heading to sort by it, or filter to narrow them.">${grouped(rows.length)} of ${grouped(all.length)}, ${orderSaid(state.svTable, columns)}</p>`
       + tableLinks('sv', state.svTable.hidden.length, filters)
-      + tableHTML('sv', rows, columns, state.svTable, { id: variant => variant.id, active: variant => variant.id === active?.id,
-        tooltip: variant => `${variant.label} · ${svPlace(variant.start)}${variant.end ? ` to ${svPlace(variant.end)}` : ''}` }));
+      + tableHTML('sv', rows, columns, state.svTable, { id: eventKey, active: variant => variant === active,
+        tooltip: variant => `${placeShown(variant.label)} · ${breakendPlace(variant.start)}${variant.end ? ` to ${breakendPlace(variant.end)}` : ''}` }));
   return { body, pinned, trailing: '<button class="small" data-action="open-variants" title="Choose an SV caller\'s VCF">Open…</button>' };
 }
 const tableLinks = (name: string, hidden: number, filters: number) => (hidden || filters) ? `<p class="table-links">${hidden ? `${counted(hidden, 'column')} hidden · <button class="link" data-action="table-show-all" data-table-name="${name}">show all</button>` : ''}`
@@ -2359,7 +2362,7 @@ function aggregatePanel(): PanelParts {
     for (let i = 0; i < c.start.length; i++) if (c.start[i] < view.end && c.end[i] > view.start) count++;
     return sum + count;
   }, 0);
-  const sentence = selection ? `${counted(state.selected.size, state.settings.selectionGrabsMates ? 'read' : 'record')} command clicked` : `${counted(inView, 'read')} in view, ${view.contig}:${grouped(view.start + 1)}-${grouped(view.end)}`;
+  const sentence = selection ? `${counted(state.selected.size, state.settings.selectionGrabsMates ? 'read' : 'record')} command clicked` : `${counted(inView, 'read')} in view, ${displayLocus(view, baseOffset())}`;
   return { trailing: `${state.aggregateWorking ? '<span class="spinner"></span>' : ''}<button class="small" data-action="aggregate-compute"${state.aggregateWorking ? ' disabled' : ''}>Compute</button>`,
     body: `<div class="scope-banner"><strong class="small">${selection ? 'Selection' : 'View'}</strong><code class="dim">${escape(sentence)}</code></div>`
       + (state.aggregate?.alignments ? aggregateCards(state.aggregate)
@@ -2500,7 +2503,7 @@ function readRealignCard(read: InspectedRead) {
   const piece = readPieces(read).find(([name]) => name === s.realignPiece) ?? readPieces(read)[0], building = chosen && state.realign.building.includes(`${chosen.path}|${tool}`);
   const result = readRealign.result;
   const sameProblem = chosen?.problem ? `<p class="small amber">${escape(chosen.problem)}</p>` + (chosen.canBuild ? `<div class="line start"><button class="small" data-build-index="${escape(chosen.path)}"${building ? ' disabled' : ''}>Build ${tool} Index</button>${building ? '<span class="spinner"></span>' : ''}</div><p class="dim small">Saved in REX's Alignment Indexes folder. A human genome can take an hour and tens of GB.</p>` : '') : '';
-  const hitRow = (hit: ReadHit, index: number) => `<div class="hit-row"><div class="line"><button class="link mono" data-read-hit="${index}">${escape(hit.contig)}:${grouped(hit.position)}</button>`
+  const hitRow = (hit: ReadHit, index: number) => `<div class="hit-row"><div class="line"><button class="link mono" data-read-hit="${index}">${escape(hit.contig)}:${shown(hit.position - 1)}</button>`
     + (hit.contig === read.contig && Math.abs(hit.position - (read.position + 1)) < 50 ? '<span class="same-place">same place</span>' : '') + `<span class="spacer"></span><small class="dim">${escape(hit.kind)}</small></div>`
     + `<small class="dim">${[hit.reverse ? 'reverse' : 'forward', `MQ ${hit.mapq >= 0 ? hit.mapq : '-'}`, `${hit.matched}/${hit.length} bp`, hit.nm !== null ? `NM ${hit.nm}` : '', hit.as !== null ? `AS ${hit.as}` : ''].filter(Boolean).join('   ')}</small>`
     + `<code class="dim">${cigarHTML(hit.cigar)}${hit.leftClip ? `   LC ${hit.leftClip}` : ''}${hit.rightClip ? `   RC ${hit.rightClip}` : ''}</code></div>`;
@@ -3503,11 +3506,16 @@ async function showWithoutBam(at?: Locus) {
 async function openVariants(path: string) {
   path = path.trim(); if (!path) return;
   if (state.variantFiles.some(file => file.path === path)) { log('info', 'variants', 'That VCF is already open'); return; }
-  const { result } = await rpc<{ structural: boolean; count: number; variants: StructuralVariant[]; first: Locus | null }>('structural-variants', { path });
+  const { result } = await rpc<{ structural: boolean; count: number; variants: StructuralVariant[]; first: Locus | null; damagedAfter: number | null }>('structural-variants', { path });
+  for (const variant of result.variants) variant.file = path;
   state.variantFiles.push({ path, structural: result.structural, count: result.count, variants: result.variants });
   if (!state.tracks.some(track => track.path === path)) state.tracks.push({ path, kind: 'variants' });
   for (const pane of paneViews.values()) pane.featureLocus = undefined;
   log('info', 'variants', `opened, ${counted(result.count, result.structural ? 'SV' : 'variant')}`);
+  if (result.damagedAfter !== null) {
+    const damaged = `${shownName(path)} is damaged part way, so the rest of it is missing. Read before that: ${counted(result.damagedAfter, 'record')}. Copy or make the file again, then open it again.`;
+    log('warning', 'variants', 'A warning, in the Problems panel', damaged); toast(damaged);
+  }
   await showWithoutBam(result.first ?? undefined);
   layout(); renderPanel();
 }
@@ -3775,9 +3783,9 @@ async function loadDesktopSession(session: any) {
     if (typeof tab.fusions?.path === 'string') await loadFusions(tab.fusions.path).catch(error => failed('session', error));
     if (tab.locus?.contig) jump(tab.locus);
     if (tab.compare?.contig) state.compare = clampLocus(tab.compare, contigLength(tab.compare));
-    const sv = state.variantFiles.flatMap(file => file.variants).find(variant => variant.id === tab.structuralVariant?.id);
+    const sv = eventKept(state.variantFiles.flatMap(file => file.variants), tab.structuralVariant);
     if (sv) { state.activeVariant = sv; state.version++; }
-    const fusion = state.fusions.find(candidate => candidate.id === tab.fusion?.id);
+    const fusion = state.fusions.find(candidate => candidate.id === tab.fusion?.id && candidate.up.chromosome === tab.fusion.contig && candidate.up.position === tab.fusion.position);
     if (fusion) state.activeFusion = fusion;
     // The reads picked, each in the BAM it was picked in, and the read open: its first base and the half nearest it name its place.
     for (const pick of tab.selection ?? []) { const read = sessionPick(pick); if (read) state.selected.set(selectionKey(read), read); }
@@ -4084,7 +4092,7 @@ document.addEventListener('click', event => {
   const target = event.target as HTMLElement, row = target.closest<HTMLElement>('[data-table-row]');
   if (row) {
     const id = row.dataset.rowId;
-    if (row.dataset.tableRow === 'sv') { const variant = state.variantFiles.flatMap(file => file.variants).find(candidate => candidate.id === id); if (variant) showStructuralVariant(variant); }
+    if (row.dataset.tableRow === 'sv') { const variant = state.variantFiles.flatMap(file => file.variants).find(candidate => eventKey(candidate) === id); if (variant) showStructuralVariant(variant); }
     if (row.dataset.tableRow === 'fusions') { const fusion = state.fusions.find(candidate => candidate.id === id); if (fusion) showFusion(fusion); }
   }
   const bar = target.closest<HTMLElement>('.chart-row[data-kind=chromosome]');
@@ -4353,7 +4361,7 @@ $('#locus').oninput = () => {
   suggestTimer = setTimeout(() => attempt(async () => {
     const { result } = await rpc<GeneInfo[]>('gene-suggestions', { ...geneOptions(), prefix: text });
     if (serial !== suggestSerial) return;
-    showSuggestions($('#locus'), result.map(gene => ({ label: gene.name, detail: `${gene.contig.replace(/^(?!chr)/, 'chr')}:${grouped(gene.start)}`,
+    showSuggestions($('#locus'), result.map(gene => ({ label: gene.name, detail: `${gene.contig.replace(/^(?!chr)/, 'chr')}:${shown(gene.start - 1)}`,
       choose: () => { $('#locus').blur(); jump(geneLocus(gene)); } })));
   }), 120);
 };
@@ -4564,7 +4572,7 @@ function runRoute(route: 'bwa' | 'tars') {
     // A picked index of the BAM's build first, then the references known here, as the desktop's BWA takes them.
     const build = state.sources.find(source => source.kind === 'bam' && !source.demo)?.meta.build;
     const { result } = await rpc<{ report: string; aligner: string; reference: string | null; sidecar: string | null; index: { prefix: string; place: string } | null }>('tars',
-      { ...data, route, references: knownReferences(), ...(build ? { build } : {}), sidecars: String(data.sidecars).split('\n').map(line => line.trim()).filter(Boolean) });
+      { ...data, route, zeroBased: baseOffset() === 0, references: knownReferences(), ...(build ? { build } : {}), sidecars: String(data.sidecars).split('\n').map(line => line.trim()).filter(Boolean) });
     // Which reference, aligner, index and sidecar the run used, and where the index was.
     const used = [result.reference ? `reference ${shownName(result.reference)}` : '', result.aligner, result.index ? `its index ${result.index.place}` : '', result.sidecar ? `sidecar ${shownName(result.sidecar)}` : ''].filter(Boolean).join(' · ');
     $('#align-results').innerHTML = `<p class="dim small" data-sensitive title="${escape(result.index?.prefix ?? '')}">${escape(used)}</p><pre>${escape(result.report)}</pre>`; $('#align-status').textContent = 'Finished';

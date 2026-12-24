@@ -30,7 +30,7 @@ test('an SV caller’s VCF is joined into events by their mates, listed and draw
   const deletion = result.variants.find(variant => variant.kind === 'DEL');
   assert.equal(deletion.label, 'DEL 1,000 bp'); assert.equal(deletion.start.edge, 2000); assert.equal(deletion.end.edge, 2999);
   const drawn = (await engine.request({ method: 'track', path: vcf, contig: 'chr1', start: 0, end: 10000 })).result;
-  assert.deepEqual(drawn.map(variant => [variant.kind, variant.pass, variant.structural]), [['DEL', true, 'delo'], ['BND', false, 'sgl']]);
+  assert.deepEqual(drawn.map(variant => [variant.kind, variant.pass, variant.structural]), [['DEL', true, deletion.key], ['BND', false, result.variants.find(variant => variant.id === 'sgl').key]]);
 });
 
 test('a table is staged with the layout its headings suggest, drawn as laid out, and its rows read back', { skip }, async t => {

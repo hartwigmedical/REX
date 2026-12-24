@@ -126,7 +126,7 @@ const length = (bases: number) => bases >= 1e6 ? `${(bases / 1e6).toFixed(1)} Mb
 /** The card a click on a gene opens, as GeneCard.swift lays it out. `position` is 1-based. */
 export function geneCard(line: GeneLine, contig: string, position: number, build: number, place: GenePlaceInfo | null): string {
   const gene = line.gene, transcript = gene.imgt ? undefined : line.transcript, chromosome = contig.replace(/^chr/, '');
-  const where = `${contig}:${gene.start.toLocaleString('en-US')}-${gene.end.toLocaleString('en-US')}`;
+  const where = `${contig}:${shown(gene.start - 1)}-${shown(gene.end - 1)}`;
   const parts = transcript ? [transcript.name, transcript.refSeq, transcript.mane ?? '', transcript.biotype.replace(/_/g, ' '), `${transcript.exons.length} exon${transcript.exons.length === 1 ? '' : 's'}`].filter(Boolean) : [];
   let at = '';
   if (place?.region) {

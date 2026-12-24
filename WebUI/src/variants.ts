@@ -1,26 +1,44 @@
 import type { Locus } from './types.js';
 import { Scale, type InsertionColumn } from './data.js';
 import { surface, fonts, type Theme } from './render.js';
-import { escape, grouped, field } from './ui.js';
+import { escape, grouped, field, shown, shownNumber, placeShown, placeSought, isBetween } from './ui.js';
 import type { Column } from './tables.js';
 
 /** One end of a structural variant, 1-based as the VCF writes it; `edge` is the junction, 0-based, as GBCore's. */
 export interface Breakend { contig: string; position: number; orientation: number; edge: number }
-/** A structural variant as the engine reads an SV caller's VCF: its ends joined, its INFO kept in order. */
-export interface StructuralVariant {
-  id: string; kind: string; start: Breakend; end: Breakend | null; quality: number; filter: string; homology: string; inserted: string;
+/** A record's QUAL, null where it gives none, and as a card writes it. */
+interface Quality { quality: number | null; qualityText: string | null }
+/**
+ * A structural variant as the engine reads an SV caller's VCF: its ends joined, its INFO kept in order. `key` is its place
+ * among its file's, by which it is told from another: its ID may be `.`, or another event's too.
+ */
+export interface StructuralVariant extends Quality {
+  key: number; file?: string; id: string; kind: string; start: Breakend; end: Breakend | null; filter: string; homology: string; inserted: string;
   support: number | null; length: number | null; label: string; fields: [string, string][];
 }
-/** A VCF record as its track draws it. */
-export interface DrawnVariant {
-  id: string; contig: string; start: number; end: number; label: string; kind: string; interval: boolean; pass: boolean; filter: string;
-  quality: number; reference: string; alternate: string; mate: string | null; structural: string | null;
+/**
+ * A VCF record as its track draws it. `id` is REX's own, for the one clicked, and `name` the record's; `firstBase` is where
+ * its mark starts, past the base before a deletion; `structural` is the `key` of the event it is drawn for.
+ */
+export interface DrawnVariant extends Quality {
+  id: string; name: string; contig: string; start: number; end: number; firstBase: number; label: string; kind: string; interval: boolean; pass: boolean; filter: string;
+  reference: string; alternate: string; mate: string | null; structural: number | null; file?: string;
 }
 /** A VCF opened: an SV caller's, whose events the SV panel lists, or any other, drawn as a track. */
 export interface VariantFile { path: string; structural: boolean; count: number; variants: StructuralVariant[] }
+/** What tells an SV caller's event from every other open. */
+export const eventKey = (variant: StructuralVariant) => `${variant.key} ${variant.file ?? ''}`;
+/** The event a session kept: by its ID, and by where it starts, as an ID can be `.` or two events'. */
+export const eventKept = (variants: StructuralVariant[], kept?: { id?: string; contig?: string; position?: number }) =>
+  variants.find(variant => variant.id === kept?.id && variant.start.contig === kept.contig && variant.start.position === kept.position);
 
 export const isPass = (filter: string) => filter === 'PASS' || filter === '.' || filter === '';
-const place = (end: Breakend) => `${end.contig}:${grouped(end.position)}`;
+export const breakendPlace = (end: Breakend) => `${end.contig}:${shown(end.position - 1)}`;
+export const qualitySaid = (variant: Quality) => variant.qualityText === null ? 'No QUAL' : `QUAL ${variant.qualityText}`;
+/** A missing QUAL below every other. */
+const qualityOf = (variant: Quality) => variant.quality ?? -Infinity;
+/** Best quality first, as rows a table's own order leaves together are listed. */
+export const byQuality = (a: Quality, b: Quality) => a.quality === b.quality ? 0 : qualityOf(b) > qualityOf(a) ? 1 : -1;
 const bare = (contig: string) => contig.toLowerCase().replace(/^chr/, '');
 
 /** Whether a search names it, as StructuralVariant.matches: a type, a chromosome, an end within a kilobase of chr:pos, or one in chr:start-end. */
@@ -28,14 +46,10 @@ export function svMatches(variant: StructuralVariant, text: string): boolean {
   const query = text.trim();
   if (!query) return true;
   if (query.toUpperCase() === variant.kind) return true;
-  const ends = variant.end ? [variant.start, variant.end] : [variant.start];
-  const [contig, range] = query.toLowerCase().replace(/,/g, '').split(/:(.*)/s);
-  const here = ends.filter(end => bare(end.contig) === bare(contig));
-  if (range === undefined) return here.length > 0;
-  const bounds = range.split('-').map(Number).filter(Number.isFinite);
-  if (!bounds.length) return false;
-  const [low, high] = bounds.length === 2 ? [bounds[0], bounds[1]] : [bounds[0] - 1000, bounds[0] + 1000];
-  return here.some(end => low <= end.position && end.position <= high);
+  const sought = placeSought(query); if (!sought) return true;
+  const { chromosome, between } = sought, ends = variant.end ? [variant.start, variant.end] : [variant.start];
+  const here = ends.filter(end => bare(end.contig) === chromosome);
+  return between === null ? here.length > 0 : !!between && here.some(end => isBetween(end.position, between));
 }
 
 /** Desktop REX's variant colours (RenderTheme.variant), light, dark and matrix. */
@@ -57,23 +71,23 @@ export function svColumns(mode: 'light' | 'dark' | 'matrix'): Column<StructuralV
   return [
     { key: 'TYPE', width: 34, value: v => v.kind, showOnly: true, cell: v => `<b style="color:${variantColour(v.kind, mode)}">${escape(v.kind)}</b>` },
     { key: 'CHR', width: 52, value: v => v.start.contig, showOnly: true },
-    { key: 'POS', width: 76, numeric: true, value: v => v.start.position, cell: v => grouped(v.start.position) },
+    { key: 'POS', width: 76, numeric: true, value: v => v.start.position, cell: v => shown(v.start.position - 1) },
     { key: 'LEN', width: 62, numeric: true, descendingFirst: true, atLeast: [50, 1000, 10000, 100000, 1000000], value: v => v.length ?? 0, cell: v => v.length === null ? '' : grouped(v.length) },
-    { key: 'QUAL', width: 44, numeric: true, descendingFirst: true, atLeast: [1, 5, 10, 50, 100, 500], value: v => Math.round(v.quality), cell: v => grouped(v.quality) },
+    { key: 'QUAL', width: 44, numeric: true, descendingFirst: true, atLeast: [1, 5, 10, 50, 100, 500], value: v => Math.trunc(qualityOf(v)), cell: v => escape(v.qualityText ?? '') },
     { key: 'VF', width: 34, numeric: true, descendingFirst: true, atLeast: [1, 5, 10, 50, 100, 500], value: v => v.support ?? 0, cell: v => v.support === null ? '' : grouped(v.support) },
     { key: 'CHR END', width: 52, value: v => v.end?.contig ?? '', showOnly: true },
-    { key: 'POS END', width: 76, numeric: true, value: v => position(v.end), cell: v => v.end ? grouped(v.end.position) : '' },
+    { key: 'POS END', width: 76, numeric: true, value: v => position(v.end), cell: v => v.end ? shown(v.end.position - 1) : '' },
     { key: 'FILTER', width: 80, grows: true, value: v => v.filter, showOnly: true, cell: v => `<span class="dim small">${escape(v.filter)}</span>` },
   ];
 }
 
 /** Both ends, which side of each the kept sequence lies, then what the caller says, every INFO field under a disclosure. */
 export function svDetails(variant: StructuralVariant): string {
-  const end = (label: string, breakend: Breakend) => `<div class="sv-end"><span>${label}</span><code>${escape(place(breakend))}</code><small>${breakend.orientation === 1 ? 'keeps left ⟩' : '⟨ keeps right'}</small></div>`;
+  const end = (label: string, breakend: Breakend) => `<div class="sv-end"><span>${label}</span><code>${escape(breakendPlace(breakend))}</code><small>${breakend.orientation === 1 ? 'keeps left ⟩' : '⟨ keeps right'}</small></div>`;
   const info = (key: string) => variant.fields.find(([name]) => name === key)?.[1];
   const inserted = variant.inserted.length > 40 ? `${variant.inserted.slice(0, 40)}…, ${variant.inserted.length} bp` : variant.inserted;
   return end('FROM', variant.start) + (variant.end ? end('TO', variant.end) : '')
-    + field('ID', variant.id) + (variant.length !== null ? field('Length', `${grouped(variant.length)} bp`) : '')
+    + (variant.id !== '.' ? field('ID', variant.id) : '') + (variant.length !== null ? field('Length', `${grouped(variant.length)} bp`) : '')
     + (variant.homology ? field('Homology', variant.homology) : '') + (variant.inserted ? field('Inserted', inserted) : '')
     + (variant.support !== null ? field('Support', `${variant.support} fragments`) : '')
     + (info('CIPOS') ? field('CIPOS', info('CIPOS')) : '') + (info('CIEND') ? field('CIEND', info('CIEND')) : '')
@@ -82,14 +96,14 @@ export function svDetails(variant: StructuralVariant): string {
 
 /** A variant on a line, as Copy puts it. */
 export const variantSummary = (variant: DrawnVariant) =>
-  [variant.label, `${variant.contig}:${variant.start + 1}`, variant.id, variant.filter].filter(text => text && text !== '.').join(' ');
+  [placeShown(variant.label), `${variant.contig}:${shownNumber(variant.start)}`, variant.name, variant.filter].filter(text => text && text !== '.').join(' ');
 
 /** What clicking a variant says beside it, as VariantCard: a structural one in full with Open, any other its record. */
 export function variantCard(variant: DrawnVariant, structural: StructuralVariant | undefined): string {
   const pass = isPass(variant.filter);
-  const about = `<div class="variant-about"><code>${escape(variant.contig)}:${grouped(variant.start + 1)}</code>  <code>${escape(variant.reference)} &gt; ${escape(variant.alternate)}</code>`
-    + (variant.id && variant.id !== '.' ? `<br><code class="dim">${escape(variant.id)}</code>` : '') + (variant.mate ? `<br><span class="dim">Mate </span><code class="dim">${escape(variant.mate)}</code>` : '') + '</div>';
-  return `<div class="variant-card"><div class="variant-head"><strong>${escape(variant.label)}</strong><span class="filter-capsule${pass ? ' pass' : ''}">${escape(pass ? 'PASS' : variant.filter)}</span><span class="spacer"></span><small class="dim">QUAL ${Math.trunc(variant.quality)}</small></div>`
+  const about = `<div class="variant-about"><code>${escape(variant.contig)}:${shown(variant.start)}</code>  <code>${escape(variant.reference)} &gt; ${escape(variant.alternate)}</code>`
+    + (variant.name !== '.' ? `<br><code class="dim">${escape(variant.name)}</code>` : '') + (variant.mate ? `<br><span class="dim">Mate </span><code class="dim">${escape(placeShown(variant.mate))}</code>` : '') + '</div>';
+  return `<div class="variant-card"><div class="variant-head"><strong>${escape(placeShown(variant.label))}</strong><span class="filter-capsule${pass ? ' pass' : ''}">${escape(pass ? 'PASS' : variant.filter)}</span><span class="spacer"></span><small class="dim">${escape(qualitySaid(variant))}</small></div>`
     + (structural ? svDetails(structural) : about)
     + `<hr><div class="button-row">${structural ? '<button class="small" data-variant-action="open" title="See both ends: in one view when they are near, else across the split">Open</button><button class="small" data-variant-action="panel">Show in SVs</button>' : ''}<button class="small" data-variant-action="copy">Copy the variant</button></div></div>`;
 }
@@ -112,10 +126,10 @@ export function drawVariants(canvas: HTMLCanvasElement, variants: DrawnVariant[]
   }
   ctx.font = `bold 8px ${fonts.system}`;
   const x = (position: number) => sc.x(position);
-  const extent = (variant: DrawnVariant): [number, number] => { const x0 = x(variant.start); return variant.interval ? [x0, Math.max(x(variant.end), x0 + 2)] : [x0 - 2, x0 + 3]; };
+  const extent = (variant: DrawnVariant): [number, number] => { const x0 = x(variant.firstBase); return variant.interval ? [x0, Math.max(x(variant.end), x0 + 2)] : [x0 - 2, x0 + 3]; };
   const free: number[] = [];
   const lanes = variants.map(variant => {
-    const [x0, mark] = extent(variant), x1 = variant.interval ? mark : mark + 3 + ctx.measureText(variant.label).width;
+    const [x0, mark] = extent(variant), x1 = variant.interval ? mark : mark + 3 + ctx.measureText(placeShown(variant.label)).width;
     let lane = free.findIndex(end => end < x0 - 2);
     if (lane < 0) { lane = free.length; free.push(x1); } else free[lane] = x1;
     return lane;
@@ -135,7 +149,7 @@ export function drawVariants(canvas: HTMLCanvasElement, variants: DrawnVariant[]
     if (variant.id === selected) { ctx.strokeStyle = palette.selection; ctx.lineWidth = 1.5; ctx.strokeRect(left - 1.5, y - 1.5, right - left + 3, h + 3); }
     // A label inside a span with room for it; a mark's beside it.
     if (lane >= 10) {
-      const label = variant.interval ? variant.kind : variant.label, size = ctx.measureText(label).width;
+      const label = variant.interval ? variant.kind : placeShown(variant.label), size = ctx.measureText(label).width;
       if (variant.interval && right - left > size + 6) { ctx.fillStyle = palette.background; ctx.fillText(label, Math.max(left, 0) + 3, y); }
       else if (!variant.interval) { ctx.fillStyle = colour; ctx.fillText(label, right + 3, y); }
     }

@@ -43,7 +43,7 @@ function pointCard(read: InspectedRead): string {
   const place = `${read.contig}:${shown(point.position)}`, quality = (offset: number) => read.qualities?.[offset];
   if (point.kind === 'insertion') {
     const bases = (read.sequence ?? '').slice(point.queryOffset!, point.queryOffset! + point.length!);
-    return card(`${point.length} bp inserted after ${read.contig}:${grouped(point.position)}`, [...bases].map((base, at) =>
+    return card(`${point.length} bp inserted after ${read.contig}:${shown(point.position - 1)}`, [...bases].map((base, at) =>
       field(`Base ${at + 1}`, `${base}${quality(point.queryOffset! + at) !== undefined ? `, quality ${quality(point.queryOffset! + at)}` : ''}`)).join('') || '<p class="muted">Reading the bases…</p>');
   }
   if (point.kind === 'deletion' || point.kind === 'skip') return card(`${point.kind === 'deletion' ? 'Deleted' : 'Spliced over'}, at ${place}`, '<p class="muted">The read has no base here.</p>');
@@ -67,16 +67,16 @@ function mateCard(read: InspectedRead): string {
   // A supplementary is a piece of its read, so its mate is named as the read's: SAM gives every record of a pair the other
   // read's primary as its mate.
   const title = read.flag & 2048 && read.pairEnd ? `Mate of ${read.pairEnd}: ${read.pairEnd === 'R1' ? 'R2' : 'R1'}` : 'Mate';
-  if (!mate) return read.mateContig ? card(title, field('Position', `${read.mateContig}:${grouped((read.matePosition ?? 0) + 1)}`, false, goTo(read.mateContig, Math.max(0, (read.matePosition ?? 0) - 300), (read.matePosition ?? 0) + 700))) : '';
+  if (!mate) return read.mateContig ? card(title, field('Position', `${read.mateContig}:${shown(read.matePosition ?? 0)}`, false, goTo(read.mateContig, Math.max(0, (read.matePosition ?? 0) - 300), (read.matePosition ?? 0) + 700))) : '';
   return card(title, field('Position', `${mate.contig}:${shown(mate.position)}`, false, goTo(mate.contig, Math.max(0, mate.position - 300), mate.end + 300))
-    + field('End', grouped(mate.end)) + field('Span', `${grouped(mate.end - mate.position)} bp`) + field('MAPQ', mate.mapq) + field('Strand', strandOf(mate.flag))
+    + field('End', shown(mate.end - 1)) + field('Span', `${grouped(mate.end - mate.position)} bp`) + field('MAPQ', mate.mapq) + field('Strand', strandOf(mate.flag))
     + fieldHTML('CIGAR', cigarHTML(mate.cigar)) + field('Clipped', clipped(mate)) + (mate.tags?.AS ? field('AS', mate.tags.AS.replace(/^i:/, '')) : '') + (mate.tags?.NM ? field('NM', mate.tags.NM.replace(/^i:/, '')) : ''));
 }
 
 function otherAlignments(read: InspectedRead): string {
   const rows = [
-    ...(read.supplementary ?? []).map(hit => fieldHTML('Supplementary', `${escape(`${hit.contig}:${grouped(hit.position)} ${hit.strand}`)} ${cigarHTML(hit.cigar)} · MAPQ ${hit.mapq}`, false, goTo(hit.contig, Math.max(0, hit.position - 301), hit.position + 700))),
-    ...(read.alternatives ?? []).map(hit => fieldHTML('Alternative', `${escape(`${hit.contig}:${grouped(hit.position)} ${hit.strand}`)} ${cigarHTML(hit.cigar)} · NM ${escape(hit.nm)}`, false, goTo(hit.contig, Math.max(0, hit.position - 301), hit.position + 700))),
+    ...(read.supplementary ?? []).map(hit => fieldHTML('Supplementary', `${escape(`${hit.contig}:${shown(hit.position - 1)} ${hit.strand}`)} ${cigarHTML(hit.cigar)} · MAPQ ${hit.mapq}`, false, goTo(hit.contig, Math.max(0, hit.position - 301), hit.position + 700))),
+    ...(read.alternatives ?? []).map(hit => fieldHTML('Alternative', `${escape(`${hit.contig}:${shown(hit.position - 1)} ${hit.strand}`)} ${cigarHTML(hit.cigar)} · NM ${escape(hit.nm)}`, false, goTo(hit.contig, Math.max(0, hit.position - 301), hit.position + 700))),
   ];
   return rows.length ? card('Other alignments', rows.join('')) : '';
 }
@@ -115,7 +115,7 @@ export function readPanel(read: InspectedRead, loading: boolean, bam = sourceTit
     + `<div class="button-row"><span>REALIGN</span><button class="chip" data-action="bwa-read"${read.sequence ? '' : ' disabled'} title="Align the read with bwa-mem2 -Y against the genome, as the DNA pipeline does">BWA…</button>`
     + `<button class="chip" data-action="tars-read"${read.sequence ? '' : ' disabled'} title="Align the read with bwa-mem2 against the genome with transcripts, then lift it to the genome with TARS, as the RNA pipeline does">BWA + TARS…</button></div>`
     + pointCard(read)
-    + card('Alignment', field('Position', `${read.contig}:${shown(read.position)}`) + field('End', grouped(read.end)) + field('Span', `${grouped(read.end - read.position)} bp`)
+    + card('Alignment', field('Position', `${read.contig}:${shown(read.position)}`) + field('End', shown(read.end - 1)) + field('Span', `${grouped(read.end - read.position)} bp`)
       + (read.cigar ? field('Clipped', clipped(read as ReadDetail)) : '')
       // A tag holding CIGARs, MC, SA or XA, has them in their operations' colours.
       + Object.entries(read.tags ?? {}).filter(([key]) => !['tp', 't0'].includes(key)).map(([key, value]) => { const place = cigarPlace(key); return place === null ? field(key, value, key === 'RG') : fieldHTML(key, cigarHTML(value, place)); }).join(''))

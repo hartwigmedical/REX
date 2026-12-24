@@ -1,4 +1,4 @@
-import { escape, shown } from './ui.js';
+import { escape, shown, placeSought, isBetween } from './ui.js';
 import type { Column } from './tables.js';
 
 /** One end of a fusion as Isofox writes it: 1-based; `edge` the junction, 0-based, as GBCore's. */
@@ -30,16 +30,10 @@ export function typedPlace(text: string): [string, number] | null {
 const bare = (name: string) => name.toLowerCase().replace(/^chr/, '');
 /** Whether a fusion answers a search, as IsofoxFusion.matches: a chromosome, a place on one, or part of either gene's name. */
 export function fusionMatches(fusion: Fusion, query: string): boolean {
-  const text = query.trim().replace(/,/g, '');
-  if (!text) return true;
-  const [contig, range] = text.split(/:(.*)/s), on = [fusion.up, fusion.down].filter(end => bare(end.chromosome) === bare(contig));
-  if (range !== undefined) {
-    const bounds = range.split('-').map(Number).filter(Number.isFinite);
-    if (!bounds.length) return false;
-    const [low, high] = bounds.length === 2 ? [bounds[0], bounds[1]] : [bounds[0] - 1000, bounds[0] + 1000];
-    return on.some(end => low <= end.position && end.position <= high);
-  }
-  const chromosome = bare(contig);
+  const text = query.trim().replace(/,/g, ''), sought = placeSought(text);
+  if (!sought) return true;
+  const { chromosome, between } = sought, on = [fusion.up, fusion.down].filter(end => bare(end.chromosome) === chromosome);
+  if (between !== null) return !!between && on.some(end => isBetween(end.position, between));
   if (/^\d+$/.test(chromosome) || ['x', 'y', 'm', 'mt'].includes(chromosome)) return on.length > 0;
   const lower = text.toLowerCase();
   return fusion.up.gene.toLowerCase().includes(lower) || fusion.down.gene.toLowerCase().includes(lower);

@@ -37,6 +37,8 @@ final class WebEngine {
     private var readerReferences: [String: WebReferenceBlocks] = [:]
     private var withoutReference: Set<String> = []
     private var variants: [String: VariantTrack] = [:]
+    /// Which of its file's each SV caller's event is, by which the page names one: its ID may be `.`, or another's too.
+    private var events: [String: [StructuralVariant: Int]] = [:]
     private var tables: [String: FeatureTable] = [:]
     /// Each table's track per layout its column picker chose.
     private var features: [String: FeatureTrack] = [:]
@@ -707,13 +709,17 @@ final class WebEngine {
             return .json(["bases": sequence.bases(contig: contig, start: region.start, end: region.end).map { String(decoding: $0, as: UTF8.self) } ?? ""])
         case "track":
             let path = try required(input, "path"), region = try locus(input)
-            if Self.isVariantFile(path) { return .json(try variantTrack(path).variants(in: region).map(Self.json)) }
+            if Self.isVariantFile(path) {
+                let track = try variantTrack(path)
+                return .json(track.variants(in: region).map { Self.json($0, event: $0.structural.flatMap { events[path]?[$0] }) })
+            }
             return .json(try featureTrack(path, input["layout"] as? [String: Any]).features(in: region).map {
                 ["start": $0.start, "end": $0.end, "label": $0.label, "row": $0.id, "point": $0.isPoint] as [String: Any]
             })
         case "close-track":
             let path = try required(input, "path")
             variants[path] = nil
+            events[path] = nil
             tables[path] = nil
             for key in features.keys where key.hasPrefix(path + "\n") { features[key] = nil }
             return .json(["closed": true])
@@ -814,7 +820,9 @@ final class WebEngine {
             let count = track.structuralVariants.isEmpty
                 ? track.contigs.reduce(0) { $0 + track.variants(in: Locus(contig: $1.name, start: 0, end: max(1, $1.length))).count }
                 : track.structuralVariants.count
-            return .json(["structural": !track.structuralVariants.isEmpty, "count": count, "variants": track.structuralVariants.map(Self.json),
+            return .json(["structural": !track.structuralVariants.isEmpty, "count": count,
+                          "variants": track.structuralVariants.enumerated().map { Self.json($0.element, key: $0.offset) },
+                          "damagedAfter": track.damagedAfter as Any? ?? NSNull(),
                           "first": track.first.map { ["contig": $0.contig, "start": $0.start, "end": $0.end] } as Any? ?? NSNull()])
         case "fusion-support":
             // The fragments with a read at each breakend, as the desktop finds them once both halves hold the reads
@@ -887,7 +895,7 @@ final class WebEngine {
             let read = TarsRun.Read(name: input["name"] as? String ?? "Entered sequence", bases: try required(input, "sequence"), isReverse: false, isFirst: true)
             let result = try TarsRun.run(read, mate: nil, tools: tools, sources: references, progress: progress)
             // Which reference, aligner, index and sidecar the run used, and where the index was, as the desktop's dialog says.
-            return .json(["report": result.report(readName: read.name, from: .one), "aligner": result.aligner.rawValue,
+            return .json(["report": result.report(readName: read.name, from: input["zeroBased"] as? Bool == true ? .zero : .one), "aligner": result.aligner.rawValue,
                           "reference": result.reference as Any? ?? NSNull(), "sidecar": result.sidecar as Any? ?? NSNull(),
                           "index": result.index.map { ["prefix": $0.prefix, "place": $0.place.rawValue] } as Any? ?? NSNull()])
         case "pick-index":
@@ -1159,10 +1167,19 @@ final class WebEngine {
         return encoded
     }
 
-    static func json(_ variant: StructuralVariant) -> [String: Any] {
+    /// A QUAL as the page sorts by it and as it is written: null where the record gives none, and one past any number,
+    /// which JSON has no way to write, as the largest.
+    private static func quality(_ quality: Double?) -> (number: Any, text: Any) {
+        guard let quality else { return (NSNull(), NSNull()) }
+        let largest = Double.greatestFiniteMagnitude
+        return (min(max(quality, -largest), largest), Variant.whole(quality))
+    }
+
+    static func json(_ variant: StructuralVariant, key: Int) -> [String: Any] {
         let end: (StructuralVariant.Breakend) -> [String: Any] = { ["contig": $0.contig, "position": $0.position, "orientation": $0.orientation, "edge": $0.edge] }
-        return ["id": variant.id, "kind": variant.kind.rawValue, "start": end(variant.start), "end": variant.end.map(end) as Any? ?? NSNull(),
-                "quality": variant.quality.flatMap { $0.isFinite ? $0 : nil } ?? 0, "filter": variant.filter, "homology": variant.homology, "inserted": variant.inserted,
+        let quality = quality(variant.quality)
+        return ["key": key, "id": variant.id, "kind": variant.kind.rawValue, "start": end(variant.start), "end": variant.end.map(end) as Any? ?? NSNull(),
+                "quality": quality.number, "qualityText": quality.text, "filter": variant.filter, "homology": variant.homology, "inserted": variant.inserted,
                 "support": variant.support as Any? ?? NSNull(), "length": variant.length as Any? ?? NSNull(), "label": variant.label(from: .one),
                 "fields": variant.fields.map { [$0.key, $0.value] }]
     }
@@ -1528,6 +1545,7 @@ final class WebEngine {
         if let kept = variants[path] { return kept }
         let track = try VariantTrack(path: path)
         variants[path] = track
+        events[path] = Dictionary(track.structuralVariants.enumerated().map { ($0.element, $0.offset) }, uniquingKeysWith: { first, _ in first })
         return track
     }
 
@@ -1563,12 +1581,16 @@ final class WebEngine {
          "zeroBased": layout.zeroBased]
     }
 
-    /// A VCF record as its track draws it and its card describes it.
-    static func json(_ variant: Variant) -> [String: Any] {
-        ["id": "\(variant.contig):\(variant.start)-\(variant.end) \(variant.name) \(variant.reference)>\(variant.alternate)", "contig": variant.contig, "start": variant.start, "end": variant.end, "label": variant.label(from: .one),
-         "kind": variant.kind.rawValue, "interval": variant.kind.isInterval, "pass": variant.isPass, "filter": variant.filter,
-         "quality": variant.quality.flatMap { $0.isFinite ? $0 : nil } ?? 0, "reference": variant.reference, "alternate": variant.alternate,
-         "mate": variant.partner(from: .one) as Any? ?? NSNull(), "structural": variant.structural?.id as Any? ?? NSNull()]
+    /// A VCF's call as its track draws it and its card describes it. `id` is REX's own, for the one clicked, and `event`
+    /// the event it is drawn for, by its place in the file.
+    static func json(_ variant: Variant, event: Int?) -> [String: Any] {
+        let quality = quality(variant.quality)
+        return ["id": "\(variant.contig):\(variant.start)-\(variant.end) \(variant.name) \(variant.reference)>\(variant.alternate)" + (event.map { " #\($0)" } ?? ""),
+                "name": variant.name, "contig": variant.contig, "start": variant.start, "end": variant.end, "firstBase": variant.firstBase,
+                "label": variant.label(from: .one), "kind": variant.kind.rawValue, "interval": variant.kind.isInterval,
+                "pass": variant.isPass, "filter": variant.filter, "quality": quality.number, "qualityText": quality.text,
+                "reference": variant.reference, "alternate": variant.alternate,
+                "mate": variant.partner(from: .one) as Any? ?? NSNull(), "structural": event as Any? ?? NSNull()]
     }
 }
 

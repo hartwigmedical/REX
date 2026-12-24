@@ -147,13 +147,19 @@ function sessionEnded(reply: { ended?: boolean }) { if (reply.ended) try { sessi
 
 // Engine requests and the log.
 type Level = 'detail' | 'info' | 'warning' | 'error';
-let logs: { level: Level; method: string; message: string; time: string }[] = [];
+let logs: { level: Level; method: string; message: string; time: string; problem?: string }[] = [];
+/** What went wrong, as the Problems panel lists it, in full. */
+const problems = () => logs.filter(item => item.level === 'error' || item.problem);
 const browserTrace: { name: string; cat: string; ph: string; ts: number; dur: number; pid: number; tid: number }[] = [];
 function measured(name: string, start: number, thread = 1) { browserTrace.push({ name, cat: 'REX Web', ph: 'X', ts: start * 1000, dur: (performance.now() - start) * 1000, pid: 1, tid: thread }); if (browserTrace.length > 5000) browserTrace.shift(); }
-function log(level: Level, method: string, message: string) {
-  logs.push({ level, method, message, time: new Date().toLocaleTimeString() }); logs = logs.slice(-300);
+/**
+ * A line of the log: what was done, with counts and times, and never a file, a read or a place, as the log is there to be
+ * copied and shared. `problem` is what went wrong in full, which the Problems panel alone has.
+ */
+function log(level: Level, method: string, message: string, problem?: string) {
+  logs.push({ level, method, message, time: new Date().toLocaleTimeString(), ...(problem ? { problem } : {}) }); logs = logs.slice(-300);
   $('#log-latest').textContent = message; $('#log-latest').className = level;
-  const errors = logs.filter(item => item.level === 'error').length;
+  const errors = problems().length;
   $('#log-errors').hidden = !errors; $('#log-errors').textContent = errors; $('#problem-badge').hidden = !errors; $('#problem-badge').textContent = errors;
   $('#health').classList.toggle('failing', errors > 0);
   if (!$('#log').hidden) renderLog();
@@ -207,6 +213,8 @@ function showWaits() {
   if (genome) { $('#genome-status').hidden = false; setText($('#genome-status'), genome); }
   $('#health').title = said[0] && !$('#health').classList.contains('failing') ? said[0].line : 'Problems';
 }
+/** A failure, its own words kept for the Problems panel. */
+const failed = (method: string, error: any) => log('error', method, 'A failure, in the Problems panel', error?.message ?? String(error));
 /** A request a newer one replaced, or one stopped, which says nothing: what replaced it, or the person, speaks for it. */
 const unwanted = (error: any) => error?.name === 'AbortError' || /Superseded|^Stopped$/.test(error?.message ?? '');
 /** `signal` aborts the request, as a newer read of the view replacing it does: the server stops it too. */
@@ -220,7 +228,7 @@ async function rpc<T = any>(method: EngineMethod, input: Record<string, any> = {
     const binary = response.headers.get('Content-Type')?.startsWith('application/octet-stream');
     const result = binary ? await response.arrayBuffer() : await response.json();
     return { result, engineMs: Number(response.headers.get('X-REX-Engine-Ms')), serverMs: Number(response.headers.get('X-REX-Server-Ms')) };
-  } catch (error) { if (!unwanted(error)) log('error', method, error.message); throw error; }
+  } catch (error) { if (!unwanted(error)) failed(method, error); throw error; }
   finally { waits.delete(wait); measured(`HTTP ${method}`, started, 2); busy(-1); }
 }
 function toast(message: string) { $('#toast').textContent = message; $('#toast').hidden = false; clearTimeout(toastTimer); toastTimer = setTimeout(() => $('#toast').hidden = true, 6000); }
@@ -396,7 +404,7 @@ function toggleInsertion(pane: string, site: number, width?: number) {
   const contig = region(pane).contig, choices = insertionChoices.get(contig) ?? new Map();
   const open = columnsFor(pane).some(column => column.position === site);
   choices.set(site, open ? 'closed' : width ?? 'longest'); insertionChoices.set(contig, choices);
-  log('info', 'insertions', `${open ? 'closed' : 'opened'} the insertion after ${contig}:${shown(site - 1)}`);
+  log('info', 'insertions', `${open ? 'closed' : 'opened'} an insertion`);
   scheduleDraw(true);
 }
 
@@ -668,7 +676,7 @@ async function fetchWindow(view: TrackView, want: ReturnType<typeof wants>) {
         bases: s.bases, softClips: s.clips, clipBases: s.clips ? s.clipBases : 'band', insertedBases: request.insertedBases, insertionMarks: request.insertionMarks, profile: state.profile }, stop.signal);
       data = decodeWindow(reply.result, request.pageRows);
       if (data.profile) { download('rex-request.speedscope.json', JSON.stringify(data.profile), 'application/json'); state.profile = false; }
-      log('detail', 'fetch', `${formatLocus(interval)}, ${counted(data.count, 'read')} in ${Math.round(performance.now() - started)} ms`);
+      log('detail', 'fetch', `${counted(data.count, 'read')} in ${Math.round(performance.now() - started)} ms`);
     }
     if (view.pending?.seq === request.seq) { view.pending = undefined; view.stop = undefined; }
     // An answer to an older request, or for settings since changed, or for a place the view has left, is not drawn.
@@ -802,7 +810,7 @@ function showStructuralVariant(variant: StructuralVariant) {
       const other = around(variant.end.edge, second, 1200); state.compare = clampLocus(other, contigLength(other));
     }
   }
-  log('info', 'variants', `showing ${variant.label} at ${variant.start.contig}:${grouped(variant.start.position)}`);
+  log('info', 'variants', 'showing one');
   layout(); renderPanel();
 }
 /**
@@ -895,12 +903,12 @@ function pinMarker(pane: string, position: number, resorting = true) {
   const view = region(pane);
   state.markers = state.markers.filter(marker => !(marker.contig === view.contig && view.start <= marker.position && marker.position <= view.end));
   state.markers.push({ contig: view.contig, position });
-  log('info', 'marker', `pinned ${view.contig}:${shown(position)}`);
+  log('info', 'marker', 'a line pinned');
   if (resorting) resortAtLine(); else scheduleDraw(true);
 }
 function removeMarker(contig: string, position: number) {
   state.markers = state.markers.filter(marker => !(marker.contig === contig && marker.position === position));
-  log('info', 'marker', `removed ${contig}:${shown(position)}`);
+  log('info', 'marker', 'a line removed');
   resortAtLine();
 }
 /** The line within three pixels of a point across, if any. */
@@ -1644,8 +1652,8 @@ function panelParts(name: string): PanelParts {
     case 'homology': return homologyPanel();
     case 'aggregate': return aggregatePanel();
     default: {
-      const errors = logs.filter(item => item.level === 'error');
-      return { body: card('Problems', errors.map(item => `<div class="field-row"><span>${escape(item.time)}</span><code>${escape(item.method)}: ${escape(item.message)}</code></div>`).join('') || '<p class="muted">No problems.</p>')
+      const errors = problems();
+      return { body: card('Problems', errors.map(item => `<div class="field-row"><span>${escape(item.time)}</span><code data-sensitive>${escape(item.method)}: ${escape(item.problem ?? item.message)}</code></div>`).join('') || '<p class="muted">No problems.</p>')
         + (errors.length ? '<div class="line start"><button class="small" data-action="clear-problems">Clear</button></div>' : '') };
     }
   }
@@ -2224,7 +2232,7 @@ function showGhost(ghost: Ghost) {
   state.ghost = ghost;
   const length = referenceSpan(ghost.cigar), span = Math.max(400, length * 4), centre = ghost.position - 1 + Math.floor(length / 2);
   jump({ contig: ghost.contig, start: Math.max(0, centre - Math.floor(span / 2)), end: centre + Math.floor(span / 2) });
-  log('info', 'ghost', `${ghost.origin} placement at ${ghost.contig}:${ghost.position}`); updateChrome(); scheduleDraw(true);
+  log('info', 'ghost', `${ghost.origin} placement shown`); updateChrome(); scheduleDraw(true);
 }
 /** Where a view's first row starts: a ghost on screen takes a row of its own above the pile, so a placement that is not
  * in the file never covers a read that is. */
@@ -2346,7 +2354,7 @@ async function checkForUpdates() {
       ? `<h2>A new version of REX is available</h2><p>REX ${escape(reply.newest)} is available. You have ${reply.current ? `REX ${escape(reply.current)}` : 'a development copy'}.</p><div class="button-row">${link(reply.download, 'Download')}${link(reply.notes, 'Release Notes')}</div>`
       : `<h2>You're up to date</h2><p>REX ${escape(reply.current ?? reply.newest)} is the newest version available.</p>`;
     log('info', 'updates', reply.newer ? `REX ${reply.newest} is available` : 'Up to date');
-  } catch (error) { $('#updates-body').innerHTML = `<h2>Update check failed</h2><p>${escape(error.message)}</p>`; log('error', 'updates', error.message); }
+  } catch (error) { $('#updates-body').innerHTML = `<h2>Update check failed</h2><p>${escape(error.message)}</p>`; failed('updates', error); }
 }
 /**
  * Desktop REX's Load Genome, and its Load Genome from URL, as IGV's: a gs:// FASTA or the folder it is in, a signed URL with
@@ -2949,7 +2957,7 @@ async function action(name: string, element?: HTMLElement) {
     case 'add-rule': setting('tagRules', [...state.settings.tagRules, { tag: '', condition: 'present', value: '', upperValue: '', red: 0.85, green: 0.45, blue: 0.10, enabled: true, whenExpression: '', colourExpression: '' }]); return renderPanel();
     case 'profile': state.profile = true; for (const view of trackViews.values()) view.held = undefined; return scheduleDraw();
     case 'browser-trace': return download('rex-browser.trace.json', JSON.stringify({ traceEvents: browserTrace }), 'application/json');
-    case 'clear-problems': logs = logs.filter(item => item.level !== 'error'); log('info', 'problems', 'Problems cleared'); return renderPanel();
+    case 'clear-problems': logs = logs.filter(item => !problems().includes(item)); log('info', 'problems', 'Problems cleared'); return renderPanel();
     case 'sort-again': return resort();
     case 'strands-info': {
       const box = element!.getBoundingClientRect(), rows = [['Read', 'Strand', 'Fragment strand'], ['R1 forward', 'Forward', 'Forward'], ['R1 reverse', 'Reverse', 'Reverse'],
@@ -3266,11 +3274,10 @@ async function openSource(spec: SourceSpec, at?: string) {
     const source: Source = { id: uid(), kind: 'bam', path, ...(spec.index?.trim() ? { index: spec.index.trim() } : {}),
       label: spec.label?.trim() || (path.split('?')[0].split('/').pop() ?? 'Alignment'), meta: result };
     state.sources.push(source);
-    log('info', 'open', `${source.label}: ${counted(result.contigs.length, 'contig')} in ${Math.round(performance.now() - started)} ms${result.reference ? '' : ', no reference'}`
-      + (result.billedTo ? `, its bucket's reads billed to ${result.billedTo}, as it is requester pays` : ''));
+    log('info', 'open', `${counted(result.contigs.length, 'contig')} in ${Math.round(performance.now() - started)} ms${result.reference ? '' : ', no reference'}${result.billedTo ? ', its reads billed, as it is requester pays' : ''}`);
     // A BAM without bases is an error to see, not a quiet note: why goes to Problems, a toast and the Reference row.
     const missing = result.reference ? null : result.referenceProblem ?? result.referenceMismatch ?? 'No reference for this BAM, so its reads show without bases';
-    if (missing) { log('error', 'reference', `${source.label}: ${missing}`); toast(missing); }
+    if (missing) { log('error', 'reference', 'A BAM opened without its reference, in the Problems panel', `${source.label}: ${missing}`); toast(missing); }
     if ((at || state.sources.filter(s => s.kind === 'bam').length === 1) && result.first && !state.tracks.length && !state.fusions.length) jump(result.first);
     layout(); renderPanel();
     // Built unasked under 4 GB, as the desktop builds it; a bigger one waits for a yes in Settings.
@@ -3370,7 +3377,7 @@ async function openVariants(path: string) {
   state.variantFiles.push({ path, structural: result.structural, count: result.count, variants: result.variants });
   if (!state.tracks.some(track => track.path === path)) state.tracks.push({ path, kind: 'variants' });
   for (const pane of paneViews.values()) pane.featureLocus = undefined;
-  log('info', 'variants', `${counted(result.count, result.structural ? 'SV' : 'variant')} from ${shownName(path)}`);
+  log('info', 'variants', `opened, ${counted(result.count, result.structural ? 'SV' : 'variant')}`);
   await showWithoutBam(result.first ?? undefined);
   layout(); renderPanel();
 }
@@ -3379,7 +3386,7 @@ function closeVariants(path: string) {
   const index = state.tracks.findIndex(track => track.path === path);
   if (index >= 0) removeTrack(index);
   if (state.activeVariant && !state.variantFiles.some(file => file.variants.includes(state.activeVariant!))) { state.activeVariant = null; state.version++; }
-  log('info', 'variants', `closed ${shownName(path)}`); forgetTrackOnlyView(); layout(); renderPanel();
+  log('info', 'variants', 'closed'); forgetTrackOnlyView(); layout(); renderPanel();
 }
 function removeTrack(index: number) {
   const [track] = state.tracks.splice(index, 1);
@@ -3399,7 +3406,7 @@ async function loadFusions(path: string) {
   path = path.trim(); if (!path) return;
   const found = (await rpc<Fusion[]>('fusions', { path })).result.sort((a, b) => b.total - a.total);
   state.fusions = found; state.fusionsFile = path; state.activeFusion = null; state.fusionSupport = null;
-  log('info', 'fusions', `${counted(found.length, 'fusion')} from ${shownName(path)}`);
+  log('info', 'fusions', `${counted(found.length, 'fusion')} read`);
   await showWithoutBam(found[0] ? around(found[0].up.edge, viewContig(found[0].up.chromosome), 1200) : undefined);
   layout(); renderPanel();
 }
@@ -3415,7 +3422,7 @@ function showFusion(fusion: Fusion) {
   state.markers = [{ contig: up.contig, position: fusion.up.edge }, { contig: down.contig, position: fusion.down.edge }];
   if (state.pinned.length) { state.pinned = []; state.focusName = null; state.version++; }
   jump(up); state.compare = clampLocus(down, contigLength(down));
-  log('info', 'fusions', `showing ${fusion.up.gene}_${fusion.down.gene}`);
+  log('info', 'fusions', 'showing one');
   layout(); renderPanel(); updateChrome();
 }
 /**
@@ -3486,7 +3493,7 @@ function addStagedTrack() {
   state.tracks.push({ path: staged.path, kind: 'features', layout: staged.layout, name, count: staged.rows, columns: staged.columns,
     labelHeading: staged.layout.label !== null ? staged.columns[staged.layout.label] : undefined });
   state.stagedTable = null; for (const pane of paneViews.values()) pane.featureLocus = undefined;
-  log('info', 'tracks', `added ${name}`);
+  log('info', 'tracks', 'added a table');
   attempt(async () => { await showWithoutBam(); layout(); renderPanel(); });
 }
 
@@ -3583,7 +3590,7 @@ function saveSession(askName: boolean) {
   sessionName = name.replace(/\.(rexsession|rexwebsession|json)$/i, '');
   const session = currentSession(), left = state.sources.filter(source => source.kind === 'bam' && !source.demo).length - session.tabs[0].bams.length;
   download(`${sessionName}.rexsession`, JSON.stringify(session, null, 2), 'application/json');
-  rememberSession(sessionName, session); log('info', 'session', `saved ${sessionName}`);
+  rememberSession(sessionName, session); log('info', 'session', 'saved');
   if (left > 0) toast(`${counted(left, 'BAM')} left out: a signed URL is a credential, and a copy chosen in the browser is gone when the server stops`);
 }
 /** A desktop session's first tab, or the tab it had in front, opened here as far as the web version has the same things. */
@@ -3623,12 +3630,12 @@ async function loadDesktopSession(session: any) {
       try {
         const { result } = await rpc<{ name: string; columns: string[]; rows: number }>('table', { path: table.file.path });
         const at = (heading: unknown) => typeof heading === 'string' ? result.columns.indexOf(heading) : -1, contig = at(table.contig), start = at(table.start), end = at(table.end), label = at(table.label);
-        if (contig < 0 || start < 0 || (table.end && end < 0)) { log('error', 'session', `${table.name ?? result.name}: its columns moved`); continue; }
+        if (contig < 0 || start < 0 || (table.end && end < 0)) { failed('session', new Error(`${table.name ?? result.name}: its columns moved`)); continue; }
         state.tracks.push({ path: table.file.path, kind: 'features', name: table.name ?? result.name, count: result.rows, columns: result.columns,
           layout: { contig, start, end: end >= 0 ? end : null, label: label >= 0 ? label : null, zeroBased: !!table.zeroBased }, labelHeading: label >= 0 ? result.columns[label] : undefined });
-      } catch (error) { log('error', 'session', error.message); }
+      } catch (error) { failed('session', error); }
     }
-    if (typeof tab.fusions?.path === 'string') await loadFusions(tab.fusions.path).catch(error => log('error', 'session', error.message));
+    if (typeof tab.fusions?.path === 'string') await loadFusions(tab.fusions.path).catch(error => failed('session', error));
     if (tab.locus?.contig) jump(tab.locus);
     if (tab.compare?.contig) state.compare = clampLocus(tab.compare, contigLength(tab.compare));
     const sv = state.variantFiles.flatMap(file => file.variants).find(variant => variant.id === tab.structuralVariant?.id);
@@ -3656,7 +3663,7 @@ function takeViewLink() {
   const payload = location.hash.slice('#view='.length);
   history.replaceState(null, '', location.pathname + location.search);
   let link: ViewLink;
-  try { link = readViewLink(payload); } catch (error) { log('error', 'link', error.message); return toast(error.message); }
+  try { link = readViewLink(payload); } catch (error) { failed('link', error); return toast(error.message); }
   if (linkTaken && (!hostedServer() || googleToken)) return void attempt(() => openViewLink(link));
   pendingLink = link;
   const tab = link.tabs[0], asksToken = hostedServer() && !googleToken;
@@ -3773,8 +3780,8 @@ const resolveLocation = (location: SavedLocation, entry: string) => /^(gs|https?
 async function buildNames(source: Source) {
   if (!source.path) return;
   source.meta.nameIndex = undefined; renderPanel();
-  log('info', 'nameindex', `building the read name index of ${source.label}`);
-  try { await rpc('nameindex', sourceInput(source)); source.meta.nameIndex = 'ready'; log('info', 'nameindex', `read name index of ${source.label} ready`); }
+  log('info', 'nameindex', 'building a read name index');
+  try { await rpc('nameindex', sourceInput(source)); source.meta.nameIndex = 'ready'; log('info', 'nameindex', 'a read name index is ready'); }
   catch (error) { source.meta.nameIndex = 'none'; throw error; }
   finally { await refreshNameIndexes(); renderPanel(); }
 }
@@ -3875,7 +3882,7 @@ document.addEventListener('click', event => {
   if (button.dataset.hit) {
     const hit = JSON.parse(button.dataset.hit), contig = viewContig(hit.contig);
     jump({ contig, start: Math.max(0, hit.position - 1 - 300), end: hit.position - 1 + 300 });
-    log('info', 'library', `${hit.name} ${hit.piece} at ${hit.contig}:${grouped(hit.position)}`);
+    log('info', 'library', 'went to a hit');
   }
   if (button.dataset.exportColumn) { const columns: string[] = state.settings.exportColumns, column = button.dataset.exportColumn; setting('exportColumns', columns.includes(column) ? columns.filter(other => other !== column) : [...columns, column]); renderPanel(); refreshExportPreview(); }
   if (button.dataset.exportTag) { const tags: string[] = state.settings.exportTags, tag = button.dataset.exportTag; setting('exportTags', tags.includes(tag) ? tags.filter(other => other !== tag) : [...tags, tag]); renderPanel(); refreshExportPreview(); }
@@ -4512,7 +4519,7 @@ attempt(async () => {
   capabilities = (await rpc<Capabilities>('capabilities')).result;
   serverInfo = await server<ServerInfo>('/api/info').catch(() => undefined);
   // Before any link is read, so a link's dialog asks for no token the tunnel already shared.
-  if (serverInfo?.hosted) await takeBrowserToken(claimCode).catch(error => log('warning', 'token', error.message));
+  if (serverInfo?.hosted) await takeBrowserToken(claimCode).catch(error => log('warning', 'token', 'A warning, in the Problems panel', error.message));
   $('#check-updates').disabled = !serverInfo?.updates;
   $('#check-updates').title = serverInfo?.updates ? 'Checks the release feed this copy names, and nothing else' : 'This copy names no update feed: start the server with REX_UPDATE_FEED set';
   await configure();

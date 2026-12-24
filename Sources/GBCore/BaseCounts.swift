@@ -79,9 +79,9 @@ extension AlignmentWindow {
                 for i in 0..<count where Int(start[i]) < to && Int(end[i]) > from {
                     let length = Int(sequenceLength[i])
                     guard length > 0 else { continue }
-                    let bases = Int(sequenceOffset[i])
+                    let bases = sequenceOffset[i]
                     guard bases >= 0, bases + (length + 1) / 2 <= sequence.count else { continue }
-                    let scores = Int(qualityOffset[i])
+                    let scores = qualityOffset[i]
                     let hasScores = scores >= 0 && scores + length <= quality.count
                     segments(i, includeSoftClips: false, into: &buffer)
                     for segment in buffer where segment.operation == .match || segment.operation == .equal

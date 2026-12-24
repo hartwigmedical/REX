@@ -15,15 +15,15 @@ struct ReferenceWindow {
     var mateTid: [Int32] = []
     var matePosition: [Int32] = []
     var nameHash: [UInt64] = []
-    var cigarOffset: [Int32] = []
+    var cigarOffset: [Int] = []
     var cigarCount: [Int32] = []
     var cigarArena: [UInt32] = []
-    var sequenceOffset: [Int32] = []
+    var sequenceOffset: [Int] = []
     var sequenceLength: [Int32] = []
     var sequenceArena: [UInt8] = []
-    var qualityOffset: [Int32] = []
+    var qualityOffset: [Int] = []
     var qualityArena: [UInt8] = []
-    var t0Offset: [Int32] = []
+    var t0Offset: [Int] = []
     var t0Length: [Int32] = []
     var t0Arena: [UInt8] = []
     var requestedTags: [String] = []
@@ -83,7 +83,7 @@ struct ReferenceWindow {
     /// whose names rank lowest kept.
     private mutating func downsample(keeping pinned: Set<UInt64>, depth: Int) {
         let lengths = (0..<count).map { index in
-            Cigar.queryLength(cigarArena[Int(cigarOffset[index])..<Int(cigarOffset[index]) + Int(cigarCount[index])])
+            Cigar.queryLength(cigarArena[cigarOffset[index]..<cigarOffset[index] + Int(cigarCount[index])])
         }
         let width = Downsampling.window
         let limit = Downsampling.limit(depth: depth, readLength: Downsampling.readLength(lengths))
@@ -124,20 +124,20 @@ struct ReferenceWindow {
             kept.mateTid.append(mateTid[index])
             kept.matePosition.append(matePosition[index])
             kept.nameHash.append(nameHash[index])
-            kept.cigarOffset.append(Int32(kept.cigarArena.count))
+            kept.cigarOffset.append(kept.cigarArena.count)
             kept.cigarCount.append(cigarCount[index])
-            let cigar = Int(cigarOffset[index])
+            let cigar = cigarOffset[index]
             kept.cigarArena.append(contentsOf: cigarArena[cigar..<cigar + Int(cigarCount[index])])
-            kept.sequenceOffset.append(Int32(kept.sequenceArena.count))
+            kept.sequenceOffset.append(kept.sequenceArena.count)
             kept.sequenceLength.append(sequenceLength[index])
-            let bases = Int(sequenceOffset[index])
+            let bases = sequenceOffset[index]
             kept.sequenceArena.append(contentsOf: sequenceArena[bases..<bases + (Int(sequenceLength[index]) + 1) / 2])
-            kept.qualityOffset.append(Int32(kept.qualityArena.count))
-            let qualities = Int(qualityOffset[index])
+            kept.qualityOffset.append(kept.qualityArena.count)
+            let qualities = qualityOffset[index]
             kept.qualityArena.append(contentsOf: qualityArena[qualities..<qualities + Int(sequenceLength[index])])
-            kept.t0Offset.append(Int32(kept.t0Arena.count))
+            kept.t0Offset.append(kept.t0Arena.count)
             kept.t0Length.append(t0Length[index])
-            let t0 = Int(t0Offset[index])
+            let t0 = t0Offset[index]
             kept.t0Arena.append(contentsOf: t0Arena[t0..<t0 + Int(t0Length[index])])
             for tag in requestedTags {
                 kept.tagText[tag]!.append(tagText[tag]![index])
@@ -203,23 +203,23 @@ struct ReferenceWindow {
         matePosition.append(Int32(truncatingIfNeeded: core.mpos))
         nameHash.append(record.withQueryNameBytes { NameHash.of($0) })
         let operations = Int(core.n_cigar)
-        cigarOffset.append(Int32(cigarArena.count))
+        cigarOffset.append(cigarArena.count)
         cigarCount.append(Int32(operations))
         if let cigar = gb_cigar(record) {
             for op in 0..<operations { cigarArena.append(cigar[op]) }
         }
         let bases = loadSequence ? Int(core.l_qseq) : 0
-        sequenceOffset.append(Int32(sequenceArena.count))
+        sequenceOffset.append(sequenceArena.count)
         sequenceLength.append(Int32(bases))
         if loadSequence, let sequence = gb_seq(record) {
             for byte in 0..<(bases + 1) / 2 { sequenceArena.append(sequence[byte]) }
         }
-        qualityOffset.append(Int32(qualityArena.count))
+        qualityOffset.append(qualityArena.count)
         if loadSequence, let quality = gb_qual(record) {
             for base in 0..<bases { qualityArena.append(quality[base]) }
         }
         // Ultima's t0, a base at a time, for a read with an insertion or a deletion.
-        t0Offset.append(Int32(t0Arena.count))
+        t0Offset.append(t0Arena.count)
         var t0 = [UInt8]()
         let indel = gb_cigar(record).map { cigar in
             (0..<operations).contains { [UInt32(BAM_CINS), UInt32(BAM_CDEL)].contains(cigar[$0] & 0xf) }

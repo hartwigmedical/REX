@@ -64,7 +64,9 @@ public struct AlignmentWindow: Sendable {
     public private(set) var nameHash: ContiguousArray<UInt64> = []
     public private(set) var row: ContiguousArray<Int32> = []
 
-    private(set) var cigarOffset: ContiguousArray<Int32> = []
+    /// Where each read's operations start in the arena. An Int, as are the
+    /// other offsets: a deep view holds more bases than an Int32 counts.
+    private(set) var cigarOffset: ContiguousArray<Int> = []
     private(set) var cigarCount: ContiguousArray<Int32> = []
     private(set) var cigarArena: ContiguousArray<UInt32> = []
     /// Each read's drawn span, clips included, as drawnStart and drawnEnd
@@ -73,16 +75,16 @@ public struct AlignmentWindow: Sendable {
     public private(set) var drawnFrom: ContiguousArray<Int32> = []
     public private(set) var drawnTo: ContiguousArray<Int32> = []
 
-    private(set) var sequenceOffset: ContiguousArray<Int32> = []
+    private(set) var sequenceOffset: ContiguousArray<Int> = []
     private(set) var sequenceLength: ContiguousArray<Int32> = []
     private(set) var sequenceArena: ContiguousArray<UInt8> = []
     /// Each base's quality, Phred, a byte a base, from each read's offset.
-    private(set) var qualityOffset: ContiguousArray<Int32> = []
+    private(set) var qualityOffset: ContiguousArray<Int> = []
     private(set) var qualityArena: ContiguousArray<UInt8> = []
     /// An Ultima read's t0, Phred, a byte a base, from each read's offset, for
     /// a read with an insertion or a deletion, whose marks are drawn from it.
     /// Its length is 0 for any other read.
-    private(set) var t0Offset: ContiguousArray<Int32> = []
+    private(set) var t0Offset: ContiguousArray<Int> = []
     private(set) var t0Length: ContiguousArray<Int32> = []
     private(set) var t0Arena: ContiguousArray<UInt8> = []
 
@@ -210,7 +212,7 @@ public struct AlignmentWindow: Sendable {
     public func drawnEnd(_ i: Int) -> Int32 { end[i] + Int32(trailingClip(i)) }
 
     func operations(_ i: Int) -> ArraySlice<UInt32> {
-        let base = Int(cigarOffset[i])
+        let base = cigarOffset[i]
         return cigarArena[base..<base + Int(cigarCount[i])]
     }
 
@@ -244,7 +246,7 @@ public struct AlignmentWindow: Sendable {
         var reference = Int(start[i])
         var query = 0
         var leading = true
-        let base = Int(cigarOffset[i])
+        let base = cigarOffset[i]
         for op in 0..<Int(cigarCount[i]) {
             let packed = cigarArena[base + op]
             let raw = gb_cigar_op(packed)
@@ -459,7 +461,7 @@ public struct AlignmentWindow: Sendable {
             // An empty arena has no base address, which happens whenever
             // sequence loading is off.
             guard let base = buffer.baseAddress else { return UInt8(ascii: "N") }
-            let offset = Int(sequenceOffset[i])
+            let offset = sequenceOffset[i]
             guard offset >= 0, offset + (queryOffset / 2) < buffer.count else {
                 return UInt8(ascii: "N")
             }
@@ -471,7 +473,7 @@ public struct AlignmentWindow: Sendable {
     /// holds none, as with sequence loading off, or the record had none.
     public func quality(_ i: Int, queryOffset: Int) -> UInt8? {
         guard queryOffset >= 0, queryOffset < Int(sequenceLength[i]), i < qualityOffset.count else { return nil }
-        let at = Int(qualityOffset[i]) + queryOffset
+        let at = qualityOffset[i] + queryOffset
         guard at < qualityArena.count else { return nil }
         let value = qualityArena[at]
         return value == 0xFF ? nil : value
@@ -485,7 +487,7 @@ public struct AlignmentWindow: Sendable {
     /// the window does not keep.
     public func t0(_ i: Int, queryOffset: Int) -> UInt8? {
         guard i < t0Length.count, queryOffset >= 0, queryOffset < Int(t0Length[i]) else { return nil }
-        let at = Int(t0Offset[i]) + queryOffset
+        let at = t0Offset[i] + queryOffset
         return at < t0Arena.count ? t0Arena[at] : nil
     }
 
@@ -650,6 +652,21 @@ public struct AlignmentWindow: Sendable {
         "copy cigar counts", "copy drawn starts", "copy drawn ends", "copy rows", "copy sequence lengths",
         "t0 offsets", "copy t0", "copy t0 lengths"]
 
+    /// Where each read's payload starts: where the one before it ended.
+    static func offsets(_ lengths: [WindowColumn<Int32>], _ width: (Int) -> Int) -> ContiguousArray<Int> {
+        ContiguousArray(unsafeUninitializedCapacity: lengths.reduce(0) { $0 + $1.count }) { buffer, initialized in
+            var at = 0, index = 0
+            for column in lengths {
+                for value in column.buffer {
+                    buffer[index] = at
+                    at += width(Int(value))
+                    index += 1
+                }
+            }
+            initialized = index
+        }
+    }
+
     /// Joins parts built from consecutive runs of records, in file order, into
     /// the window: every column as one record at a time would have made it.
     /// The columns are independent, so each is joined on a thread of its own.
@@ -673,20 +690,6 @@ public struct AlignmentWindow: Sendable {
                     at += values.count
                 }
                 initialized = at
-            }
-        }
-        /// Where each read's payload starts: where the one before it ended.
-        func offsets(_ column: (WindowPart) -> WindowColumn<Int32>, _ width: @escaping (Int32) -> Int32) -> ContiguousArray<Int32> {
-            ContiguousArray(unsafeUninitializedCapacity: total) { buffer, initialized in
-                var at: Int32 = 0, index = 0
-                for part in parts {
-                    for value in column(part).buffer {
-                        buffer[index] = at
-                        at &+= width(value)
-                        index += 1
-                    }
-                }
-                initialized = index
             }
         }
         // Large byte arenas dominate memory traffic. Copy disjoint runs in
@@ -727,9 +730,9 @@ public struct AlignmentWindow: Sendable {
                     initialized = span
                 }
             },
-            { joined.cigarOffset = offsets({ $0.cigarCount }, { $0 }) },
-            { joined.sequenceOffset = offsets({ $0.sequenceLength }, { ($0 + 1) / 2 }) },
-            { joined.qualityOffset = offsets({ $0.sequenceLength }, { $0 }) },
+            { joined.cigarOffset = Self.offsets(parts.map(\.cigarCount)) { $0 } },
+            { joined.sequenceOffset = Self.offsets(parts.map(\.sequenceLength)) { ($0 + 1) / 2 } },
+            { joined.qualityOffset = Self.offsets(parts.map(\.sequenceLength)) { $0 } },
             { joined.qualityArena = joinBytes { $0.qualityArena } },
             { joined.nameHash = join { $0.nameHash } },
             { joined.cigarArena = join { $0.cigarArena } },
@@ -745,7 +748,7 @@ public struct AlignmentWindow: Sendable {
             { joined.drawnTo = join { $0.drawnTo } },
             { if withRows { joined.row = join { $0.rows } } },
             { joined.sequenceLength = join { $0.sequenceLength } },
-            { joined.t0Offset = offsets({ $0.t0Length }, { $0 }) },
+            { joined.t0Offset = Self.offsets(parts.map(\.t0Length)) { $0 } },
             { joined.t0Arena = joinBytes { $0.t0Arena } },
             { joined.t0Length = join { $0.t0Length } },
         ]
@@ -886,22 +889,22 @@ public struct AlignmentWindow: Sendable {
             for index in column.indices where keep[index] { out.append(column[index]) }
             return out
         }
-        var cigars = ContiguousArray<UInt32>(), cigarStarts = ContiguousArray<Int32>()
-        var bases = ContiguousArray<UInt8>(), baseStarts = ContiguousArray<Int32>()
-        var qualities = ContiguousArray<UInt8>(), qualityStarts = ContiguousArray<Int32>()
-        var t0s = ContiguousArray<UInt8>(), t0Starts = ContiguousArray<Int32>()
+        var cigars = ContiguousArray<UInt32>(), cigarStarts = ContiguousArray<Int>()
+        var bases = ContiguousArray<UInt8>(), baseStarts = ContiguousArray<Int>()
+        var qualities = ContiguousArray<UInt8>(), qualityStarts = ContiguousArray<Int>()
+        var t0s = ContiguousArray<UInt8>(), t0Starts = ContiguousArray<Int>()
         for index in 0..<count where keep[index] {
-            t0Starts.append(Int32(t0s.count))
-            let t0 = Int(t0Offset[index])
+            t0Starts.append(t0s.count)
+            let t0 = t0Offset[index]
             t0s.append(contentsOf: t0Arena[t0..<t0 + Int(t0Length[index])])
-            cigarStarts.append(Int32(cigars.count))
-            let from = Int(cigarOffset[index])
+            cigarStarts.append(cigars.count)
+            let from = cigarOffset[index]
             cigars.append(contentsOf: cigarArena[from..<from + Int(cigarCount[index])])
-            baseStarts.append(Int32(bases.count))
-            let at = Int(sequenceOffset[index]), bytes = (Int(sequenceLength[index]) + 1) / 2
+            baseStarts.append(bases.count)
+            let at = sequenceOffset[index], bytes = (Int(sequenceLength[index]) + 1) / 2
             bases.append(contentsOf: sequenceArena[at..<at + bytes])
-            qualityStarts.append(Int32(qualities.count))
-            let quality = Int(qualityOffset[index]), length = min(Int(sequenceLength[index]), qualityArena.count - quality)
+            qualityStarts.append(qualities.count)
+            let quality = qualityOffset[index], length = min(Int(sequenceLength[index]), qualityArena.count - quality)
             if length > 0 { qualities.append(contentsOf: qualityArena[quality..<quality + length]) }
         }
         start = kept(start)
@@ -1599,7 +1602,7 @@ public struct AlignmentWindow: Sendable {
     /// expression's qual; nil where the window holds none.
     private func qualities(_ i: Int) -> String? {
         guard i < qualityOffset.count else { return nil }
-        let from = Int(qualityOffset[i]), to = from + Int(sequenceLength[i])
+        let from = qualityOffset[i], to = from + Int(sequenceLength[i])
         guard to <= qualityArena.count else { return nil }
         var qualities = String.UnicodeScalarView()
         for value in qualityArena[from..<to] { qualities.append(Unicode.Scalar(value)) }
@@ -1679,7 +1682,7 @@ public struct AlignmentWindow: Sendable {
 
     /// Bytes held by this window's arrays and arenas.
     public var approximateBytes: Int {
-        count * 64 + cigarArena.count * 4 + sequenceArena.count + qualityArena.count + t0Arena.count
+        count * 80 + cigarArena.count * 4 + sequenceArena.count + qualityArena.count + t0Arena.count
             + coverage.count * 4 + (alleles?.storageBytes ?? 0)
             + leftOut.count * 10 + (rowOffsets.count + indicesByRow.count) * 4
     }
@@ -2080,11 +2083,11 @@ private final class JoinedColumns: @unchecked Sendable {
     var row: ContiguousArray<Int32> = []
     var sequenceLength: ContiguousArray<Int32> = []
     var sequenceArena: ContiguousArray<UInt8> = []
-    var cigarOffset: ContiguousArray<Int32> = []
-    var sequenceOffset: ContiguousArray<Int32> = []
+    var cigarOffset: ContiguousArray<Int> = []
+    var sequenceOffset: ContiguousArray<Int> = []
     var qualityArena: ContiguousArray<UInt8> = []
-    var qualityOffset: ContiguousArray<Int32> = []
-    var t0Offset: ContiguousArray<Int32> = []
+    var qualityOffset: ContiguousArray<Int> = []
+    var t0Offset: ContiguousArray<Int> = []
     var t0Length: ContiguousArray<Int32> = []
     var t0Arena: ContiguousArray<UInt8> = []
     var coverage: [Int32] = []

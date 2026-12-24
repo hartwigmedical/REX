@@ -183,6 +183,7 @@ on any.
 | 2026-11-09 | HG002 GIAB, 70 GB | 20,000 regions | 9,923,836 records in 2,000 regions | 4,200 windows, 14,604,677 reads, each built as PROD built it and six ways now, 3 thinned by downsampling, with Filter's checks of a read's length, fragment, fields and motif | 759,595,665 records | identical
 | 2026-11-10 | HG002 GIAB, 70 GB | 20,000 regions | 9,923,836 records in 2,000 regions | 4,200 windows, 14,604,677 reads, each built as PROD built it and six ways now, 3 thinned by downsampling, with Where in samtools' words and qualities kept for it | 759,595,665 records | identical |
 | 2026-11-20 | HG002 GIAB, 70 GB | 20,000 regions | 9,923,836 records in 2,000 regions | 4,200 windows, 14,604,677 reads, each built as PROD built it and six ways now, 3 thinned by downsampling, with an Ultima read's t0 kept where it has an indel, and the tags of a read with an indel kept for it | 759,595,665 records | identical |
+| 2026-12-24 | HG002 GIAB, 70 GB | 20,000 regions | 9,923,836 records in 2,000 regions | 4,200 windows, 14,604,677 reads, each built as PROD built it and six ways now, 3 thinned by downsampling, with where each read's bases start counted in 64 bits | 759,595,665 records | identical |
 
 ## Measuring it
 

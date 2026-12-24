@@ -2295,6 +2295,8 @@ function aggregatePanel(): PanelParts {
 let serverInfo: ServerInfo | undefined;
 /** When this session's Google token was given, on a shared server; the token itself is held only by its engines. */
 let googleToken: string | null = null;
+/** Whether the tunnel script that shared it renews it, while its window is open. */
+let googleRenewed = false;
 /** The command that prints a person's Google access token, written out to copy, as the token boxes say to run it. */
 const tokenCommand = `<div class="command-copy"><code>gcloud auth print-access-token</code><button type="button" class="copy" data-copy-command="gcloud auth print-access-token" title="Copy the command, to run in Terminal" aria-label="Copy the command">${icon('copy')}</button></div>`;
 /** A person's own Google token, on a shared server: passed to this session's engines and kept nowhere else. */
@@ -2302,18 +2304,20 @@ async function giveGoogleToken(value: string) {
   if (!value) throw new Error('Paste an access token: in Terminal, gcloud auth print-access-token');
   const { result } = await rpc<{ given: boolean }>('credentials', { accessToken: value });
   googleToken = result.given ? new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }) : null;
+  googleRenewed = false;
 }
 /**
- * The Google token a tunnel script's Share step gave, which a shared server holds for this browser for under an hour:
- * the code it opened REX with is traded for it, and every session this browser opens takes it too, so links
- * open BAMs without a paste. The token never reaches the page.
+ * The Google token a tunnel script's Share step gave, which a shared server holds for this browser for under an hour,
+ * or for as long as the script's window renews it: the code it opened REX with is traded for it, and every session
+ * this browser opens takes it too, so links open BAMs without a paste. The token never reaches the page.
  */
 async function takeBrowserToken(claim: string) {
-  const reply = await server<{ given: boolean; claimed?: boolean; at?: number }>('/api/browser-token', claim ? { claim } : {});
+  const reply = await server<{ given: boolean; claimed?: boolean; at?: number; renews?: boolean }>('/api/browser-token', claim ? { claim } : {});
   if (claim && !reply.claimed) toast('The token the tunnel shared was taken or had expired: share it again, or paste one in Settings, Google Cloud');
   if (!reply.given) return;
   googleToken = new Date(reply.at ?? Date.now()).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
-  log('info', 'token', reply.claimed ? 'The Google token the tunnel shared is in place for this browser, for under an hour' : 'This session took the Google token the tunnel shared');
+  googleRenewed = reply.renews === true;
+  log('info', 'token', reply.claimed ? `The Google token the tunnel shared is in place for this browser, ${googleRenewed ? `renewed while the tunnel's window is open` : 'for under an hour'}` : 'This session took the Google token the tunnel shared');
 }
 async function server<T>(path: string, body?: unknown): Promise<T> {
   await sessionReady;
@@ -2802,7 +2806,7 @@ function settingsPanel(): PanelParts {
         ? card('Google Cloud', `<label class="picker"><span>Access token</span><input id="google-token" type="password" autocomplete="off" spellcheck="false" placeholder="gcloud auth print-access-token"></label>`
           + `<div class="button-row"><button class="small" data-action="give-token">Use</button>${googleToken ? '<button class="small" data-action="forget-token">Forget</button>' : ''}</div>`
           + `<p class="dim small">In Terminal, run:</p>${tokenCommand}`
-          + `<p class="dim small">${googleToken ? `Your gs:// files open with the token given at ${googleToken}; a token lasts about an hour.` : 'No token yet: your gs:// files open with your own, and nothing else.'}</p>`
+          + `<p class="dim small">${googleToken ? `Your gs:// files open with the token given at ${googleToken}; ${googleRenewed ? `the tunnel's window gives a fresh one before it runs out, while it is open` : 'a token lasts about an hour'}.` : 'No token yet: your gs:// files open with your own, and nothing else.'}</p>`
           + billingRow('a project of yours, for requester-pays buckets'),
           infoMark('This server reads buckets only with the Google access token you give, for this session alone: it is never saved, and it goes when the session ends. In Terminal: gcloud auth print-access-token. '
             + "A requester-pays bucket's reads are billed to the Billing project with your token; with none, Cloud Storage refuses them."))
@@ -3033,7 +3037,7 @@ async function action(name: string, element?: HTMLElement) {
       await giveGoogleToken(value);
       return renderPanel();
     }
-    case 'forget-token': await rpc('credentials', { accessToken: '' }); await server('/api/browser-token', { forget: true }).catch(() => {}); googleToken = null; return renderPanel();
+    case 'forget-token': await rpc('credentials', { accessToken: '' }); await server('/api/browser-token', { forget: true }).catch(() => {}); googleToken = null; googleRenewed = false; return renderPanel();
     // Colours.
     case 'add-texture': return chooseFile('#texture-file', addTexture);
     case 'save-base-set': {

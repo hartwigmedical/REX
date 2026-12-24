@@ -113,6 +113,12 @@ The page trades the code, and the server holds the token for that browser for 55
 carries a random id alone, so every REX tab the browser opens, links' included, reads with it without a paste. Forget,
 in Settings, Google Cloud, lets it go. It is kept in memory alone, and never logged.
 
+A Google token lasts an hour, so a script that posts `"renews": true` with it gets a secret back as well, and while its
+window is open it posts a fresh token with that secret to `/api/token-renew` every 45 minutes. The server swaps it in
+for the browser and the REX tabs it has open, for as long as the renewals come, and lets the token go a day after the
+last one. After that, after Forget or after a restart, it answers 410 and the script stops. The secret stays in the
+script's memory, out of every command line, file and URL.
+
 ## Update
 
 `./deploy/ship.sh <site>` again, then on the VM extract the new package into a new directory and run

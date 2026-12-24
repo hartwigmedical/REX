@@ -186,8 +186,9 @@ export async function createREXServer({ enginePath = process.env.REX_ENGINE ?? p
   const sessions = new Map(), scratchRoot = hosted ? await mkdtemp(path.join(tmpdir(), 'rex-hosted-')) : null;
   // A Google token a tunnel script shares: by the one-time code it opens REX with, for two minutes; then, once a page has
   // traded the code, as held for that browser, by its cookie's random id, for under an hour, which a token lasts. Every
-  // session that browser opens takes it, so a link's tab reads its BAMs without a paste. In memory alone, and
-  // never logged.
+  // session that browser opens takes it, so a link's tab reads its BAMs without a paste. A script that asks
+  // to renew it gets a secret of its own, by which it hands over a fresh token before each runs out, for as long as its
+  // window is open, and the browser's open sessions take the fresh one too. In memory alone, and never logged.
   const claims = new Map(), browsers = new Map();
   let opening = 0;
   if (scratchRoot) await chmod(scratchRoot, 0o700);
@@ -196,7 +197,7 @@ export async function createREXServer({ enginePath = process.env.REX_ENGINE ?? p
     await mkdir(path.join(folder, 'tmp'), { mode: 0o700 });
     const env = { REX_WEB_HOSTED: '1', REX_WEB_SCRATCH: folder, TMPDIR: path.join(folder, 'tmp'), REX_WEB_ALLOW: allow.join(':'),
       REX_NATIVE_THREADS: String(engineThreads) };
-    const session = { token: randomBytes(32).toString('hex'), folder, seen: Date.now(),
+    const session = { token: randomBytes(32).toString('hex'), folder, seen: Date.now(), browser: null,
       interactive: engineFactory(enginePath, engineEnvironment(env)), background: engineFactory(enginePath, engineEnvironment(env)) };
     sessions.set(session.token, session);
     return session;
@@ -209,7 +210,10 @@ export async function createREXServer({ enginePath = process.env.REX_ENGINE ?? p
   const reap = () => {
     const now = Date.now();
     for (const session of sessions.values()) if (now - session.seen > idleMinutes * 60_000) closeSession(session);
-    for (const held of [claims, browsers]) for (const [key, value] of held) if (value.expires <= now) held.delete(key);
+    for (const [code, claim] of claims) if (claim.expires <= now) claims.delete(code);
+    // A renewed hold outlasts each token in it by a day, so a renewal that comes late, after a Mac has slept the night,
+    // still finds it.
+    for (const [id, held] of browsers) if (held.until <= now) browsers.delete(id);
   };
   const reaper = hosted ? setInterval(reap, 60_000) : null;
   reaper?.unref();
@@ -248,9 +252,22 @@ export async function createREXServer({ enginePath = process.env.REX_ENGINE ?? p
           if (!/^[A-Za-z0-9._~+/=-]{20,4096}$/.test(accessToken)) return json(res, 400, { error: 'Send an access token, as gcloud auth print-access-token prints it' });
           reap();
           if (claims.size >= 200) return json(res, 503, { error: 'Too many tokens are waiting to be taken: try again in two minutes' });
-          const code = randomBytes(24).toString('base64url');
-          claims.set(code, { accessToken, expires: Date.now() + 120_000 });
-          return json(res, 200, { code, seconds: 120 });
+          const code = randomBytes(24).toString('base64url'), renew = asked.renews === true ? randomBytes(32).toString('base64url') : null;
+          claims.set(code, { accessToken, renew, expires: Date.now() + 120_000 });
+          return json(res, 200, { code, seconds: 120, ...(renew ? { renew } : {}) });
+        }
+        // The same script, before the token runs out: a fresh one for the browser that traded its code, by the secret its
+        // claim gave, which that browser's open sessions take as well.
+        if (hosted && url.pathname === '/api/token-renew') {
+          const asked = await readJSON(req), accessToken = typeof asked?.accessToken === 'string' ? asked.accessToken.trim() : '', now = Date.now();
+          if (!/^[A-Za-z0-9._~+/=-]{20,4096}$/.test(accessToken)) return json(res, 400, { error: 'Send an access token, as gcloud prints it' });
+          const [id, held] = [...browsers].find(([, value]) => value.renew && same(asked.renew, value.renew)) ?? [];
+          if (!held || held.until <= now) return json(res, 410, { error: 'REX holds no token of yours to renew: share it again' });
+          Object.assign(held, { accessToken, at: now, expires: now + 55 * 60_000, until: now + 24 * 3600_000 });
+          const open = [...sessions.values()].filter(session => session.browser === id);
+          await Promise.all(open.flatMap(session => [session.interactive, session.background])
+            .map(engine => engine.requestRaw({ method: 'credentials', accessToken }).catch(() => {})));
+          return json(res, 200, { renewed: true, until: held.until });
         }
         const session = hosted ? sessions.get(String(req.headers['x-rex-token'] ?? '')) : null;
         if (hosted ? !session : !same(req.headers['x-rex-token'], token)) {
@@ -273,15 +290,19 @@ export async function createREXServer({ enginePath = process.env.REX_ENGINE ?? p
             const claim = claims.get(asked.claim); claims.delete(asked.claim);
             if (claim && claim.expires > now) {
               if (!id || !browsers.has(id)) id = randomBytes(32).toString('base64url');
-              browsers.set(id, { accessToken: claim.accessToken, at: now, expires: now + 55 * 60_000 });
-              res.setHeader('Set-Cookie', `rex-browser=${id}; Path=/; HttpOnly; SameSite=Strict; Max-Age=${55 * 60}`);
+              const expires = now + 55 * 60_000, until = claim.renew ? now + 24 * 3600_000 : expires;
+              browsers.set(id, { accessToken: claim.accessToken, renew: claim.renew, at: now, expires, until });
+              // Renewals go on for as long as the script's window is open: the cookie carries the id alone, which nothing
+              // is held under once they stop, so it may outlast any window.
+              res.setHeader('Set-Cookie', `rex-browser=${id}; Path=/; HttpOnly; SameSite=Strict; Max-Age=${claim.renew ? 30 * 86_400 : 55 * 60}`);
               claimed = true;
             }
           }
           const held = id ? browsers.get(id) : undefined;
           if (!held || held.expires <= now) return json(res, 200, { given: false, claimed });
+          session.browser = id;
           await Promise.all([session.interactive, session.background].map(engine => engine.requestRaw({ method: 'credentials', accessToken: held.accessToken })));
-          return json(res, 200, { given: true, claimed, at: held.at });
+          return json(res, 200, { given: true, claimed, at: held.at, ...(held.renew ? { renews: true } : {}) });
         }
         if (url.pathname === '/api/upload') {
           if (hosted) return json(res, 403, { error: 'A shared REX server opens files by gs:// or https address; it takes no uploads' });
@@ -342,6 +363,8 @@ export async function createREXServer({ enginePath = process.env.REX_ENGINE ?? p
         // choose and the jobs that read buckets, and takes them once any job under way there is done, without the page
         // waiting on it.
         if (shared.has(input.method)) engines.background.requestRaw(input).catch(() => {});
+        // A token the person gives a session, or takes back, is theirs: no renewal of the browser's replaces it.
+        if (session && input.method === 'credentials') session.browser = null;
         if (wait) waits.set(wait, { session, line: '' });
         // A page that stops waiting, as it does for a read of a view it has zoomed past or been told to stop, stops it.
         const gone = new AbortController();

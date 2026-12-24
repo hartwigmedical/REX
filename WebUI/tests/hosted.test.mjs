@@ -154,3 +154,51 @@ test('a tunnel script shares a Google token under a one-time code, held for the 
   assert.match(forgot.headers.get('set-cookie') ?? '', /Max-Age=0/);
   assert.equal((await (await trade(await session(base), {}, cookie)).json()).given, false, 'forgotten for the browser');
 });
+
+test('a tunnel script that asks to renew the token hands over fresh ones for as long as it goes on, which the browser’s sessions take', async t => {
+  t.mock.timers.enable({ apis: ['Date'], now: Date.now() });
+  const given = [];
+  const { base, stop } = await listening({ idleMinutes: 24 * 60, engineFactory: (executable, env) => ({ env, close() {},
+    requestRaw: async input => {
+      if (input.method === 'credentials') given.push(input.accessToken);
+      return { type: 'json', payload: Buffer.from('{"given":true}'), engineMs: 1 };
+    } }) });
+  t.after(stop);
+  const made = 'ya29.made-up-token-for-this-test-only', fresh = 'ya29.made-up-fresh-token-for-this-test-only';
+  const trade = (token, body, cookie) => post(base, '/api/browser-token', body, { 'X-REX-Token': token, ...(cookie ? { Cookie: cookie } : {}) });
+  const renewal = (renew, accessToken = fresh) => post(base, '/api/token-renew', { renew, accessToken });
+  assert.equal((await (await post(base, '/api/token-claim', { accessToken: made })).json()).renew, undefined, 'only a script that asks gets a secret');
+  const { code, renew } = await (await post(base, '/api/token-claim', { accessToken: made, renews: true })).json();
+  assert.match(renew, /^[A-Za-z0-9_-]{40,}$/);
+  assert.equal((await renewal(renew)).status, 410, 'nothing to renew before a browser trades the code');
+  const first = await session(base), traded = await trade(first, { claim: code }), setCookie = traded.headers.get('set-cookie') ?? '';
+  const cookie = setCookie.split(';')[0], reply = await traded.json();
+  assert.match(setCookie, /Max-Age=2592000\b/, 'the browser keeps its id for as long as the renewals may go on');
+  assert.equal(reply.renews, true);
+  given.length = 0;
+  assert.equal((await renewal('not-the-secret')).status, 410);
+  assert.equal((await renewal(renew, 'not a token')).status, 400);
+  t.mock.timers.tick(45 * 60_000);
+  assert.equal((await renewal(renew)).status, 200);
+  assert.deepEqual(given, [fresh, fresh], 'the open session’s engines take the fresh token');
+  given.length = 0;
+  t.mock.timers.tick(54 * 60_000);
+  const later = await session(base);
+  assert.equal((await (await trade(later, {}, cookie)).json()).given, true, 'held for 55 minutes from the renewal, not from the trade');
+  assert.deepEqual(given, [fresh, fresh]);
+  await rpc(base, first, { method: 'credentials', accessToken: 'ya29.made-up-pasted-token-for-this-test' });
+  given.length = 0;
+  t.mock.timers.tick(14 * 3600_000);
+  assert.equal((await (await trade(await session(base), {}, cookie)).json()).given, false, 'a token not renewed in time is not given');
+  given.length = 0;
+  assert.equal((await renewal(renew)).status, 200, 'a renewal that comes late, after a Mac has slept the night, still finds the hold');
+  assert.deepEqual(given, [fresh, fresh], 'a session given a token of its own keeps it: only the later one takes the fresh token');
+  t.mock.timers.tick(5 * 3600_000);
+  assert.equal((await renewal(renew)).status, 200, 'the renewals go on past eight hours from the trade');
+  t.mock.timers.tick(24 * 3600_000);
+  assert.equal((await renewal(renew)).status, 410, 'a day without a renewal ends them');
+  const { code: again, renew: secret } = await (await post(base, '/api/token-claim', { accessToken: made, renews: true })).json();
+  const held = (await trade(await session(base), { claim: again })).headers.get('set-cookie').split(';')[0];
+  await trade(await session(base), { forget: true }, held);
+  assert.equal((await renewal(secret)).status, 410, 'Forget ends them too');
+});

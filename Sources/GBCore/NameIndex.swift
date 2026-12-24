@@ -132,11 +132,14 @@ public final class NameIndexBuilder {
     private let bamPath: String
     private let outputPath: String
     private let threads: Int32
+    /// How many alignments apart progress is reported.
+    private let progressStep: Int
 
-    public init(bamPath: String, outputPath: String, threads: Int32 = 4) {
+    public init(bamPath: String, outputPath: String, threads: Int32 = 4, progressStep: Int = 1_000_000) {
         self.bamPath = bamPath
         self.outputPath = outputPath
         self.threads = threads
+        self.progressStep = progressStep
     }
 
     /// What the index will take once built: its header and 16 bytes for each
@@ -191,8 +194,14 @@ public final class NameIndexBuilder {
         try FileManager.default.createDirectory(at: spillDirectory, withIntermediateDirectories: true)
         defer { try? FileManager.default.removeItem(at: spillDirectory) }
 
+        // As the BAM is before it is read. Stamped after, an index of a BAM
+        // written over meanwhile was taken for one of the new file.
+        let stamp = FileStamp.of(path: bamPath, indexPath: nil)
+        let attributes = try FileManager.default.attributesOfItem(atPath: bamPath)
         let recordCount = try spill(into: spillDirectory, progress: progress)
-        let outputBytes = try mergeSorted(from: spillDirectory, recordCount: recordCount)
+        guard FileStamp.of(path: bamPath, indexPath: nil) == stamp else { throw HtsError.changedOnDisk(bamPath) }
+        let outputBytes = try mergeSorted(from: spillDirectory, header: headerBytes(attributes, recordCount: recordCount),
+                                          recordCount: recordCount)
 
         return NameIndexBuildStats(
             recordCount: recordCount,
@@ -233,7 +242,7 @@ public final class NameIndexBuilder {
             writers[bucket].append(scratch)
 
             written += 1
-            if written % 1_000_000 == 0 { progress?(written) }
+            if written % progressStep == 0 { progress?(written) }
             return true
         }
 
@@ -243,7 +252,7 @@ public final class NameIndexBuilder {
 
     // MARK: - Pass 2: sort each bucket, concatenate
 
-    private func mergeSorted(from directory: URL, recordCount: Int) throws -> Int {
+    private func mergeSorted(from directory: URL, header: [UInt8], recordCount: Int) throws -> Int {
         // Written beside the target then renamed into place. Replacing a file
         // that another process has memory mapped would pull the pages out from
         // under it, which crashes rather than failing.
@@ -252,9 +261,13 @@ public final class NameIndexBuilder {
         guard let output = FileHandle(forWritingAtPath: temporaryPath) else {
             throw HtsError.ioFailed("could not open \(temporaryPath) for writing")
         }
-        defer { try? output.close() }
+        defer {
+            try? output.close()
+            // Left only when it could not be finished.
+            try? FileManager.default.removeItem(atPath: temporaryPath)
+        }
 
-        try output.write(contentsOf: headerBytes(recordCount: recordCount))
+        try output.write(contentsOf: header)
         var totalBytes = NameIndexHeader.byteCount
 
         for bucket in 0..<Self.bucketCount {
@@ -289,7 +302,12 @@ public final class NameIndexBuilder {
             totalBytes += blob.count
         }
 
-        try? output.close()
+        try output.close()
+        // A disk that fills while the records are set aside loses some without
+        // a word, and their reads were then said not to be in the BAM.
+        guard totalBytes == NameIndexHeader.byteCount + recordCount * Self.recordSize else {
+            throw HtsError.ioFailed("could not write the whole index: is the disk full?")
+        }
         // Rename is atomic within a filesystem, so a reader sees either the old
         // sidecar or the new one, never a half written file.
         _ = try? FileManager.default.replaceItemAt(URL(fileURLWithPath: outputPath),
@@ -302,8 +320,7 @@ public final class NameIndexBuilder {
         return totalBytes
     }
 
-    private func headerBytes(recordCount: Int) throws -> [UInt8] {
-        let attributes = try FileManager.default.attributesOfItem(atPath: bamPath)
+    private func headerBytes(_ attributes: [FileAttributeKey: Any], recordCount: Int) -> [UInt8] {
         let size = (attributes[.size] as? NSNumber)?.uint64Value ?? 0
         let modified = UInt64((attributes[.modificationDate] as? Date)?.timeIntervalSince1970 ?? 0)
 

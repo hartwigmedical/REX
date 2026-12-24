@@ -120,4 +120,21 @@ struct FileOpeningTests {
             #expect(after[1] !== before[1])
         }
     }
+
+    /// An index of a BAM written over while it was read was stamped as the new
+    /// file's, so its reads were looked for at the old one's places.
+    @Test func aNameIndexIsNotMadeOfABamThatChangesMeanwhile() async throws {
+        try await withFolder { folder in
+            let path = try madeUpBam("a", reads("a", 200, from: 1_000), in: folder, nameIndex: false)
+            let index = path + ".rni"
+            #expect(throws: HtsError.self) {
+                try NameIndexBuilder(bamPath: path, outputPath: index, progressStep: 100).build { _ in
+                    try? FileManager.default.setAttributes([.modificationDate: Date(timeIntervalSince1970: 1)], ofItemAtPath: path)
+                }
+            }
+            #expect(!FileManager.default.fileExists(atPath: index) && !FileManager.default.fileExists(atPath: index + ".building"))
+            _ = try NameIndexBuilder(bamPath: path, outputPath: index).build()
+            #expect(try NameIndexReader(path: index).isCurrent(forBam: path))
+        }
+    }
 }

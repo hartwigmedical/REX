@@ -16,9 +16,10 @@ func withFolder(_ body: (URL) async throws -> Void) async throws {
 /// SAM lines written to `name`.bam in `folder`, with its index and, unless
 /// not wanted, its read-name index beside it: built here, opening it builds
 /// none in REX's own folder.
-func madeUpBam(_ name: String, _ records: [String], in folder: URL, nameIndex: Bool = true) throws -> String {
+func madeUpBam(_ name: String, _ records: [String], in folder: URL, nameIndex: Bool = true,
+               chr1 length: Int = 200_000) throws -> String {
     let sam = folder.appendingPathComponent(name + ".sam"), bam = folder.appendingPathComponent(name + ".bam").path
-    try ("@HD\tVN:1.6\tSO:coordinate\n@SQ\tSN:chr1\tLN:200000\n@SQ\tSN:chr2\tLN:200000\n" + records.joined(separator: "\n") + "\n")
+    try ("@HD\tVN:1.6\tSO:coordinate\n@SQ\tSN:chr1\tLN:\(length)\n@SQ\tSN:chr2\tLN:200000\n" + records.joined(separator: "\n") + "\n")
         .write(to: sam, atomically: true, encoding: .utf8)
     let input = try #require(hts_open(sam.path, "r"))
     defer { hts_close(input) }

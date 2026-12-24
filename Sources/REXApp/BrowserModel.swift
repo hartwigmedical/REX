@@ -27,6 +27,20 @@ final class BrowserModel {
 
     func source(_ id: UUID) -> BamSource? { sources.first { $0.id == id } }
 
+    /// A BAM's file name in a list of those open, with as much of its folder
+    /// as tells it from another of the same name.
+    func shownName(of source: BamSource) -> String {
+        let name = source.isRemote ? source.fileName : source.name
+        func folders(_ source: BamSource) -> [Substring] { Array(source.location.split(separator: "/").dropLast()) }
+        let own = folders(source)
+        let others = sources.filter { $0.id != source.id && $0.fileName == source.fileName }.map(folders).filter { $0 != own }
+        guard !others.isEmpty else { return name }
+        let enough = (1...max(1, own.count)).first { length in
+            !others.contains { $0.suffix(length) == own.suffix(length) }
+        } ?? own.count
+        return (own.suffix(enough) + [Substring(name)]).joined(separator: "/")
+    }
+
     private(set) var geneCatalog: GeneCatalog?
     private(set) var exonCatalog: ExonCatalog?
     /// IMGT's VDJ genes for the build, as CIDER uses them, when REX has them.
@@ -3614,6 +3628,7 @@ final class BrowserModel {
             // A later click has already been made.
             guard generation == self.inspectGeneration else { return }
             self.selectedRead = found ?? nil
+            self.realignment = ReadRealignment()
             if let read = self.selectedRead {
                 self.selectedReadSource = sourceId
                 self.inspections += 1
@@ -3621,8 +3636,6 @@ final class BrowserModel {
                 if self.sources.count > 1 { self.buildTrace(forReadNamed: read.name) }
             }
         }
-        realignment = nil
-        realignError = nil
         supplementaryCursor = 0
     }
 
@@ -3761,9 +3774,8 @@ final class BrowserModel {
 
     var scrollToTopToken = 0
     private(set) var trace: ReadTrace?
-    private(set) var realignment: Realigner.Result?
-    private(set) var realignError: String?
-    var isRealigning = false
+    /// The realignment of the read open in the Read pane.
+    private(set) var realignment = ReadRealignment()
     var realignSource: Realigner.SequenceSource = .fullRead
     /// The lowest alignment score the Read pane's Realign card reports:
     /// bwa's -T, with -k set to seed a match that short. A base matched
@@ -3999,17 +4011,16 @@ final class BrowserModel {
             + "so hits will be in \(theirs.rawValue) coordinates."
     }
 
-    /// Runs the configured aligner on the selected read and keeps the result
-    /// beside the record it came from.
-    func realignSelectedRead() {
-        guard let read = selectedRead else { return }
-        realignment = nil
-        realignError = nil
+    /// Runs bwa on a read of `sourceId`, open in the Read pane or in a window
+    /// of its own, and keeps the result in `realignment`, that read's own.
+    func realign(_ read: ReadDetail, from sourceId: UUID?, mate lookup: MateLookup?, into realignment: ReadRealignment) {
+        guard !realignment.isRunning else { return }
+        realignment.clear()
 
         // Locked: bwa as packed in REX against the pipeline's genome index REX
         // downloaded for the BAM's build.
         guard realignBlocker == nil, let spec = realignIndex, let bwa = AlignerIndexes.executable("bwa") else {
-            realignError = realignBlocker ?? "bwa is not packed in this build of REX."
+            realignment.error = realignBlocker ?? "bwa is not packed in this build of REX."
             return
         }
         let reference = AlignerIndexes.prefix(of: spec)
@@ -4025,15 +4036,15 @@ final class BrowserModel {
         var insert: (mean: Int, deviation: Int)?
         if realignWithMate {
             guard realignSource == .fullRead else {
-                realignError = "Use mate aligns the whole read with its mate: choose Full read."
+                realignment.error = "Use mate aligns the whole read with its mate: choose Full read."
                 return
             }
-            guard case .found(let mate)? = mateLookup, mate.isMate(of: read), !mate.sequence.isEmpty else {
-                realignError = "The mate's record is not read, so the read cannot be aligned as a pair."
+            guard case .found(let mate)? = lookup, mate.isMate(of: read), !mate.sequence.isEmpty else {
+                realignment.error = "The mate's record is not read, so the read cannot be aligned as a pair."
                 return
             }
-            guard let size = insertSizeInView(of: selectedReadSource) else {
-                realignError = "Too few proper pairs in view to tell the library's insert size, which bwa needs to pair one read."
+            guard let size = insertSizeInView(of: sourceId) else {
+                realignment.error = "Too few proper pairs in view to tell the library's insert size, which bwa needs to pair one read."
                 return
             }
             mateSequence = mate.sequenced
@@ -4053,10 +4064,11 @@ final class BrowserModel {
 
         let chosen = mateSequence != nil ? read.sequenced : Realigner.sequence(for: realignSource, of: read)
         guard let sequence = chosen, !sequence.isEmpty else {
-            realignError = "This read has no \(realignSource.rawValue.lowercased())."
+            realignment.error = "This read has no \(realignSource.rawValue.lowercased())."
             return
         }
-        isRealigning = true
+        realignment.isRunning = true
+        realignment.query = sequence
         let job = activity.begin("Realigning with bwa", detail: read.name.isEmpty ? "" : "one read")
         let mateBases = mateSequence
 
@@ -4067,24 +4079,19 @@ final class BrowserModel {
                                            mateSequence: mateBases, configuration: configuration) }
             }.value
 
-            self.isRealigning = false
+            realignment.isRunning = false
             switch outcome {
             case .success(let result):
-                self.realignment = result
+                realignment.result = result
                 self.log.info("realign", "\(counted(result.hits.count, "hit")) in \(String(format: "%.2f", result.elapsedSeconds))s")
-                self.realignError = result.hits.isEmpty ? "Aligner returned no alignments" : nil
+                realignment.error = result.hits.isEmpty ? "Aligner returned no alignments" : nil
             case .failure(let error):
                 let message = (error as? Realigner.Failure)?.description ?? "\(error)"
-                self.realignError = message
+                realignment.error = message
                 self.diagnostics.record(.failure, what: "Realignment failed", detail: message,
                                         remedy: "", reference: reference)
             }
         }
-    }
-
-    func clearRealignment() {
-        realignment = nil
-        realignError = nil
     }
 
     func go(to hit: Realigner.Hit) {

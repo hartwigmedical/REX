@@ -407,13 +407,14 @@ struct BrowserView: View {
         case .read:
             if let read = model.selectedRead {
                 let sourceId = model.selectedReadSource
-                let sourceName = sourceId.flatMap { model.source($0)?.fileName }
+                let sourceName = sourceId.flatMap(model.source).map(model.shownName)
                 let point = model.selectedReadPoint
                 ReadInspector(read: read, sourceName: sourceName, sourceId: sourceId,
                               onClose: { model.selectedRead = nil },
                               onPopOut: { ReadWindows.open(read, sourceName: sourceName, sourceId: sourceId,
-                                                           point: point, model: model) },
+                                                           point: point, realignment: model.realignment, model: model) },
                               point: point,
+                              realignment: model.realignment,
                               model: model)
             }
         case .trace:

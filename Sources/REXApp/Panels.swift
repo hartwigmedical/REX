@@ -32,6 +32,8 @@ struct ReadInspector: View {
     /// Opens the read in a window of its own; nil once it is in one.
     var onPopOut: (() -> Void)?
     var point: ReadPoint? = nil
+    /// What bwa made of this read.
+    let realignment: ReadRealignment
     @State private var showTars = false
     @State private var readReference: ReadReference?
     /// The mate of a read popped out into a window of its own, looked for
@@ -304,7 +306,10 @@ struct ReadInspector: View {
                 .fixedSize(horizontal: false, vertical: true)
                 .namesASample()
                 .task(id: read.samLine) {
-                    readReference = await model.loadReadReference(for: read)
+                    let reference = await model.loadReadReference(for: read)
+                    // The pane shows another read by now, and has its bases.
+                    guard !Task.isCancelled else { return }
+                    readReference = reference
                     // In a window of its own, the read's mate is looked for here.
                     if onPopOut == nil, read.flag & 1 != 0 {
                         windowMate = .looking
@@ -565,7 +570,7 @@ struct ReadInspector: View {
                 }
             }
 
-            RealignBlock(read: read, model: model)
+            RealignBlock(read: read, sourceId: sourceId, mate: mateLookup, realignment: realignment, model: model)
 
             panelCard("SAM record", copyValue: read.samLine) {
                 // Its RG among its fields: covered whole in a screenshot.
@@ -2882,6 +2887,9 @@ struct AggregatePanel: View {
 /// always about the read currently open.
 struct RealignBlock: View {
     let read: ReadDetail
+    let sourceId: UUID?
+    let mate: BrowserModel.MateLookup?
+    let realignment: ReadRealignment
     @Perception.Bindable var model: BrowserModel
 
     var body: some View { WithPerceptionTracking { tracked } }
@@ -2921,19 +2929,19 @@ struct RealignBlock: View {
                       + "its clip is placed alone.")
 
             HStack(spacing: 6) {
-                Button { model.realignSelectedRead() } label: {
+                Button { model.realign(read, from: sourceId, mate: mate, into: realignment) } label: {
                     Label("Run bwa", systemImage: "play.fill")
                 }
                 .tourTarget("runRealign")
                 .uiControlSize(.small)
-                .disabled(model.isRealigning
+                .disabled(realignment.isRunning
                           || model.realignBlocker != nil
                           || Realigner.sequence(for: model.realignSource, of: read) == nil)
 
-                if model.isRealigning { ThinkingOrb(state: .solving, size: 12) }
+                if realignment.isRunning { ThinkingOrb(state: .solving, size: 12) }
                 Spacer()
-                if model.realignment != nil {
-                    Button("Clear") { model.clearRealignment() }.uiControlSize(.small)
+                if realignment.result != nil {
+                    Button("Clear") { realignment.clear() }.uiControlSize(.small)
                 }
             }
 
@@ -2941,13 +2949,13 @@ struct RealignBlock: View {
                 Text(blocker)
                     .panelWarning(size: 9)
                     .fixedSize(horizontal: false, vertical: true)
-            } else if let error = model.realignError {
+            } else if let error = realignment.error {
                 Text(error)
                     .panelWarning(size: 9)
                     .fixedSize(horizontal: false, vertical: true)
             }
 
-            if let result = model.realignment {
+            if let result = realignment.result {
                 HStack(spacing: 6) {
                     Text("\(counted(result.hits.count, "hit")) in \(String(format: "%.2f", result.elapsedSeconds))s")
                     Spacer()
@@ -2960,9 +2968,7 @@ struct RealignBlock: View {
                 .panelNote(size: 9)
 
                 if model.realignTableStyle == .blat {
-                    BlatStyleTable(hits: result.hits,
-                                   query: Realigner.sequence(for: model.realignSource, of: read) ?? "",
-                                   onSelect: { model.go(to: $0) })
+                    BlatStyleTable(hits: result.hits, query: realignment.query, onSelect: { model.go(to: $0) })
                 } else {
                     ForEach(result.hits) { hit in hitRow(hit) }
                 }

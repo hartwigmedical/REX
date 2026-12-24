@@ -108,6 +108,64 @@ struct AlignerIndexesTests {
         }
     }
 
+    /// A read's hits landed on whichever read was in the pane by the time bwa
+    /// was done, and Run bwa in a window popped out ran on the pane's read.
+    @MainActor
+    @Test(.enabled(if: AlignerIndexes.executable("bwa") != nil, "needs bwa"))
+    func aRealignmentStaysWithTheReadItWasRunOn() async throws {
+        try await withFolder { folder in
+            let real = AlignerIndexes.root
+            AlignerIndexes.root = folder.appendingPathComponent("indexes")
+            defer { AlignerIndexes.root = real }
+
+            // A made-up 20 kb genome, indexed under the name the pane looks for.
+            var seed: UInt64 = 42
+            let genome = String(decoding: (0..<20_000).map { _ -> UInt8 in
+                seed = seed &* 6_364_136_223_846_793_005 &+ 1_442_695_040_888_963_407
+                return Array("ACGT".utf8)[Int(seed >> 62)]
+            }, as: UTF8.self)
+            @Sendable func piece(_ start: Int) -> Substring { genome.dropFirst(start).prefix(100) }
+            let spec = try #require(AlignerIndexes.spec(.v38, .genome))
+            try FileManager.default.createDirectory(at: AlignerIndexes.folder(of: spec), withIntermediateDirectories: true)
+            try ">chrT\n\(genome)\n".write(toFile: AlignerIndexes.prefix(of: spec), atomically: true, encoding: .utf8)
+            let bwa = try #require(AlignerIndexes.executable("bwa"))
+            try index(AlignerIndexes.prefix(of: spec), with: bwa)
+            try Data(spec.source.description.utf8)
+                .write(to: AlignerIndexes.folder(of: spec).appendingPathComponent(AlignerIndexes.marker))
+
+            let bam = try madeUpBam("a", [
+                "one\t0\tchr1\t1000\t60\t100M\t*\t0\t0\t\(piece(1_000))\t*",
+                "two\t0\tchr1\t1010\t60\t100M\t*\t0\t0\t\(piece(15_000))\t*",
+            ], in: folder, chr1: 248_956_422)
+            let model = BrowserModel(preferences: Preferences())
+            await model.open(path: bam, at: "chr1:900-1,300")?.value
+            try await settled(model)
+            let source = try #require(model.sources.first)
+            #expect(model.realignBlocker == nil)
+            @MainActor func open(_ name: String) async throws -> (read: ReadDetail, realignment: ReadRealignment) {
+                let window = try #require(source.window)
+                model.inspect(sourceId: source.id, index: try #require((0..<window.count).first { window.nameHash[$0] == NameHash.of(name) }))
+                try await waitUntil { model.selectedRead?.name == name }
+                return (try #require(model.selectedRead), model.realignment)
+            }
+
+            // Started on one read, which the pane then leaves for another.
+            let one = try await open("one")
+            model.realign(one.read, from: source.id, mate: .none, into: one.realignment)
+            let two = try await open("two")
+            try await waitUntil { !one.realignment.isRunning }
+            #expect(one.realignment.result?.hits.map(\.position) == [1_001], "as a window popped out of it shows")
+            #expect(two.realignment.result == nil, "not the other's hits")
+
+            // Run on the first again, as its window does, the pane on the second.
+            one.realignment.clear()
+            model.realign(one.read, from: source.id, mate: .none, into: one.realignment)
+            try await waitUntil { !one.realignment.isRunning }
+            #expect(one.realignment.result?.hits.map(\.position) == [1_001])
+            #expect(model.realignment === two.realignment && two.realignment.result == nil)
+        }
+    }
+
     @Test func anArchiveShortOfAFileIsNotInstalled() async throws {
         try await withRoot { root in
             let spec = try archiveSpec(in: root, holding: ["amb", "ann", "bwt", "pac"])
@@ -136,6 +194,10 @@ struct AlignerIndexesTests {
                                    source: .archive(url: archive.absoluteString, folder: "gridss_index-test"),
                                    fasta: "test.fasta", files: ["amb", "ann", "bwt", "pac", "sa"].map { "test.fasta.\($0)" },
                                    sidecar: nil, bytes: 30_000)
+    }
+
+    private func index(_ fasta: String, with bwa: String) throws {
+        #expect(try Subprocess.run(URL(fileURLWithPath: bwa), arguments: ["index", fasta]).status == 0)
     }
 
     /// Runs with AlignerIndexes' root in a folder of the test's own, never

@@ -1296,7 +1296,9 @@ final class Tour {
             }
 
         case "realign":
-            model.realignSelectedRead()
+            if let read = model.selectedRead {
+                model.realign(read, from: model.selectedReadSource, mate: model.mateLookup, into: model.realignment)
+            }
             await settle(0.5, timeout: 120)
 
         case "librarybatch":
@@ -1853,7 +1855,7 @@ final class Tour {
     }
 
     private var isBusy: Bool {
-        model.isLoading || model.isRealigning || model.activity.count > 0
+        model.isLoading || model.realignment.isRunning || model.activity.count > 0
             || model.sources.contains { $0.isLoading } || !model.opening.isEmpty
     }
 

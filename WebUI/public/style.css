@@ -315,6 +315,8 @@ details{font-size:10px;color:var(--dim)}details[open] label{margin:8px 0}summary
 .read-card-base{display:flex;align-items:baseline;gap:8px;padding:calc(4px * var(--u)) calc(8px * var(--u));border-radius:6px;background:color-mix(in srgb,var(--chip-fill) 60%,transparent)}
 .read-card-base b{font:700 calc(20px * var(--u)) var(--mono)}.read-card-base strong{font:600 calc(15px * var(--u)) var(--mono)}.read-card-base strong.low{color:var(--warning)}
 .read-card-named{display:flex;align-items:baseline;gap:3px}.read-card-named span{font:500 calc(11px * var(--u)) var(--mono);color:var(--dim)}
+.read-card-inserted{display:flex;align-items:center;gap:6px}.read-card-inserted>span{display:flex;flex-direction:column;align-items:center}
+.read-card-inserted small{font:600 calc(11px * var(--u)) var(--mono)}.read-card-inserted small.low{color:var(--warning)}.read-card-inserted small.dim,.read-card-inserted em{font:500 calc(11px * var(--u)) var(--mono);color:var(--dim)}
 .read-card-line>span,.read-card-cells span{color:var(--dim);font-size:calc(9.5px * var(--u))}
 .read-card-line{display:flex;align-items:baseline;gap:8px}.read-card-line>span{width:calc(50px * var(--u));flex:none}
 .read-card-line code{font:calc(10px * var(--u)) var(--mono);white-space:pre-wrap;overflow-wrap:anywhere}

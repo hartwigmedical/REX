@@ -1,6 +1,7 @@
 import type { InspectedRead, ReadDetail, ReadPoint, RenderWindow, Locus } from './types.js';
 import { escape, icon, grouped, card, field, fieldHTML, goTo, shown } from './ui.js';
 import { cigarHTML, cigarPlace, samHTML } from './cigar.js';
+import { insertOf } from './readcard.js';
 import { isAligned, operations, Scale, ultimaPerBase, WEAK_T0, type InsertionColumn } from './data.js';
 import { defaultColours, fonts, themes, type ThemeMode } from './render.js';
 
@@ -96,10 +97,10 @@ export function readPanel(read: InspectedRead, loading: boolean): string {
   // the mate's SA tag says where the rest of it aligns.
   const mateRecord = read.mate && read.mate !== 'unmapped' ? read.mate : null, splitMate = !supplementary.length && mateRecord?.supplementary?.length ? mateRecord : null;
   const mateSupplementary = splitMate?.supplementary ?? [];
-  const sequence = read.sequence ?? '', kindsOf = read.kinds ?? '';
+  const sequence = read.sequence ?? '', kindsOf = read.kinds ?? '', insert = insertOf(read);
   const counts = { lc: read.leadingSoftClip ?? 0, rc: read.trailingSoftClip ?? 0, aligned: [...kindsOf].filter(kind => '=XM'.includes(kind)).length };
   return `<div class="card-group${loading ? ' loading-panel' : ''}"><div class="read-name" data-sensitive>${escape(read.name ?? 'Reading the alignment…')}${read.pairEnd ? `<span class="muted"> ${escape(read.pairEnd)}</span>` : ''}</div><div class="read-file">${icon('doc')}<span data-sensitive>${escape(sourceTitle(read.source))}</span></div>${kinds.length ? `<span class="kind-chip">${kinds.join(' · ')}</span>` : ''}</div>`
-    + `<div class="card"><div class="mapping"><div><span>MAPQ</span><code>${escape(read.mapq ?? '…')}</code></div><div><span>STRAND</span><code>${strandOf(flag)}</code></div><div><span>CIGAR</span><code>${read.cigar ? cigarHTML(read.cigar) : '…'}</code></div></div></div>`
+    + `<div class="card"><div class="mapping"><div><span>MAPQ</span><code>${escape(read.mapq ?? '…')}</code></div><div><span>STRAND</span><code>${strandOf(flag)}</code></div>${insert ? `<div title="${escape(insert.help)}"><span>INSERT</span><code>${insert.value}</code></div>` : ''}</div><div class="mapping"><div><span>CIGAR</span><code>${read.cigar ? cigarHTML(read.cigar) : '…'}</code></div></div></div>`
     + (flag & 1 ? `<div class="button-row"><span>MATE</span><button class="chip on" data-action="mate" title="${flag & 2048 ? 'Jump to the mate of the read this is a piece of, the pair pinned to the top rows' : 'Jump to the mate, the pair pinned to the top rows'}">Go to Mate</button>`
       + `<button class="chip" data-action="split-mate" title="Show the mate's locus in the right half, the pair pinned to the top rows">Open Mate Beside</button></div>` : '')
     // A fusion puts the two halves of one observation where they cannot share a view: this opens the partner beside the read
@@ -115,7 +116,7 @@ export function readPanel(read: InspectedRead, loading: boolean): string {
     + `<button class="chip" data-action="tars-read"${read.sequence ? '' : ' disabled'} title="Align the read with bwa-mem2 against the genome with transcripts, then lift it to the genome with TARS, as the RNA pipeline does">BWA + TARS…</button></div>`
     + pointCard(read)
     + card('Alignment', field('Position', `${read.contig}:${shown(read.position)}`) + field('End', grouped(read.end)) + field('Span', `${grouped(read.end - read.position)} bp`)
-      + (read.cigar ? field('Clipped', clipped(read as ReadDetail)) : '') + (read.insertSize && !(flag & 2048) ? field('Insert size', grouped(Math.abs(read.insertSize))) : '')
+      + (read.cigar ? field('Clipped', clipped(read as ReadDetail)) : '')
       // A tag holding CIGARs, MC, SA or XA, has them in their operations' colours.
       + Object.entries(read.tags ?? {}).filter(([key]) => !['tp', 't0'].includes(key)).map(([key, value]) => { const place = cigarPlace(key); return place === null ? field(key, value, key === 'RG') : fieldHTML(key, cigarHTML(value, place)); }).join(''))
     + card('Flags', field('Value', `${flag} · 0x${flag.toString(16)}`) + `<div class="flag-chips">${(read.words ?? read.flags ?? []).map(name => `<span>${escape(name)}</span>`).join('')}</div>`)

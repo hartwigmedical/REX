@@ -10,11 +10,11 @@ import { ultimaPerBase, WEAK_T0 } from './data.js';
  */
 export function readCardHTML(read: ReadDetail, point: ReadPoint | undefined, lowQuality: number): string {
   const reverse = !!(read.flag & 16), kind = read.flag & 2048 ? 'supplementary' : read.flag & 256 ? 'secondary' : 'primary';
-  const mate = mateOf(read), others = read.supplementary ?? [], tags = orderedTags(read).filter(([key]) => key !== 'SA');
+  const mate = mateOf(read), others = read.supplementary ?? [], tags = orderedTags(read).filter(([key]) => key !== 'SA'), insert = insertOf(read);
   return `<div class="read-card-name" data-sensitive>${escape(read.name)}${read.pairEnd ? ` ${escape(read.pairEnd)}` : ''}</div>`
     + `<div class="read-card-under">${readCardBase(read, point, lowQuality)}</div>`
     + line('Place', `${read.contig}:${shown(read.position)}–${shown(read.end - 1)} ${reverse ? '−' : '+'} · ${grouped(read.end - read.position)} bp`)
-    + `<div class="read-card-cells">${cell('MAPQ', read.mapq)}${cell('Strand', reverse ? 'reverse' : 'forward')}${cell('Kind', kind)}</div>`
+    + `<div class="read-card-cells">${cell('MAPQ', read.mapq)}${cell('Strand', reverse ? 'reverse' : 'forward')}${cell('Kind', kind)}${insert ? cell('Insert', insert.value) : ''}</div>`
     + lineHTML('CIGAR', cigarHTML(read.cigar))
     + (read.leadingSoftClip || read.trailingSoftClip ? line('Clips', `left ${read.leadingSoftClip ?? 0}, right ${read.trailingSoftClip ?? 0}`) : '')
     + line('Flags', `${read.flag}: ${(read.words ?? []).join(', ')}`)
@@ -29,14 +29,15 @@ export function readCardHTML(read: ReadDetail, point: ReadPoint | undefined, low
 /**
  * What is under the pointer, large, its quality beside it in the warning colour below the low quality Settings sets:
  * a base, a deletion as –, or the bases inserted; then where, as a value of its own, Location, as IGV's popup gives it.
- * On an Ultima read, a base's tp and t0 follow its quality, t0 in the warning colour below Redux's weak line, and an
- * insertion or a deletion has its quality as its mark is drawn. Nothing over a spliced gap, as on the desktop.
+ * On any read, one base inserted has its quality beside it and several stand each over its own. On an Ultima read, a
+ * base's tp and t0 follow its quality, t0 in the warning colour below Redux's weak line, and a deletion has its quality
+ * as its mark is drawn. Nothing over a spliced gap, as on the desktop.
  */
 export function readCardBase(read: ReadDetail, point: ReadPoint | undefined, lowQuality: number): string {
   const bases = read.sequence ?? '', offset = point?.queryOffset ?? -1, { ultima, tp, t0 } = ultimaPerBase(read.tags);
   // 255 is a base with no quality.
   const qualityAt = (at: number) => { const value = read.qualities?.[at]; return value === undefined || value === 255 ? undefined : value; };
-  let call: string, quality: number | undefined, place: string, flow = '';
+  let call: string, quality: number | undefined, place: string, flow = '', columns = '';
   if (point?.kind === 'base' || point?.kind === 'clipped') {
     if (offset < 0 || offset >= bases.length) return '';
     call = bases[offset]; quality = qualityAt(offset);
@@ -50,12 +51,38 @@ export function readCardBase(read: ReadDetail, point: ReadPoint | undefined, low
     if (next !== undefined) quality = lowest([qualityAt(next), t0[next] === undefined ? undefined : Math.max(0, t0[next])]);
   } else if (point?.kind === 'insertion') {
     if (offset < 0 || offset >= bases.length) return '';
-    const inserted = bases.slice(offset, offset + (point.length ?? 0));
+    const inserted = bases.slice(offset, offset + (point.length ?? 0)), each = Array.from(inserted, (_, at) => qualityAt(offset + at));
     call = inserted.length > 8 ? inserted.slice(0, 8) + '…' : inserted; place = `inserted after ${read.contig}:${shown(point.position - 1)}`;
-    // An Ultima read's insertion has the quality of its least sure base, as its mark is drawn.
-    if (ultima) quality = lowest(Array.from(inserted, (_, at) => qualityAt(offset + at)));
+    // One base has its quality beside it, as a base has; several stand each over its own; letters alone with none.
+    if (inserted.length > 1 && each.some(value => value !== undefined)) columns = insertedColumns(inserted, each, lowQuality);
+    else if (inserted.length === 1) quality = each[0];
   } else return '';
-  return `<div class="read-card-base"><b>${escape(call)}</b>${quality !== undefined ? `<strong${quality < lowQuality ? ' class="low"' : ''}>Q${quality}</strong>` : ''}${flow}</div>` + line('Location', place);
+  return `<div class="read-card-base">${columns || `<b>${escape(call)}</b>`}${quality !== undefined ? `<strong${quality < lowQuality ? ' class="low"' : ''}>Q${quality}</strong>` : ''}${flow}</div>` + line('Location', place);
+}
+
+/**
+ * Several bases inserted, the first 8, each over its quality, a small Q starting the line of numbers and a number in
+ * the warning colour below the low quality, "–" for one with none; then how many more there are than are shown.
+ */
+function insertedColumns(inserted: string, qualities: (number | undefined)[], lowQuality: number): string {
+  const count = Math.min(inserted.length, 8);
+  const column = (base: string, value: string, kind: string) => `<span><b>${escape(base)}</b><small${kind ? ` class="${kind}"` : ''}>${escape(value)}</small></span>`;
+  return `<span class="read-card-inserted">${column(' ', 'Q', 'dim')}`
+    + Array.from(inserted.slice(0, count), (base, at) => column(base, qualities[at] === undefined ? '–' : String(qualities[at]), (qualities[at] ?? lowQuality) < lowQuality ? 'low' : '')).join('')
+    + (inserted.length > count ? `<em>… ${inserted.length - count} more</em>` : '') + '</span>';
+}
+
+/**
+ * SAM's TLEN as what it measures, for the Read pane and Hover's card: the fragment's length, its sign only saying which
+ * of the pair sits leftmost. None for a single read, one whose mate has no place, and a supplementary, whose TLEN, where
+ * an aligner sets one, measures from a piece of the read rather than the fragment, so is left to the primary.
+ */
+export function insertOf(read: Pick<ReadDetail, 'flag' | 'mateContig' | 'insertSize'>): { value: string; help: string } | null {
+  if (!(read.flag & 1) || !read.mateContig || read.flag & 2048) return null;
+  const size = read.insertSize ?? 0;
+  if (!size) return { value: 'not given', help: 'TLEN is 0: the mate is unmapped or on another chromosome' };
+  return { value: `${grouped(Math.abs(size))} bp`, help: `TLEN ${size}: ${size > 0 ? 'this read' : 'its mate'} is leftmost. `
+    + 'Its sign only says which read of the pair is leftmost, + for the leftmost and − for the other, as IGV shows it.' };
 }
 
 /** A value in the base row with its name before it, small and dim. */
@@ -76,16 +103,18 @@ function alignedAfter(read: ReadDetail, position: number): number | undefined {
   return undefined;
 }
 
-/** Its mate's place and strand, the insert and the pair's orientation, as IGV writes it, F1R2: each read's strand and number, leftmost first. */
+/**
+ * Its mate's place and strand, and the pair's orientation as IGV writes it, F1R2: each read's strand and number,
+ * leftmost first. The insert has its own cell, beside MAPQ.
+ */
 function mateOf(read: ReadDetail): string | null {
   if (!(read.flag & 1)) return null;
   const position = read.matePosition ?? -1;
   if (!read.mateContig || position < 0 || read.flag & 8) return 'unmapped';
   const mateReverse = !!(read.flag & 32), first = !!(read.flag & 64);
   let text = `${read.mateContig}:${shown(position)} ${mateReverse ? '−' : '+'}`;
-  // A supplementary is a piece of its read: the insert and the pair's orientation are its primary's, not worked out from the piece.
+  // A supplementary is a piece of its read: the pair's orientation is its primary's, not worked out from the piece.
   if (read.flag & 2048) return text;
-  if (read.insertSize) text += ` · insert ${grouped(Math.abs(read.insertSize))} bp`;
   if (read.mateContig === read.contig) {
     const own = (read.flag & 16 ? 'R' : 'F') + (first ? '1' : '2'), other = (mateReverse ? 'R' : 'F') + (first ? '2' : '1');
     text += ' · ' + (read.position <= position ? own + other : other + own);

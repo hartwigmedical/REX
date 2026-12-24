@@ -9,7 +9,7 @@ export interface Locus { contig: string; start: number; end: number }
 export interface Contig { name: string; length: number }
 export type EngineMethod = 'capabilities' | 'open' | 'close' | 'window' | 'read' | 'mate' | 'trace' | 'nameindex' | 'coverage' | 'reference' | 'track' | 'genes' | 'align' | 'build-index' | 'tars' | 'slice' | 'export' | 'locus' | 'unmapped-mates' | 'coverage-view' | 'structural-variants' | 'fusions' | 'counts' | 'read-names' | 'gene' | 'gene-suggestions' | 'gene-card'
   | 'fusion-support' | 'close-track' | 'table' | 'feature-row' | 'export-preview' | 'export-tags' | 'realign' | 'realign-references' | 'exon-depths' | 'name-indexes'
-  | 'delete-name-indexes' | 'configure' | 'reveal' | 'names' | 'realign-read' | 'tag-rules' | 'load-genome' | 'multimap' | 'homology' | 'aggregate' | 'credentials' | 'in-view' | 'pick-index' | 'aligner-indexes' | 'delete-aligner-index';
+  | 'delete-name-indexes' | 'configure' | 'reveal' | 'names' | 'realign-read' | 'tag-rules' | 'load-genome' | 'multimap' | 'homology' | 'aggregate' | 'credentials' | 'in-view' | 'pick-index' | 'aligner-indexes' | 'delete-aligner-index' | 'view-picks' | 'unaligned';
 /** A BAM to open; `label` names its track in place of the file name, as a link's OLD and NEW do. */
 export interface SourceSpec { path: string; index?: string; label?: string }
 /** What the server says of itself: its release, and whether it checks for updates and lets Load Genome choose a FASTA. */
@@ -18,8 +18,8 @@ export interface OpenResult { contigs: Contig[]; first?: Locus | null; header?: 
   /** Whether a read can be found anywhere in the BAM by name: its index is built, not yet, or the BAM is remote. */
   nameIndex?: 'ready' | 'none' | 'remote'; bytes?: number | null }
 export interface Source extends Partial<SourceSpec> { id: string; kind: 'bam' | 'track'; label: string; demo?: boolean; meta: OpenResult }
-/** UInt64 name hashes are 16 hexadecimal digits in JavaScript; a Number would lose bits. */
-export interface ReadDescriptor { contig: string; position: number; end: number; flag: number; hash: string }
+/** UInt64 name hashes are 16 hexadecimal digits in JavaScript; a Number would lose bits. `cigarHash` as data.ts's RecordName has it. */
+export interface ReadDescriptor { contig: string; position: number; end: number; flag: number; hash: string; cigarHash?: number }
 export interface Placement { contig: string; position: number; strand: string; cigar: string; mapq?: number; nm?: number }
 export interface ReadDetail extends ReadDescriptor {
   name: string; mapq: number; cigar: string; sequence: string; qualities?: number[]; fasta: string; fastq?: string | null; sam: string; tags: Record<string, string>; flags: string[];
@@ -56,7 +56,7 @@ export interface WindowHeader {
  */
 export interface Columns {
   start: Int32Array; end: Int32Array; row: Int32Array; drawnFrom: Int32Array; drawnTo: Int32Array; mateAhead: Int32Array; insertSize: Int32Array;
-  hash: string[]; segmentOffsets: Int32Array; markOffsets: Int32Array;
+  hash: string[]; cigarHash: Uint32Array; segmentOffsets: Int32Array; markOffsets: Int32Array;
   segmentStart: Int32Array; segmentEnd: Int32Array; segmentQuery: Int32Array; segmentLength: Int32Array; segmentOperation: Uint8Array;
   markPosition: Int32Array; markBase: Uint8Array; markKind: Uint8Array; markQuality: Uint8Array;
   /** How sure an Ultima read is of each insertion and deletion, by segment, 255 for none: empty when no read of the page has one. */

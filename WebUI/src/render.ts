@@ -1,5 +1,5 @@
 import type { Locus, RenderWindow, Feature, Settings } from './types.js';
-import { MARK_IN_CLIP, MARK_MISMATCH, MARK_INSERTED, READ_SPAN_LIMIT, INSERTION_SPAN_LIMIT, INDEL_QUALITY_TOP, Scale, indelQualityFraction, isAligned, operations, type InsertionColumn } from './data.js';
+import { MARK_IN_CLIP, MARK_MISMATCH, MARK_INSERTED, READ_SPAN_LIMIT, INSERTION_SPAN_LIMIT, INDEL_QUALITY_TOP, Scale, indelQualityFraction, isAligned, operations, recordAt, recordKey, type InsertionColumn } from './data.js';
 
 /** Desktop REX's Theme, light and dark (RenderTheme.swift). */
 export interface Theme {
@@ -385,7 +385,7 @@ export function drawMessage(ctx: CanvasRenderingContext2D, text: string, width: 
 
 /**
  * `focused` reads are highlighted, or all others dimmed, as `focusMode` says. `selected` holds name hashes, or with
- * `byRecord` each record's hash, flag and start, as reads are selected one by one. `verdicts` colours by realignment.
+ * `byRecord` each record's recordKey, as reads are selected one by one. `verdicts` colours by realignment.
  */
 export interface ReadOptions {
   region: Locus; width: number; height: number; scrollTop: number; settings: Settings; selected: Set<string>; byRecord?: boolean; columns?: InsertionColumn[];
@@ -409,7 +409,7 @@ export const TOP_INSET = 6;
  */
 export function drawReads(canvas: HTMLCanvasElement, data: RenderWindow | undefined, options: ReadOptions) {
   const { region, width, height, scrollTop, settings, selected, focused, verdicts, byRecord, ghost } = options, focusMode = options.focusMode ?? 'normal', inset = options.top ?? TOP_INSET;
-  const focusing = !!focused?.size && focusMode !== 'normal';
+  const focusing = !!focused?.size && focusMode !== 'normal', selectedNames = byRecord ? new Set([...selected].map(key => key.slice(0, key.indexOf(':')))) : selected;
   const palette = theme(settings), ctx = surface(canvas, width, height), highlight = palette.highlight;
   verdictsShown = verdicts;
   const byVerdict = settings.colourBy === 'Realignment verdict';
@@ -486,8 +486,8 @@ export function drawReads(canvas: HTMLCanvasElement, data: RenderWindow | undefi
     const reachLeft = x(settings.clips ? c.drawnFrom[i] : c.start[i]), reachRight = x(settings.clips ? c.drawnTo[i] : c.end[i]);
     if (reachRight < -20 || reachLeft > width + 20) continue;
     if (options.onlyInteresting) { const verdict = verdicts?.[c.hash[i]]; if (!verdict || verdict === 'Nearby') continue; }
-    // Keyed by record only when something is selected: a key a read, every frame, costs more than the read's drawing.
-    const isSelected = selected.size > 0 && (byRecord ? selected.has(`${c.hash[i]}:${flag}:${c.start[i]}`) : selected.has(c.hash[i]));
+    // Keyed by record only for a name something is picked of: a key a read, every frame, costs more than the read's drawing.
+    const isSelected = selectedNames.has(c.hash[i]) && (!byRecord || selected.has(recordKey(recordAt(data, i))));
     if (flag & 4) {
       rect(unmapped, x(c.start[i]), x(c.end[i]), y, bar);
       if (isSelected) rect(selection, x(c.start[i]), x(c.end[i]), y, bar);

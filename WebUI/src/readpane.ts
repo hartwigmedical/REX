@@ -89,8 +89,8 @@ function otherBams(read: InspectedRead): string {
 
 /** A BAM by its name, a link's OLD or NEW with its own file name beside it. */
 const sourceTitle = (source: InspectedRead['source']) => { const file = source.path?.split('?')[0].split('/').pop() ?? ''; return file && file !== source.label ? `${source.label} · ${file}` : source.label; };
-/** The Read pane, in desktop REX's order. */
-export function readPanel(read: InspectedRead, loading: boolean): string {
+/** The Read pane, in desktop REX's order. `bam` names its BAM where another of the same name is open. */
+export function readPanel(read: InspectedRead, loading: boolean, bam = sourceTitle(read.source)): string {
   const flag = read.flag, kinds = [flag & 2048 && 'SUPPLEMENTARY', flag & 256 && 'SECONDARY', flag & 1024 && 'DUPLICATE', flag & 4 && 'UNMAPPED'].filter(Boolean);
   const supplementary = read.supplementary ?? [], placed = (hit: { contig: string; position: number }) => escape(goTo(hit.contig, Math.max(0, hit.position - 301), hit.position + 700));
   // The mate's own record when the mate is split and this read is not, as the other read of a fusion's junction read is:
@@ -99,7 +99,7 @@ export function readPanel(read: InspectedRead, loading: boolean): string {
   const mateSupplementary = splitMate?.supplementary ?? [];
   const sequence = read.sequence ?? '', kindsOf = read.kinds ?? '', insert = insertOf(read);
   const counts = { lc: read.leadingSoftClip ?? 0, rc: read.trailingSoftClip ?? 0, aligned: [...kindsOf].filter(kind => '=XM'.includes(kind)).length };
-  return `<div class="card-group${loading ? ' loading-panel' : ''}"><div class="read-name" data-sensitive>${escape(read.name ?? 'Reading the alignment…')}${read.pairEnd ? `<span class="muted"> ${escape(read.pairEnd)}</span>` : ''}</div><div class="read-file">${icon('doc')}<span data-sensitive>${escape(sourceTitle(read.source))}</span></div>${kinds.length ? `<span class="kind-chip">${kinds.join(' · ')}</span>` : ''}</div>`
+  return `<div class="card-group${loading ? ' loading-panel' : ''}"><div class="read-name" data-sensitive>${escape(read.name ?? 'Reading the alignment…')}${read.pairEnd ? `<span class="muted"> ${escape(read.pairEnd)}</span>` : ''}</div><div class="read-file">${icon('doc')}<span data-sensitive>${escape(bam)}</span></div>${kinds.length ? `<span class="kind-chip">${kinds.join(' · ')}</span>` : ''}</div>`
     + `<div class="card"><div class="mapping"><div><span>MAPQ</span><code>${escape(read.mapq ?? '…')}</code></div><div><span>STRAND</span><code>${strandOf(flag)}</code></div>${insert ? `<div title="${escape(insert.help)}"><span>INSERT</span><code>${insert.value}</code></div>` : ''}</div><div class="mapping"><div><span>CIGAR</span><code>${read.cigar ? cigarHTML(read.cigar) : '…'}</code></div></div></div>`
     + (flag & 1 ? `<div class="button-row"><span>MATE</span><button class="chip on" data-action="mate" title="${flag & 2048 ? 'Jump to the mate of the read this is a piece of, the pair pinned to the top rows' : 'Jump to the mate, the pair pinned to the top rows'}">Go to Mate</button>`
       + `<button class="chip" data-action="split-mate" title="Show the mate's locus in the right half, the pair pinned to the top rows">Open Mate Beside</button></div>` : '')

@@ -1,5 +1,5 @@
-import type { AppState, Settings, TrackView, PaneView, RenderWindow, Source, SourceSpec, InspectedRead, ReadDetail, ReadPoint, Locus, Capabilities, EngineMethod, Reply, Request, TrackSpec, FeatureLayout, RealignOutcome, RealignReference, ServerInfo } from './types.js';
-import { parseLocus, formatLocus, displayLocus, decodeWindow, syntheticWindow, hitRead, safeSession, alignmentIndexNames, cursorPositionAt, zoomTo, panLocus, clampLocus, fetchInterval, covers, WheelGesture, wheelZoomFactor, ZoomGesture, setViewShift, isAligned, operations, Scale, ZoomScale, READ_SPAN_LIMIT, MINIMUM_SPAN, INSERTION_SPAN_LIMIT, isProjectID, type InsertionColumn } from './data.js';
+import type { AppState, Settings, TrackView, PaneView, RenderWindow, Source, SourceSpec, InspectedRead, ReadDescriptor, ReadDetail, ReadPoint, Locus, Capabilities, EngineMethod, Reply, Request, TrackSpec, FeatureLayout, RealignOutcome, RealignReference, ServerInfo, TraceEntry } from './types.js';
+import { parseLocus, formatLocus, displayLocus, decodeWindow, syntheticWindow, hitRead, safeSession, alignmentIndexNames, cursorPositionAt, zoomTo, panLocus, clampLocus, fetchInterval, covers, WheelGesture, wheelZoomFactor, ZoomGesture, setViewShift, isAligned, operations, Scale, ZoomScale, READ_SPAN_LIMIT, MINIMUM_SPAN, INSERTION_SPAN_LIMIT, isProjectID, recordAt, recordKey, sameRecord, indexOfRecord, type InsertionColumn, type RecordName } from './data.js';
 import { drawRuler, drawCentre, drawReference, drawCoverage, drawReads, insertionMarks, insertionMarkAt, markStrip, COVERAGE_HEIGHT, FAR_MISMATCH_READS, defaultColours, theme, themeMode, themes, setRulerBase, patterns, textureTile, forgetTexture, surface, fonts, TOP_INSET, SHADE_CHOICES, shadedAt, type InkTexture } from './render.js';
 import { drawVariants, drawTableFeatures, svColumns, svMatches, svDetails, variantCard, variantSummary, isPass, type DrawnVariant, type TableFeature, type StructuralVariant, type VariantHit, type FeatureHit } from './variants.js';
 import { fusionColumns, fusionMatches, fusionTitle, fusionEnd, fabricated, typedPlace, isPassing, FABRICATED, type Fusion } from './fusions.js';
@@ -262,7 +262,7 @@ function copyBySelection(text: string) {
 
 function sourceInput(source: Source): SourceSpec { if (!source.path) throw new Error('Open a BAM first'); return { path: source.path, ...(source.index ? { index: source.index } : {}) }; }
 const activeSource = () => state.read?.source ?? state.sources.find(source => source.kind === 'bam' && !source.demo) ?? state.sources[0];
-function readInput(source: Source, read: InspectedRead) { return { ...sourceInput(source), contig: read.contig, position: read.position, hash: read.hash, flag: read.flag }; }
+function readInput(source: Source, read: ReadDescriptor) { return { ...sourceInput(source), contig: read.contig, position: read.position, hash: read.hash, flag: read.flag, cigarHash: read.cigarHash ?? 0 }; }
 function rules() {
   const s = state.settings;
   return { filter: { minimumMappingQuality: +s.minimumMappingQuality, hideDuplicates: s.hideDuplicates, hideSecondary: s.hideSecondary, hideSupplementary: s.hideSupplementary,
@@ -413,7 +413,7 @@ const coverageTip = (name: string) => `${name}\n\nA column takes its bases' colo
 function retitleCoverage() { document.querySelectorAll<HTMLElement>('[data-coverage-name]').forEach(name => { name.title = coverageTip(name.dataset.coverageName!); }); }
 /** A BAM's own file name, as its path names it, and its title: a link's OLD or NEW with the file name beside it. */
 const fileOf = (source: Source) => source.path ? shownName(source.path) : '';
-const trackTitle = (source: Source) => { const file = fileOf(source); return file && file !== source.label ? `${source.label} · ${file}` : source.label; };
+const trackTitle = (source: Source, name = source.label) => { const file = fileOf(source); return file && file !== source.label ? `${name} · ${file}` : name; };
 /** What a pane knew of its genes, kept across a layout so a rebuilt pane does not ask again. */
 const keptGenes = new Map<string, Pick<PaneView, 'genes' | 'genesAsked' | 'genesProblem'>>();
 function layout() {
@@ -458,11 +458,10 @@ function layout() {
         clearTimeout(restTimer);
         restTimer = setTimeout(() => attempt(async () => {
           if (!view.data) return;
-          const index = pointerRead(view, event), c = view.data.columns; if (index < 0) return;
-          if (state.read?.hash === c.hash[index] && state.read.position === c.start[index] && state.read.flag === c.flag[index]) return;
-          const box = view.canvas.getBoundingClientRect(), shown = region(view.pane), columns = columnsFor(view.pane), position = cursorPositionAt(shown, event.clientX - box.left, box.width, columns) ?? c.start[index];
-          await inspectDescriptor({ source: view.source, contig: view.data.locus.contig, position: c.start[index], end: c.end[index], flag: c.flag[index], hash: c.hash[index] }, false,
-            readPointAt(view.data, index, position, event.clientX - box.left, shown, box.width, columns));
+          const index = pointerRead(view, event); if (index < 0) return;
+          const record = recordAt(view.data, index); if (state.read && sameRecord(state.read, record)) return;
+          const box = view.canvas.getBoundingClientRect(), shown = region(view.pane), columns = columnsFor(view.pane), position = cursorPositionAt(shown, event.clientX - box.left, box.width, columns) ?? record.position;
+          await inspectDescriptor({ source: view.source, ...record }, false, readPointAt(view.data, index, position, event.clientX - box.left, shown, box.width, columns));
         }), 150);
       });
       view.canvas.addEventListener('mouseleave', () => { clearTimeout(restTimer); view.element.querySelector<HTMLElement>('.selected-base')!.hidden = true; });
@@ -591,7 +590,7 @@ function drawView(view: TrackView, palette = theme(state.settings)) {
   if (view.space.style.height !== space) view.space.style.height = space;
   if (stale(view.canvas, `${view_.contig}:${view_.start}:${view_.end}:${width}:${height}:${view.scroll.scrollTop}:${paint}:${devicePixelRatio}:${opened}:${top}`)) {
     const mine = [...state.selected.values()].filter(read => read.source.id === view.source.id), byRecord = !state.settings.selectionGrabsMates;
-    const selected = new Set(mine.map(read => byRecord ? `${read.hash}:${read.flag}:${read.position}` : read.hash));
+    const selected = new Set(mine.map(read => byRecord ? recordKey(read) : read.hash));
     const judged = Object.keys(state.realign.verdicts).length > 0;
     drawReads(view.canvas, data, { region: view_, width, height, scrollTop: view.scroll.scrollTop, settings: state.settings, selected, byRecord, columns,
       focused: new Set(state.pinned), focusMode: state.focusMode, verdicts: judged ? state.realign.verdicts : undefined, onlyInteresting: judged && state.settings.onlyInteresting,
@@ -977,7 +976,7 @@ function trackMenu(pane: string, body: HTMLElement, event: MouseEvent) {
     const index = pointerRead(readView, event);
     if (index >= 0) {
       const c = readView.data.columns;
-      const descriptor = { source: readView.source, contig: readView.data.locus.contig, position: c.start[index], end: c.end[index], flag: c.flag[index], hash: c.hash[index] }, key = selectionKey(descriptor);
+      const descriptor = { source: readView.source, ...recordAt(readView.data, index) }, key = selectionKey(descriptor);
       items.push({ label: 'Show in Read Pane', run: () => attempt(() => inspectDescriptor(descriptor, false)) });
       items.push({ label: state.selected.has(key) ? 'Remove from Selection' : 'Add to Selection', run: () => {
         state.selected.has(key) ? state.selected.delete(key) : state.selected.set(key, descriptor); renderPanel(); updateChrome(); scheduleDraw(true);
@@ -1034,7 +1033,7 @@ function attachSweep(view: TrackView) {
     let added = 0;
     for (let i = 0; i < c.start.length; i++) {
       if (c.row[i] < first || c.row[i] > last || c.end[i] <= from || c.start[i] > to) continue;
-      const read = { source: view.source, contig: view.data.locus.contig, position: c.start[i], end: c.end[i], flag: c.flag[i], hash: c.hash[i] }, key = selectionKey(read);
+      const read = { source: view.source, ...recordAt(view.data, i) }, key = selectionKey(read);
       if (!state.selected.has(key)) { state.selected.set(key, read); added++; }
     }
     log('info', 'select', `${counted(added, 'read')} added to the selection`); updateChrome(); renderPanel(); scheduleDraw(true);
@@ -1043,17 +1042,16 @@ function attachSweep(view: TrackView) {
 
 // Select Bases: a drag across a read lifts its bases into a strip that goes wherever it is dragged, sitting on the bases of
 // the track it is let go over, and on the reference compared with it, as the desktop's BaseStrip.
-interface Picking { view: TrackView; hash: string; start: number; flag: number; from?: number; to?: number }
+interface Picking { view: TrackView; read: ReadDescriptor; from?: number; to?: number }
 let picking: Picking | null = null;
 /** Bases lifted into a strip still open, marked faintly on their read until it closes. */
-const lifted: { source: string; hash: string; start: number; from: number; to: number; strip: HTMLElement }[] = [];
-function startPicking(view: TrackView, read: { hash: string; position: number; flag: number }) {
-  picking = { view, hash: read.hash, start: read.position, flag: read.flag };
+const lifted: { source: string; read: ReadDescriptor; from: number; to: number; strip: HTMLElement }[] = [];
+function startPicking(view: TrackView, read: ReadDescriptor) {
+  picking = { view, read };
   document.body.classList.add('picking'); scheduleDraw(true);
   log('info', 'bases', 'Drag across the read to lift its bases; Escape stops');
 }
 function stopPicking() { picking = null; document.body.classList.remove('picking'); scheduleDraw(true); }
-const pickedIndex = (data: RenderWindow, hash: string, start: number, flag?: number) => { const c = data.columns; for (let i = 0; i < c.start.length; i++) if (c.hash[i] === hash && c.start[i] === start && (flag === undefined || c.flag[i] === flag)) return i; return -1; };
 function attachPicking(view: TrackView) {
   const body = view.element.querySelector<HTMLElement>('.track-body')!;
   const at = (event: PointerEvent) => { const box = body.getBoundingClientRect(); return cursorPositionAt(region(view.pane), event.clientX - box.left, box.width, columnsFor(view.pane)); };
@@ -1091,13 +1089,13 @@ function pickedBases(data: RenderWindow, index: number, from: number, to: number
 }
 async function liftBases(pick: Picking) {
   const data = pick.view.data; if (!data || pick.from === undefined || pick.to === undefined) return;
-  const index = pickedIndex(data, pick.hash, pick.start, pick.flag); if (index < 0) return;
-  const c = data.columns, read = (await rpc<ReadDetail>('read', readInput(pick.view.source, { contig: data.locus.contig, position: c.start[index], hash: c.hash[index], flag: c.flag[index] } as InspectedRead))).result;
+  const index = indexOfRecord(data, pick.read); if (index < 0) return;
+  const c = data.columns, read = (await rpc<ReadDetail>('read', readInput(pick.view.source, pick.read))).result;
   const picked = pickedBases(data, index, pick.from, pick.to, read.sequence ?? ''); if (!picked?.bases) return;
   const body = pick.view.canvas.getBoundingClientRect(), sc = new Scale(region(pick.view.pane), body.width, columnsFor(pick.view.pane));
   const top = body.top + c.row[index] * state.settings.rowHeight + readsTop(pick.view) - pick.view.scroll.scrollTop - 3;
   const strip = openStrip(picked.bases, sc.cell, body.left + sc.x(picked.start) - STRIP_LEAD, top - STRIP_HEIGHT + 2);
-  lifted.push({ source: pick.view.source.id, hash: pick.hash, start: pick.start, from: Math.min(pick.from, pick.to), to: Math.max(pick.from, pick.to), strip });
+  lifted.push({ source: pick.view.source.id, read: pick.read, from: Math.min(pick.from, pick.to), to: Math.max(pick.from, pick.to), strip });
   scheduleDraw(true);
 }
 /** The read being picked from, outlined, the bases picked in cells with their count; and those already lifted, faintly. */
@@ -1118,9 +1116,9 @@ function drawPicks(view: TrackView, data: RenderWindow, shown: Locus, width: num
     ctx.globalAlpha = strong ? 0.32 : 0.16; ctx.fillStyle = palette.selection; ctx.fill();
     ctx.globalAlpha = strong ? 1 : 0.6; ctx.strokeStyle = palette.selection; ctx.lineWidth = 1; ctx.stroke(); ctx.globalAlpha = 1;
   };
-  for (const mark of marks) { const i = pickedIndex(data, mark.hash, mark.start); if (i >= 0) cells(i, mark.from, mark.to, false); }
+  for (const mark of marks) { const i = indexOfRecord(data, mark.read); if (i >= 0) cells(i, mark.from, mark.to, false); }
   if (!picking || picking.view !== view) return;
-  const i = pickedIndex(data, picking.hash, picking.start, picking.flag); if (i < 0) return;
+  const i = indexOfRecord(data, picking.read); if (i < 0) return;
   const from = state.settings.clips ? c.drawnFrom[i] : c.start[i], to = state.settings.clips ? c.drawnTo[i] : c.end[i];
   ctx.setLineDash([3, 2]); ctx.strokeStyle = palette.selection; ctx.lineWidth = 1;
   ctx.strokeRect(sc.x(from) - 1.5, top(i) - 1.5, sc.right(to - 1) - sc.x(from) + 3, bar + 3); ctx.setLineDash([]);
@@ -1258,7 +1256,7 @@ function markSelectedBase(view: TrackView, event: MouseEvent) {
   mark.hidden = true;
   if (!state.settings.selectedBase || !read || read.source.id !== view.source.id || !view.data || event.buttons) return;
   const index = pointerRead(view, event), c = view.data.columns;
-  if (index < 0 || c.hash[index] !== read.hash || c.flag[index] !== read.flag || c.start[index] !== read.position) return;
+  if (index < 0 || !sameRecord(read, recordAt(view.data, index))) return;
   const box = view.canvas.getBoundingClientRect(), shownView = region(view.pane), columns = columnsFor(view.pane), sc = new Scale(shownView, box.width, columns);
   const position = cursorPositionAt(shownView, event.clientX - box.left, box.width, columns); if (position === null) return;
   const point = readPointAt(view.data, index, position, event.clientX - box.left, shownView, box.width, columns); if (!point) return;
@@ -1449,9 +1447,8 @@ function pointerRead(view: TrackView, event: MouseEvent) {
 async function inspect(view: TrackView, event: MouseEvent) {
   if (suppressClick || !view.data) return;
   const index = pointerRead(view, event); if (index < 0) return;
-  const c = view.data.columns, source = view.source, box = view.canvas.getBoundingClientRect(), shown = region(view.pane);
-  const descriptor = { source, contig: view.data.locus.contig, position: c.start[index], end: c.end[index], flag: c.flag[index], hash: c.hash[index] };
-  const position = cursorPositionAt(shown, event.clientX - box.left, box.width, columnsFor(view.pane)) ?? c.start[index];
+  const box = view.canvas.getBoundingClientRect(), shown = region(view.pane), descriptor = { source: view.source, ...recordAt(view.data, index) };
+  const position = cursorPositionAt(shown, event.clientX - box.left, box.width, columnsFor(view.pane)) ?? descriptor.position;
   const selecting = event.metaKey || event.ctrlKey;
   if (selecting) {
     const key = selectionKey(descriptor);
@@ -1472,16 +1469,17 @@ async function inspectDescriptor(descriptor: InspectedRead, selecting: boolean, 
   try {
     const read = source.demo ? syntheticRead(descriptor) : (await rpc<ReadDetail>('read', readInput(source, descriptor))).result;
     if (token !== inspectToken) return;
-    state.read = { ...read, source, point, mateLoading: !source.demo && !!(read.flag & 1), others: state.sources.filter(other => other.kind === 'bam' && other.id !== source.id && !other.demo).map(other => ({ label: other.label, entries: null })) };
+    state.read = { ...read, cigarHash: descriptor.cigarHash, source, point, mateLoading: !source.demo && !!(read.flag & 1), others: bamSources().filter(other => other.id !== source.id).map(other => ({ label: nameOf(other), entries: null })) };
     if (state.selected.has(key)) state.selected.set(key, state.read);
-  } finally { if (token === inspectToken) { state.readLoading = false; renderPanel(); } }
+  } catch (error) { if (token === inspectToken) state.read = null; throw error; }
+  finally { if (token === inspectToken) { state.readLoading = false; renderPanel(); } }
   const read = state.read; if (!read || token !== inspectToken || source.demo) return;
   if (read.flag & 1) {
     try { const reply = await rpc('mate', readInput(source, read)); if (token === inspectToken) read.mate = reply.result.read ?? (read.flag & 8 ? 'unmapped' : null); }
     catch { if (token === inspectToken) read.mate = null; }
     finally { if (token === inspectToken) { read.mateLoading = false; renderPanel(); } }
   }
-  for (const [at, other] of state.sources.filter(candidate => candidate.kind === 'bam' && candidate.id !== source.id && !candidate.demo).entries()) {
+  for (const [at, other] of bamSources().filter(candidate => candidate.id !== source.id).entries()) {
     try { const { result } = await rpc('trace', { ...sourceInput(other), name: read.name, sourceID: other.id, pane: 'main' }); if (token === inspectToken && read.others?.[at]) read.others[at].entries = result.entries; }
     catch (error) { if (token === inspectToken && read.others?.[at]) read.others[at].problem = error.message; }
     if (token === inspectToken) renderPanel();
@@ -1507,9 +1505,9 @@ function readCardAfterDwell(view: TrackView, event: MouseEvent) {
     return;
   }
   clearTimeout(readCardHiding); readCardHiding = undefined;
-  const c = view.data.columns, box = view.canvas.getBoundingClientRect(), shownView = region(view.pane), columns = columnsFor(view.pane);
-  const descriptor: InspectedRead = { source: view.source, contig: view.data.locus.contig, position: c.start[index], end: c.end[index], flag: c.flag[index], hash: c.hash[index] };
-  const position = cursorPositionAt(shownView, event.clientX - box.left, box.width, columns) ?? c.start[index];
+  const box = view.canvas.getBoundingClientRect(), shownView = region(view.pane), columns = columnsFor(view.pane);
+  const descriptor: InspectedRead = { source: view.source, ...recordAt(view.data, index) };
+  const position = cursorPositionAt(shownView, event.clientX - box.left, box.width, columns) ?? descriptor.position;
   const point = readPointAt(view.data, index, position, event.clientX - box.left, shownView, box.width, columns);
   // In a column opened for an insertion, a card only for a read with inserted bases there: the others leave it blank.
   if (new Scale(shownView, box.width, columns).column(event.clientX - box.left) && point?.kind !== 'insertion') {
@@ -1517,7 +1515,7 @@ function readCardAfterDwell(view: TrackView, event: MouseEvent) {
     readCardHiding ??= setTimeout(hideReadCard, 400);
     return;
   }
-  readCardWanted = { key: `${view.source.id}:${descriptor.hash}:${descriptor.flag}:${descriptor.position}`, descriptor, point };
+  readCardWanted = { key: readKey(descriptor), descriptor, point };
   if (readCardShown?.key === readCardWanted.key && readCardElement()) return pointReadCard(point);
   placeReadCard(); fetchReadCard();
 }
@@ -1598,6 +1596,15 @@ const copyValues = new Map<string, () => string>();
 const copyMark = (label: string, value: () => string) => { const id = uid(); copyValues.set(id, value); return ` <button class="copy-card" data-copy-id="${id}" title="${escape(label)}" aria-label="${escape(label)}">${icon('copy')}</button>`; };
 /** The files a panel read, each by name with a × that closes it and what was read from it, as LoadedFiles. */
 const shownName = (path: string) => path.split('?')[0].split('/').pop() || path;
+/** A BAM's name in a list of those open, with as many of its folders as tell it from another of the same name. */
+function nameOf(source: Source): string {
+  const folders = (of: Source) => locationOf(of.path ?? '').split('/').slice(0, -1).filter(Boolean), own = folders(source);
+  const others = bamSources().filter(other => other !== source && other.label === source.label).map(folders).filter(theirs => theirs.join('/') !== own.join('/'));
+  if (!others.length) return source.label;
+  const tail = (of: string[], count: number) => of.slice(-count).join('/');
+  let count = 1; while (count < own.length && others.some(theirs => tail(theirs, count) === tail(own, count))) count++;
+  return `${tail(own, count)}/${source.label}`;
+}
 function loadedFiles(rows: { name: string; detail: string; close: string }[]) {
   if (!rows.length) return '';
   return card(rows.length > 1 ? `Loaded, ${rows.length} files` : 'Loaded', rows.map(row => `<div class="loaded-file">${icon('doc')}<span data-sensitive title="${escape(row.name)}">${escape(row.name)}</span>`
@@ -1635,7 +1642,7 @@ function renderPanel() {
 }
 function panelParts(name: string): PanelParts {
   switch (name) {
-    case 'read': return { body: comparCard() + (state.read ? readPaneHTML(state.read, state.readLoading) + readRealignCard(state.read) : readPanel()),
+    case 'read': return { body: comparCard() + (state.read ? readPaneHTML(state.read, state.readLoading, trackTitle(state.read.source, nameOf(state.read.source))) + readRealignCard(state.read) : readPanel()),
       after: panel => { const strip = panel.querySelector<HTMLCanvasElement>('.quality-strip'); if (strip && state.read) drawQualityStrip(strip, state.read, themeMode(state.settings), state.settings.lowQuality); } };
     case 'filter': return filterPanel();
     case 'structural': return structuralPanel();
@@ -1922,7 +1929,7 @@ function activeFusionCard(fusion: Fusion) {
   return card(fusionTitle(fusion), fusionEnd('UP', fusion.up, supported) + fusionEnd('DOWN', fusion.down, supported)
     + `<p class="dim small">split ${fusion.split} · realigned ${fusion.realigned} · discordant ${fusion.discordant} · ${fusion.total} in all${isPassing(fusion) ? '' : ` · ${escape(fusion.filter)}`}</p>`
     + (!state.fusionSupport ? '<p class="dim small">Finding the fragments that reach both breakends...</p>'
-      : bams.map(source => state.fusionSupport![source.id] === undefined ? '' : `<p class="small" data-sensitive title="Fragments with a read in both halves: split reads, discordant pairs and reads spliced across. Isofox's realigned fragments sit on one side only, so are not among them.">${escape(source.label)}: ${counted(state.fusionSupport![source.id], 'fragment')} here reach both breakends</p>`).join(''))
+      : bams.map(source => state.fusionSupport![source.id] === undefined ? '' : `<p class="small" data-sensitive title="Fragments with a read in both halves: split reads, discordant pairs and reads spliced across. Isofox's realigned fragments sit on one side only, so are not among them.">${escape(nameOf(source))}: ${counted(state.fusionSupport![source.id], 'fragment')} here reach both breakends</p>`).join(''))
     // The read's name whole, on a line of its own, Pin read under it: cut short beside the button, it hid what tells one read
     // from the next. Lit among the fusion's fragments is not pinned.
     + (fusion.readId ? `<div class="fusion-read"><code data-sensitive>${escape(fusion.readId)}</code>${copyMark('Copy read name', () => fusion.readId ?? '')}</div>`
@@ -1982,7 +1989,7 @@ function coveragePanel(): PanelParts {
     infoMark(`Each exon of ${gene.transcript.name}, the transcript the gene track draws: its mean depth and the share of its bases at ${s.exonDepth}x or more, by the reads the Filter panel shows, measured over the exons themselves, in view or not. A click on an exon goes to it.`)) : '';
   const charts = bams.length ? bams.map(source => {
     const bars = state.coverage[source.id];
-    return heading(source.label) + (bars ? chromosomeChart(bars, source.id) : `<p class="dim small">${state.coverageWorking ? 'Reading the index...' : 'Press Refresh.'}</p>`);
+    return heading(nameOf(source)) + (bars ? chromosomeChart(bars, source.id) : `<p class="dim small">${state.coverageWorking ? 'Reading the index...' : 'Press Refresh.'}</p>`);
   }).join('') : '<p class="dim small">Open a BAM to see its coverage.</p>';
   return { trailing: `${state.coverageWorking ? '<span class="spinner"></span>' : ''}${infoMark('Mapped reads on each chromosome, counted straight from the index, so no record is read. Other adds up every other contig on the reference: alts, decoys, unplaced scaffolds and HLA. Unmapped is the reads that did not align. Hover a bar for its count.')}<button class="small" data-action="survey-coverage">Refresh</button>`,
     body: inView + coverageGeneCard() + at + sashimi + exons + `<div class="charts">${charts}</div>`,
@@ -2033,7 +2040,7 @@ function refreshCoveragePanel() {
         ...(span && span.end > span.start ? { gene: [span.start, span.end] } : {}) });
       if (result) views.push({ name: source.label, depth: result.depth, gene: result.gene ?? null, junctions: result.junctions, profile: result.profile, view });
       const counts = (await rpc<BaseCounts | null>('counts', { ...sourceInput(source), sourceID: source.id, pane, position })).result;
-      if (counts) counted.push({ name: source.label, counts });
+      if (counts) counted.push({ name: nameOf(source), counts });
     }
     if (coverageData.key !== key) return;
     coverageData.views = views; coverageData.at = { place: `${(pane === 'main' ? view : state.compare!).contig}:${shown(position)}`, counted };
@@ -2062,34 +2069,72 @@ async function surveyCoverage() {
 }
 
 // Selection: reads command clicked, one record each or with their mates, to pin, copy, realign or export.
-function selectionKey(read: { source: Source; hash: string; flag: number; position: number }) {
-  return state.settings.selectionGrabsMates ? `${read.source.id}:${read.hash}` : `${read.source.id}:${read.hash}:${read.flag}:${read.position}`;
-}
-/** Names of selected reads not yet known, read in a batch per BAM and contig, as the desktop loads them. */
-let namesLoading = 0;
+type NamedRead = RecordName & { source: Source };
+const readKey = (read: NamedRead) => `${read.source.id}:${recordKey(read)}`;
+const selectionKey = (read: NamedRead) => state.settings.selectionGrabsMates ? `${read.source.id}:${read.hash}` : readKey(read);
+/** How many reads are selected, or records when they are picked one by one: one picked in two BAMs once. */
+const pickedCount = () => new Set([...state.selected.values()].map(read => state.settings.selectionGrabsMates ? read.hash : recordKey(read))).size;
+/** Where a selected read was seen: its own start, and with mates its mate's, once its record has been read. */
+const placesPicked = (read: InspectedRead): [string, number][] => [[read.contig, read.position],
+  ...(state.settings.selectionGrabsMates && read.mateContig && (read.matePosition ?? -1) >= 0 && !(read.flag & 8) ? [[read.mateContig, read.matePosition!] as [string, number]] : [])];
+/** Names of selected reads not yet known, and where their mates align, read in batches per BAM and contig, as the desktop loads them. */
+let namesLoading = 0, namesRead: Promise<unknown> = Promise.resolve();
 const namesAsked = new Set<string>();
-async function loadSelectedNames() {
-  const missing = [...state.selected.entries()].filter(([key, read]) => !read.name && !read.source.demo && !namesAsked.has(key));
-  if (!missing.length || namesLoading) return;
+const unnamed = () => [...state.selected.entries()].filter(([key, read]) => !read.name && !read.source.demo && !namesAsked.has(key));
+/** Done once every read selected by now has been asked for, by this call or one before it. */
+const loadSelectedNames = () => { const run = namesRead.catch(() => {}).then(readSelectedNames); namesRead = run; return run; };
+async function readSelectedNames() {
+  const missing = unnamed(); if (!missing.length) return;
   for (const [key] of missing) namesAsked.add(key);
   namesLoading = missing.length; renderPanel();
   try {
     for (const group of Object.values(groupBy(missing.map(([, read]) => read), read => `${read.source.id}\t${read.contig}`))) {
-      const { result } = await rpc<Record<string, string>>('names', { ...sourceInput(group[0].source), contig: group[0].contig, picks: group.map(read => [read.hash, read.position, read.flag]) });
-      for (const read of state.selected.values()) if (read.source === group[0].source && result[read.hash]) read.name = result[read.hash];
+      // No more a request than the engine takes in one.
+      for (let from = 0; from < group.length; from += 2000) {
+        const asked = group.slice(from, from + 2000);
+        const { result } = await rpc<({ name: string; mate: [string, number] | null } | null)[]>('names', { ...sourceInput(group[0].source), contig: group[0].contig,
+          picks: asked.map(read => [read.hash, read.position, read.flag, read.cigarHash ?? 0]) });
+        result.forEach((found, at) => { if (found) Object.assign(asked[at], { name: found.name, mateContig: found.mate?.[0] ?? null, matePosition: found.mate?.[1] ?? -1 }); });
+      }
     }
   } finally { namesLoading = 0; if (state.panel === 'selection') renderPanel(); }
 }
+/**
+ * Takes reads one by one, or with their mates and other alignments. What is picked is kept across the switch, as the
+ * desktop keeps it: records become their reads, and reads the records of them in view, in either half. A read with none
+ * in view is let go, and said.
+ */
+async function setGrabsMates(grabs: boolean) {
+  if (grabs === state.settings.selectionGrabsMates) return;
+  const picked = [...state.selected.values()], kept = new Map<string, InspectedRead>();
+  if (grabs) { for (const read of picked) { const key = `${read.source.id}:${read.hash}`; if (!kept.has(key)) kept.set(key, read); } }
+  else for (const [id, group] of Object.entries(groupBy(picked, read => read.source.id))) {
+    const names = new Map(group.map(read => [read.hash, read.name]));
+    for (const view of trackViews.values()) {
+      if (view.source.id !== id || !view.data) continue;
+      // The engine has the view's every row, the page those near the ones on screen.
+      const held = view.source.demo ? null : (await rpc<{ picks: ViewPick[] } | null>('view-picks', { sourceID: id, pane: view.pane, hashes: [...names.keys()] })).result;
+      const records = held ? held.picks.map(([contig, hash, position, flag, cigarHash, end]) => ({ contig, hash, position, flag, cigarHash, end }))
+        : view.data.columns.hash.flatMap((hash, index) => names.has(hash) ? [recordAt(view.data!, index)] : []);
+      for (const record of records) kept.set(readKey({ source: view.source, ...record }), { source: view.source, ...record, name: names.get(record.hash) });
+    }
+  }
+  const letGo = new Set(picked.map(read => `${read.source.id}:${read.hash}`)).size - new Set([...kept.values()].map(read => `${read.source.id}:${read.hash}`)).size;
+  state.selected = kept; setting('selectionGrabsMates', grabs); renderPanel();
+  if (picked.length) toast(`${grouped(pickedCount())} selected${letGo > 0 ? `, ${counted(letGo, 'read')} not in view let go` : ''}`);
+}
+/** A record as `view-picks` names it: contig, name's hash, start, flag, CIGAR's hash and end. */
+type ViewPick = [string, string, number, number, number, number];
 function selectionPanel(): PanelParts {
   const s = state.settings, selected = [...state.selected.entries()], names = () => [...new Set(selected.map(([, read]) => read.name ?? read.hash))].join('\n');
-  if (!namesLoading && selected.some(([key, read]) => !read.name && !read.source.demo && !namesAsked.has(key))) queueMicrotask(() => attempt(loadSelectedNames));
+  if (!namesLoading && unnamed().length) queueMicrotask(() => attempt(loadSelectedNames));
   return { trailing: selected.length ? `${copyMark('Copy all read names', names)}<button class="small" data-action="clear-selection">Clear</button>` : '',
-    body: `<label class="check" title="Off, a command click takes the one record clicked; on, the read with its mate and its other alignments, as they share its name. Switching clears the selection."><input type="checkbox" data-action="grab-mates"${s.selectionGrabsMates ? ' checked' : ''}>With mates and supplementaries</label>`
+    body: `<label class="check" title="Off, a command click takes the one record clicked; on, the read with its mate and its other alignments, as they share its name. Switched, what is picked is kept: on, each record becomes its read, and off, each read its records in view."><input type="checkbox" data-action="grab-mates"${s.selectionGrabsMates ? ' checked' : ''}>With mates and supplementaries</label>`
       + '<div class="line start"><button class="small" data-action="collect-mates">Open Unmapped Mates Window…</button></div>'
       + (!selected.length ? '<p class="muted">Command click reads to collect them here.</p>'
         : `<div class="line"><strong class="small">${counted(selected.length, s.selectionGrabsMates ? 'read' : 'record')}</strong><button class="small" data-action="pin-selection" title="Pins every selected read at once, so a collected set can be inspected together">Pin All</button></div>`
         + (namesLoading ? `<p class="dim small">Loading ${counted(namesLoading, 'read name')}…</p>` : '')
-        + selected.map(([key, read]) => `<div class="selection-row"><div><div class="read-name" data-sensitive>${escape(read.name ?? read.hash)}</div><small class="dim" data-sensitive>${escape(read.contig)}:${shown(read.position)} · ${escape(read.source.label)}</small></div>`
+        + selected.map(([key, read]) => `<div class="selection-row"><div><div class="read-name" data-sensitive>${escape(read.name ?? read.hash)}</div><small class="dim" data-sensitive>${escape(read.contig)}:${shown(read.position)} · ${escape(nameOf(read.source))}</small></div>`
           + `${copyMark('Copy name', () => read.name ?? read.hash)}<button class="panel-close" data-remove-selection="${escape(key)}" aria-label="Remove" title="Remove">${icon('xmark')}</button></div>`).join('')) };
 }
 
@@ -2107,7 +2152,7 @@ async function buildTrace(name: string) {
     for (const source of bamSources()) {
       const { result } = await rpc('trace', { ...sourceInput(source), name, sourceID: source.id, pane: 'main', rules: rules() });
       if (state.trace !== trace) return;
-      trace.sources[source.id] = { label: source.label, entries: result.entries, hidden: result.hidden ?? 0, partial: result.partial.length > 0 };
+      trace.sources[source.id] = { label: nameOf(source), entries: result.entries, hidden: result.hidden ?? 0, partial: result.partial.length > 0 };
       renderPanel();
     }
   } finally { if (state.trace === trace) { trace.working = false; renderPanel(); } }
@@ -2175,7 +2220,7 @@ function isolateMultimap(on: boolean) {
 }
 const multimapIsolating = () => state.focusMode === 'isolate' && state.pinned.length > 0;
 function multimapPanel(): PanelParts {
-  const mm = state.multimap, bams = bamSources(), ids = bams.map(source => source.id), label = (id: string) => bams.find(source => source.id === id)?.label ?? id;
+  const mm = state.multimap, bams = bamSources(), ids = bams.map(source => source.id), label = (id: string) => { const bam = bams.find(source => source.id === id); return bam ? nameOf(bam) : id; };
   const rows = ranked(mm.rows, ids), shownRows = mm.differences ? rows.filter(row => isDisagreement(row.verdict)) : rows;
   const controls = `<div class="button-row multimap-controls">${chip('multimap-isolate', 'Only these reads', multimapIsolating(), 'Grey out every other read in the main view')}`
     + (ids.length > 1 ? chip('multimap-differences', 'Differences', mm.differences, 'Only reads the BAMs placed differently') : '')
@@ -2252,7 +2297,7 @@ let homologyRead = '';
 async function analyseHomology() {
   const read = state.read, h = state.homology;
   if (!read) { h.message = 'No read selected'; renderPanel(); return; }
-  homologyRead = `${read.source.id}:${read.hash}:${read.flag}:${read.position}`;
+  homologyRead = readKey(read);
   h.working = true; renderPanel();
   try {
     const { result } = await rpc<{ junctions: number; results: HomologyResult[] }>('homology', { ...readInput(read.source, read), window: h.window });
@@ -2264,7 +2309,7 @@ async function analyseHomology() {
 function homologyPanel(): PanelParts {
   const h = state.homology, read = state.read;
   // Beside the pileup it follows the read open, as the desktop's docked panel analyses each read chosen.
-  if (read && !read.source.demo && !h.working && homologyRead !== `${read.source.id}:${read.hash}:${read.flag}:${read.position}`) queueMicrotask(() => attempt(analyseHomology));
+  if (read && !read.source.demo && !h.working && homologyRead !== readKey(read)) queueMicrotask(() => attempt(analyseHomology));
   return { pinned: `<div class="line homology-controls"><span class="dim small">Window</span><label class="stepper"><input type="number" min="10" max="200" step="10" value="${h.window}" data-homology-window aria-label="Window in bases"> bp</label>`
       + `<span class="spacer"></span>${h.working ? '<span class="spinner"></span>' : ''}<button class="small" data-action="homology-analyse">Analyse</button></div>`
       + (h.message ? `<p class="dim small">${escape(h.message)}</p>` : ''),
@@ -2411,7 +2456,15 @@ async function loadGenomeFrom(path: string, index?: string) {
 interface ReadHit { contig: string; position: number; end: number; mapq: number; cigar: string; reverse: boolean; kind: string; nm: number | null; as: number | null;
   matched: number; length: number; leftClip: number; rightClip: number; score: number; match: number; mismatch: number; ns: number; queryGaps: number; queryGapBases: number;
   targetGaps: number; targetGapBases: number }
-const readRealign = { for: '', running: false, error: '', result: null as { hits: ReadHit[]; command: string; seconds: number; query: string } | null };
+interface ReadRealign { running: boolean; error: string; result: { hits: ReadHit[]; command: string; seconds: number; query: string } | null }
+/** Each read's own, as another can be opened while it runs, the last 50 kept. */
+const readRealigns = new Map<string, ReadRealign>();
+function realignOf(read: NamedRead): ReadRealign {
+  const key = readKey(read), kept = readRealigns.get(key) ?? { running: false, error: '', result: null };
+  readRealigns.delete(key); readRealigns.set(key, kept);
+  for (const [other, run] of readRealigns) { if (readRealigns.size <= 50) break; if (!run.running && other !== key) readRealigns.delete(other); }
+  return kept;
+}
 /** Each piece of the read with its length, as the desktop's Sequence picker names them. */
 function readPieces(read: InspectedRead): [string, number][] {
   const length = (read.sequence ?? '').length, left = read.leadingSoftClip ?? 0, right = read.trailingSoftClip ?? 0;
@@ -2419,8 +2472,7 @@ function readPieces(read: InspectedRead): [string, number][] {
 }
 function readRealignCard(read: InspectedRead) {
   if (read.source.demo || !read.sequence) return '';
-  const s = state.settings, key = `${read.source.id}:${read.hash}:${read.flag}:${read.position}`, tool = realignTool();
-  if (readRealign.for !== key) { readRealign.for = key; readRealign.result = null; readRealign.error = ''; }
+  const s = state.settings, readRealign = realignOf(read), tool = realignTool();
   if (!state.realign.references.length) queueMicrotask(() => attempt(refreshReferences));
   const references = state.realign.references, chosen = references.find(reference => reference.path === s.realignReference) ?? references.find(reference => !reference.problem) ?? references[0];
   const piece = readPieces(read).find(([name]) => name === s.realignPiece) ?? readPieces(read)[0], building = chosen && state.realign.building.includes(`${chosen.path}|${tool}`);
@@ -2446,17 +2498,16 @@ function readRealignCard(read: InspectedRead) {
 }
 async function runReadRealign() {
   const read = state.read, s = state.settings; if (!read || read.source.demo) return;
-  const references = state.realign.references, chosen = references.find(reference => reference.path === s.realignReference) ?? references.find(reference => !reference.problem);
+  const references = state.realign.references, chosen = references.find(reference => reference.path === s.realignReference) ?? references.find(reference => !reference.problem), readRealign = realignOf(read);
   if (!chosen) { readRealign.error = `No reference here has a sound ${realignTool()} index.`; renderPanel(); return; }
   readRealign.running = true; readRealign.error = ''; readRealign.result = null; renderPanel();
-  const key = readRealign.for;
   try {
     const { result } = await rpc<{ hits: ReadHit[]; command: string; seconds: number; query: string }>('realign-read', { ...readInput(read.source, read), tool: realignTool(), reference: chosen.path,
       piece: s.realignPiece, arguments: extraArguments(), reporting: s.reporting, minimumScore: s.realignMinScore,
       withMate: s.realignWithMate && s.realignPiece === 'Full read', sourceID: read.source.id });
-    if (readRealign.for === key) readRealign.result = result;
+    readRealign.result = result;
     log('info', 'realign', `${realignTool()} against ${shownName(chosen.path)}: ${counted(result.hits.length, 'hit')}`);
-  } catch (error) { if (readRealign.for === key) readRealign.error = error.message; throw error; }
+  } catch (error) { readRealign.error = error.message; throw error; }
   finally { readRealign.running = false; renderPanel(); }
 }
 
@@ -2820,7 +2871,7 @@ function settingsPanel(): PanelParts {
             + "A requester-pays bucket's reads are billed to the Billing project with your token; with none, Cloud Storage refuses them."))
         : card('Google Cloud', program('gcloud') + billingRow("gcloud's own project"), infoMark('Uses your gcloud login for gs:// files. If gcloud is installed elsewhere, choose it here. '
             + "A requester-pays bucket's reads are billed to the Billing project, or gcloud's own when it is empty.")))
-      + card('Read name indexes', bams.filter(source => source.meta.nameIndex === 'none').map(source => `<div class="line"><span class="small" data-sensitive>${escape(source.label)}</span><button class="small" data-build-names="${source.id}" title="Reads the whole BAM once, in the background, to find any read in it by name">Build${source.meta.bytes ? `, about ${bytes(source.meta.bytes)}` : ''}</button></div>`).join('')
+      + card('Read name indexes', bams.filter(source => source.meta.nameIndex === 'none').map(source => `<div class="line"><span class="small" data-sensitive>${escape(nameOf(source))}</span><button class="small" data-build-names="${source.id}" title="Reads the whole BAM once, in the background, to find any read in it by name">Build${source.meta.bytes ? `, about ${bytes(source.meta.bytes)}` : ''}</button></div>`).join('')
         + `<p class="dim small">${!nameIndexes ? 'Counting…' : nameIndexes.count === 0 ? 'None yet.' : `${counted(nameIndexes.count, 'index').replace('indexs', 'indexes')}, ${bytes(nameIndexes.bytes)}`}</p>`
         + (hostedServer() ? '' : `<div class="button-row"><button class="small" data-action="reveal-name-indexes">Show in Finder</button><button class="small" data-action="delete-name-indexes"${nameIndexes?.count ? '' : ' disabled'}>Delete All</button></div>`),
         infoMark('Built for each BAM opened, so a read can be found anywhere in it, unasked when it takes under 4 GB; a bigger one, as for a whole genome, waits for a yes here. Kept in REX\'s own folder, never beside a BAM, and built again when a BAM changes.'))
@@ -2843,13 +2894,34 @@ function readPanel() {
   return `<div class="panel-empty">Click a read to see it here.<br>⌘-click to select several.</div>${card('Find a read', '<form id="trace-form" class="card-group"><input type="text" name="name" placeholder="read name" required spellcheck="false" data-sensitive><div class="line start"><button class="small">Find</button></div></form><div id="trace-results"></div>')}`;
 }
 
-async function traceName(name: string) {
-  const source = activeSource(); if (!source || source.demo) throw new Error('Open a BAM to find reads by name');
-  const { result } = await rpc('trace', { ...sourceInput(source), name, sourceID: source.id, pane: 'main' });
+/** What a BAM has of a read looked for by name: what its view holds, or all of it where it has a name index. */
+interface NamedIn { source: Source; hash: string; entries: TraceEntry[]; partial: boolean }
+/** A read looked for by name in every BAM open. One that cannot be read does not end the search: `unread` counts those. */
+async function findNamed(name: string): Promise<{ found: NamedIn[]; unread: number }> {
+  const bams = bamSources(); if (!bams.length) throw new Error('Open a BAM to find reads by name');
+  const found: NamedIn[] = []; let failure: any;
+  for (const source of bams) {
+    try { const { result } = await rpc('trace', { ...sourceInput(source), name, sourceID: source.id, pane: 'main' }); found.push({ source, hash: result.hash, entries: result.entries, partial: result.partial.length > 0 }); }
+    catch (error) { failure = error; }
+  }
+  if (!found.length) throw failure;
+  return { found, unread: bams.length - found.length };
+}
+/** Why a read looked for was not found: which BAMs were looked through whole, as the desktop says it. */
+function missedNamed(name: string, unread: number) {
+  const bams = bamSources(), indexed = bams.filter(source => source.meta.nameIndex === 'ready').length;
+  return (bams.some(source => source.meta.nameIndex === undefined) ? `${name} is not in view yet, still indexing` : !indexed ? `${name} is not in view`
+    : `No read named ${name} in ${bams.length === 1 ? 'this BAM' : indexed === bams.length ? 'these BAMs' : 'view, or in the BAMs with a read name index'}`)
+    + (unread ? `. ${counted(unread, 'BAM')} could not be read` : bams.some(source => source.meta.nameIndex === 'none') ? '. Settings builds a read name index, to search the whole BAM' : '');
+}
+/** Every place a read aligned, in each BAM that has it, under the Read pane. */
+async function traceName(name: string) { const { found, unread } = await findNamed(name); showNamed(name, found, unread); }
+function showNamed(name: string, found: NamedIn[], unread: number) {
   const target = $('#trace-results'); if (!target) return;
-  target.innerHTML = card('Alignments', (result.partial.length ? '<p class="muted">No name index: these are the alignments in view and those its mate and SA fields name.</p>' : '')
-    + (result.entries.map(entry => `<button class="trace-row" data-trace-locus="${escape(JSON.stringify(entry))}">${escape(entry.contig)}:${shown(entry.start)}<br><small>${escape(entry.kind)} · ${cigarHTML(entry.cigar)} · MAPQ ${entry.mapq}</small></button>`).join('')
-    || '<p class="muted">No alignments found. Build a read-name index to search the whole BAM.</p>'));
+  const having = found.filter(bam => bam.entries.length), several = bamSources().length > 1;
+  target.innerHTML = having.map(bam => card(several ? nameOf(bam.source) : 'Alignments', (bam.partial ? '<p class="muted">No name index: these are the alignments in view and those its mate and SA fields name.</p>' : '')
+    + bam.entries.map(entry => `<button class="trace-row" data-trace-locus="${escape(JSON.stringify(entry))}">${escape(entry.contig)}:${shown(entry.start)}<br><small>${escape(entry.kind)} · ${cigarHTML(entry.cigar)} · MAPQ ${entry.mapq}</small></button>`).join(''))
+    .replace('<h3>', several ? '<h3 class="name" data-sensitive>' : '<h3>')).join('') || card('Alignments', `<p class="muted" data-sensitive>${escape(missedNamed(name, unread))}</p>`);
 }
 /**
  * To the next of the open read's supplementary alignments, a press each, as the desktop's: with `ofMate`, its mate's, for a
@@ -2998,7 +3070,7 @@ async function action(name: string, element?: HTMLElement) {
     case 'coverage-gene': pickedGene = (element as HTMLSelectElement).value; coverageData.key = ''; return refreshCoveragePanel();
     case 'sashimi-strand': return setting('sashimiStrand', element!.dataset.value), renderPanel();
     // Selection.
-    case 'grab-mates': state.selected.clear(); setting('selectionGrabsMates', (element as HTMLInputElement).checked); return renderPanel();
+    case 'grab-mates': return setGrabsMates((element as HTMLInputElement).checked);
     case 'pin-selection': return pinReads([...new Set([...state.selected.values()].map(read => read.hash))]);
     // Realign.
     case 'clear-realign':
@@ -3007,7 +3079,7 @@ async function action(name: string, element?: HTMLElement) {
       renderPanel(); return scheduleDraw(true);
     case 'run-realign': return runRealign();
     case 'run-read-realign': return runReadRealign();
-    case 'clear-read-realign': readRealign.result = null; readRealign.error = ''; return renderPanel();
+    case 'clear-read-realign': if (state.read) Object.assign(realignOf(state.read), { result: null, error: '' }); return renderPanel();
     case 'read-realign-style': setting('realignStyle', element!.dataset.value); return renderPanel();
     case 'read-reference': setting('realignReference', (element as HTMLSelectElement).value); return renderPanel();
     case 'aligner-profile': {
@@ -3229,7 +3301,7 @@ function updateChrome() {
   statusRunner().redraw();
   const open = state.sources.length > 0, bams = state.sources.filter(source => source.kind === 'bam');
   setText($('#workspace-name'), bams.length === 1 ? trackTitle(bams[0]) : bams.length ? `${bams.length} BAMs` : 'No file');
-  $('#workspace-name').classList.toggle('empty', !bams.length); $('#workspace-name').title = bams.map(trackTitle).join('\n');
+  $('#workspace-name').classList.toggle('empty', !bams.length); $('#workspace-name').title = bams.map(source => trackTitle(source)).join('\n');
   $('#welcome').hidden = open; if (!open) drawWelcome();
   updateRegionChrome();
   $('#copy-region').hidden = !open;
@@ -3244,14 +3316,14 @@ function updateChrome() {
   const meta = bams[0]?.meta;
   $('#build').hidden = !meta?.build; setText($('#build'), meta?.build ? `V${meta.build}` : '');
   $('#clear-focus').hidden = !state.pinned.length;
-  $('#selected-chip').hidden = !state.selected.size; setText($('#selected-chip'), `${grouped(state.selected.size)} selected`);
+  $('#selected-chip').hidden = !state.selected.size; setText($('#selected-chip'), `${grouped(pickedCount())} selected`);
   $('#ghost-chip').hidden = !state.ghost;
   setHTML($('#ghost-chip'), state.ghost ? `${icon('square-dashed')}<span class="mono">ghost ${escape(state.ghost.origin)} ${escape(state.ghost.cigar)}</span><button data-action="clear-ghost" title="Stop drawing the candidate placement" aria-label="Stop drawing the candidate placement">${icon('xmark')}</button>` : '');
   document.querySelectorAll<HTMLElement>('.rail [data-parked]').forEach(button => button.hidden = !state.settings.parkedPanels);
   if (!state.settings.parkedPanels && parked.includes(state.panel) && !$('#inspector').hidden) { state.panel = 'settings'; renderPanel(); }
   // As the desktop's Multimap gathers again when the selection grows or shrinks.
   if (state.panel === 'multimap' && !$('#inspector').hidden && state.settings.parkedPanels && multimapCount !== state.selected.size) attempt(loadMultimap);
-  $('#selection-badge').hidden = !state.selected.size; setText($('#selection-badge'), String(state.selected.size));
+  $('#selection-badge').hidden = !state.selected.size; setText($('#selection-badge'), String(pickedCount()));
   const reference = $('#reference-state');
   reference.classList.toggle('missing', !!bams.length && !meta?.reference);
   setHTML(reference, !bams.length ? '' : meta?.reference ? `${icon('seal')}<span>${escape(meta.reference.split('/').pop())}</span>` : `${icon('warning')}<span>No reference for this genome build</span>`);
@@ -3565,9 +3637,9 @@ function currentSession() {
       softClips: s.clips, clipDetail: s.clipBases, cursorLine: s.cursorLine, reverseStrand: s.referenceMinus },
     rules: { filter: rules().filter, sortKey: sortCases[s.sortKey] ?? 'start', sortTag: s.sortTag, sortDescending: !!s.sortDescending, groupBy: groupCases[s.groupBy] ?? 'none', tagRules: s.tagRules },
     highlighted: state.pinned, selectionGrabsMates: !!s.selectionGrabsMates,
-    selection: [...state.selected.values()].filter(read => read.name).map(read => ({ name: read.name, locus: `${read.contig}:${read.position + 1}`, bam: read.source.label, ...(s.selectionGrabsMates ? {} : { position: read.position, flag: read.flag }) })),
+    selection: [...state.selected.values()].filter(read => read.name).map(read => ({ name: read.name, locus: `${read.contig}:${read.position + 1}`, bam: nameOf(read.source), ...(s.selectionGrabsMates ? {} : { position: read.position, flag: read.flag, ...(read.cigarHash ? { cigar: read.cigarHash } : {}) }) })),
     selected: [...new Set([...state.selected.values()].map(read => read.hash))],
-    ...(state.read?.name && bams.includes(state.read.source) ? { read: { bam: bams.indexOf(state.read.source), name: state.read.name, position: state.read.position, flag: state.read.flag } } : {}),
+    ...(state.read?.name && bams.includes(state.read.source) ? { read: { bam: bams.indexOf(state.read.source), name: state.read.name, position: state.read.position, flag: state.read.flag, ...(state.read.cigarHash ? { cigar: state.read.cigarHash } : {}) } } : {}),
     ...(!$('#inspector').hidden ? { panel: panelCases[state.panel] ?? state.panel } : {}), panelWidth: panelWidthOf(state.settings.panelWidth),
   };
   return { version: 1, activeTab: 0, tabs: [tab] };
@@ -3592,6 +3664,13 @@ function saveSession(askName: boolean) {
   download(`${sessionName}.rexsession`, JSON.stringify(session, null, 2), 'application/json');
   rememberSession(sessionName, session); log('info', 'session', 'saved');
   if (left > 0) toast(`${counted(left, 'BAM')} left out: a signed URL is a credential, and a copy chosen in the browser is gone when the server stops`);
+}
+/** A read a session picked, in the BAM of the name it gives: none for a BAM not open, or a record it does not tell from its mate. */
+function sessionPick(pick: any): InspectedRead | null {
+  const bams = bamSources(), source = bams.find(candidate => nameOf(candidate) === pick?.bam) ?? bams.find(candidate => candidate.label === pick?.bam);
+  const [, contig, first] = /^(.+):([\d,]+)$/.exec(String(pick?.locus ?? '')) ?? [], position = pick?.position ?? Number(first?.replaceAll(',', '')) - 1;
+  if (!source || !contig || typeof pick.name !== 'string' || !Number.isInteger(position) || !state.settings.selectionGrabsMates && !Number.isInteger(pick.flag)) return null;
+  return { source, contig, position, end: position + 1, flag: pick.flag ?? 0, hash: nameHash(pick.name), name: pick.name, ...(pick.cigar ? { cigarHash: pick.cigar } : {}) };
 }
 /** A desktop session's first tab, or the tab it had in front, opened here as far as the web version has the same things. */
 async function loadDesktopSession(session: any) {
@@ -3623,8 +3702,8 @@ async function loadDesktopSession(session: any) {
   state.pinned = (tab.highlighted ?? []).filter((hash: unknown) => typeof hash === 'string' && /^[0-9a-f]{1,16}$/i.test(hash)).map((hash: string) => hash.padStart(16, '0'));
   state.markers = (tab.markers ?? []).filter((marker: any) => typeof marker?.contig === 'string' && Number.isInteger(marker.position));
   try {
-    for (const bam of tab.bams ?? []) if (typeof bam?.path === 'string') await openSource({ path: bam.path, ...(bam.index ? { index: bam.index } : {}), ...(typeof bam.label === 'string' ? { label: bam.label } : {}) }).catch(error => log('error', 'session', `${shownName(bam.path)}: ${error.message}`));
-    for (const variant of tab.variants ?? []) if (typeof variant?.path === 'string') await openVariants(variant.path).catch(error => log('error', 'session', error.message));
+    for (const bam of tab.bams ?? []) if (typeof bam?.path === 'string') await openSource({ path: bam.path, ...(bam.index ? { index: bam.index } : {}), ...(typeof bam.label === 'string' ? { label: bam.label } : {}) }).catch(error => failed('session', new Error(`${shownName(bam.path)}: ${error.message}`)));
+    for (const variant of tab.variants ?? []) if (typeof variant?.path === 'string') await openVariants(variant.path).catch(error => failed('session', error));
     for (const table of tab.tables ?? []) {
       if (typeof table?.file?.path !== 'string') continue;
       try {
@@ -3642,6 +3721,16 @@ async function loadDesktopSession(session: any) {
     if (sv) { state.activeVariant = sv; state.version++; }
     const fusion = state.fusions.find(candidate => candidate.id === tab.fusion?.id);
     if (fusion) state.activeFusion = fusion;
+    // The reads picked, each in the BAM it was picked in, and the read open: its first base and the half nearest it name its place.
+    for (const pick of tab.selection ?? []) { const read = sessionPick(pick); if (read) state.selected.set(selectionKey(read), read); }
+    const reading = tab.read, source = bamSources().find(candidate => candidate.path === tab.bams?.[reading?.bam]?.path);
+    const away = (view: Locus) => Math.max(view.start - reading.position, reading.position - view.end + 1, 0);
+    const near = [tab.locus, tab.compare].filter(view => view?.contig).sort((a, b) => away(a) - away(b))[0];
+    if (source && near && typeof reading.name === 'string') {
+      inspectDescriptor({ source, contig: near.contig, position: reading.position, end: reading.position + 1, flag: reading.flag, hash: nameHash(reading.name), ...(reading.cigar ? { cigarHash: reading.cigar } : {}) }, false)
+        .catch(() => {});
+      if (typeof tab.panel !== 'string') $('#inspector').hidden = true;
+    }
     if (typeof tab.panelWidth === 'number' && Number.isFinite(tab.panelWidth)) { state.settings.panelWidth = panelWidthOf(tab.panelWidth); applyPanelWidth(); }
     // Colours is Display's More since Display took it in.
     if (typeof tab.panel === 'string') { state.panel = tab.panel === 'colours' ? 'display' : titleOf(panelCases, tab.panel) ?? tab.panel; $('#inspector').hidden = !(state.panel in titles) || parked.includes(state.panel) && !state.settings.parkedPanels; }
@@ -3875,8 +3964,9 @@ document.addEventListener('click', event => {
     const sources: string[] = state.settings.realignSources, piece = button.dataset.realignSource;
     setting('realignSources', sources.includes(piece) ? sources.filter(other => other !== piece) : [...sources, piece]); renderPanel();
   }
-  if (button.dataset.readHit && readRealign.result) {
-    const hit = readRealign.result.hits[+button.dataset.readHit], contig = viewContig(hit.contig);
+  const readHits = button.dataset.readHit && state.read ? realignOf(state.read).result?.hits : undefined;
+  if (readHits) {
+    const hit = readHits[+button.dataset.readHit!], contig = viewContig(hit.contig);
     jump({ contig, start: Math.max(0, hit.position - 1 - 300), end: hit.end + 300 });
   }
   if (button.dataset.hit) {
@@ -4285,21 +4375,41 @@ $('#copy-region').onclick = () => copyToClipboard(() => `${state.locus.contig}:$
   $('#copy-region').classList.add('done'); $('#copy-region').innerHTML = icon('tick'); setTimeout(() => { $('#copy-region').classList.remove('done'); $('#copy-region').innerHTML = icon('copy'); }, 1200);
 });
 $('#toolbar-read-form').onsubmit = event => { event.preventDefault(); attempt(() => focusOnRead($('#toolbar-read').value.trim())); };
-/** As the desktop's read box: the read pinned to the top of the pile, exempt from downsampling, and the view centred on it. */
+/**
+ * As the desktop's read box: the read looked for in every BAM open, pinned to the top of the pile, exempt from
+ * downsampling, and the view centred on it, or on the pair when both fit a view of reads.
+ */
 async function focusOnRead(name: string) {
   // Spaces and newlines a paste brings are dropped: a SAM read name holds none.
   name = name.trim();
   if (!name) return;
-  const source = activeSource(); if (!source || source.demo) throw new Error('Open a BAM to find reads by name');
-  const { result } = await rpc('trace', { ...sourceInput(source), name, sourceID: source.id, pane: 'main' });
-  if (!result.entries.length) { log('warning', 'focus', `${name} is not in view`); toast(`${name} is not in view; build a read-name index to search the whole BAM`); return; }
-  pinReads([result.hash], name);
-  const first = result.entries.find(entry => !/supplementary|secondary/i.test(entry.kind)) ?? result.entries[0];
-  jump({ contig: first.contig, start: Math.max(0, Math.round((first.start + first.end) / 2) - 250), end: Math.round((first.start + first.end) / 2) + 250 });
-  log('info', 'focus', `Pinned ${name}`); updateChrome(); scheduleDraw(true);
+  const { found, unread } = await findNamed(name), having = found.filter(bam => bam.entries.length);
+  if (!having.length) {
+    const missed = missedNamed(name, unread);
+    log('warning', 'focus', 'the read was not found'); toast(missed);
+    // An index holds aligned records alone, so a read it has not got may be in its BAM all the same.
+    for (const source of bamSources().filter(source => source.meta.nameIndex === 'ready')) {
+      const { result } = await rpc<boolean>('unaligned', { ...sourceInput(source), name });
+      if (!result) continue;
+      log('info', 'focus', 'found among the unaligned reads');
+      return toast(`${name} is in ${nameOf(source)} but did not align, so it has no place to show`);
+    }
+    return;
+  }
+  // Records already in view come first, in any BAM.
+  const inView = (bam: NamedIn) => { const held = trackViews.get(`${bam.source.id}:main`)?.data?.locus; return bam.entries.filter(entry => held && entry.contig === held.contig && entry.start < held.end && entry.end > held.start); };
+  const holding = having.find(bam => inView(bam).length), entries = holding ? holding.entries : having[0].entries, near = holding ? inView(holding) : entries;
+  const isPrimary = (entry: TraceEntry) => !/supplementary|secondary/i.test(entry.kind), contig = (near.find(isPrimary) ?? near[0]).contig;
+  const here = entries.filter(entry => entry.contig === contig), primary = here.filter(isPrimary), records = (primary.length ? primary : here).sort((a, b) => a.start - b.start);
+  const start = records[0].start, end = Math.max(...records.map(record => record.end)), target = end - start + 600 <= 20_000 ? { start, end } : records[0];
+  const span = Math.min(Math.max(1200, target.end - target.start + 600), READ_SPAN_LIMIT), centre = Math.round((target.start + target.end) / 2);
+  pinReads([having[0].hash], name);
+  jump({ contig, start: Math.max(0, centre - span / 2), end: centre + span / 2 });
+  log('info', 'focus', `pinned a read, ${entries.length > here.length ? `${grouped(here.length)} here, ${grouped(entries.length - here.length)} on other contigs` : counted(here.length, 'alignment')}`);
+  updateChrome(); scheduleDraw(true);
   // With the parked panels shown, every place it aligned in every BAM goes to Trace, as on the desktop.
   if (state.settings.parkedPanels) { showPanel('trace', true); await buildTrace(name); return; }
-  state.panel = 'read'; state.read = null; $('#inspector').hidden = false; renderPanel(); await traceName(name);
+  state.panel = 'read'; state.read = null; $('#inspector').hidden = false; renderPanel(); showNamed(name, found, unread);
 }
 $('#clear-focus').onclick = () => clearFocus();
 $('#unmapped').onclick = () => { $('.file-menu').open = false; $('#mates-dialog').showModal(); renderMates(); };

@@ -198,14 +198,14 @@ export function decodeWindow(buffer: ArrayBuffer, pageRows = 0): RenderWindow {
   const uint16 = (count: number) => { const a = new Uint16Array(buffer, offset, count); offset += Math.ceil(count * 2 / 4) * 4; return a; };
   const uint8 = (count: number) => { const a = new Uint8Array(buffer, offset, count); offset += Math.ceil(count / 4) * 4; return a; };
   const start = int32(n), end = int32(n), row = int32(n), drawnFrom = int32(n), drawnTo = int32(n), mateAhead = int32(n), insertSize = int32(n);
-  const hashHigh = uint32(n), hashLow = uint32(n), segmentOffsets = int32(n + 1), markOffsets = int32(n + 1);
+  const hashHigh = uint32(n), hashLow = uint32(n), cigarHash = uint32(n), segmentOffsets = int32(n + 1), markOffsets = int32(n + 1);
   const segmentStart = int32(m), segmentEnd = int32(m), segmentQuery = int32(m), segmentLength = int32(m);
   const markPosition = int32(k), coverage = int32(header.coverageLength), colours = uint8(4 * n), flag = uint16(n);
   const mapq = uint8(n), facing = uint8(n), mateChromosome = uint8(n), group = uint8(n), hardClips = uint8(n);
   const segmentOperation = uint8(m), markBase = uint8(k), markKind = uint8(k), markQuality = uint8(k);
   const reference = new TextDecoder('latin1').decode(uint8(header.referenceLength)), segmentQuality = uint8(header.indelQualities ?? 0);
   const hash = Array.from(hashHigh, (high, i) => hex(high) + hex(hashLow[i]));
-  const columns: Columns = { start, end, row, drawnFrom, drawnTo, mateAhead, insertSize, hash, segmentOffsets, markOffsets, segmentStart, segmentEnd,
+  const columns: Columns = { start, end, row, drawnFrom, drawnTo, mateAhead, insertSize, hash, cigarHash, segmentOffsets, markOffsets, segmentStart, segmentEnd,
     segmentQuery, segmentLength, segmentOperation, markPosition, markBase, markKind, markQuality, segmentQuality, colours, flag, mapq, facing, mateChromosome, group, hardClips };
   return { ...header, columns, coverage, reference, pageRows };
 }
@@ -213,6 +213,27 @@ export function decodeWindow(buffer: ArrayBuffer, pageRows = 0): RenderWindow {
 const M = 77, S = 83, I = 73, D = 68, N = 78, EQ = 61, X = 88;
 export const isAligned = (operation: number) => operation === M || operation === EQ || operation === X;
 export const operations = { M, S, I, D, N, EQ, X };
+
+/**
+ * One record, told from its mate and its other alignments, which share its name, as GBCore's RecordKey: by name, place,
+ * flags and CIGAR, as a read spliced two ways can align twice from one base with the same flags. `cigarHash` is 0, or
+ * left out, where it is not known, and is then any.
+ */
+export interface RecordName { hash: string; position: number; flag: number; cigarHash?: number }
+/** The record a window holds at an index, as the Read pane, a pick and an export name it to the engine. */
+export function recordAt(data: RenderWindow, index: number) {
+  const c = data.columns;
+  return { contig: data.locus.contig, position: c.start[index], end: c.end[index], flag: c.flag[index], hash: c.hash[index], cigarHash: c.cigarHash[index] };
+}
+export const sameRecord = (a: RecordName, b: RecordName) => a.hash === b.hash && a.position === b.position && a.flag === b.flag
+  && (!a.cigarHash || !b.cigarHash || a.cigarHash === b.cigarHash);
+export const recordKey = (record: RecordName) => `${record.hash}:${record.flag}:${record.position}:${record.cigarHash ?? 0}`;
+/** Where a window holds a record, -1 when it does not. */
+export function indexOfRecord(data: RenderWindow, record: RecordName) {
+  const c = data.columns;
+  for (let i = 0; i < c.start.length; i++) if (c.hash[i] === record.hash && sameRecord(record, recordAt(data, i))) return i;
+  return -1;
+}
 
 /** The read under a base and row, the last drawn winning, as it is drawn on top. */
 export function hitRead(data: RenderWindow, position: number, row: number, clips: boolean): number {
@@ -276,7 +297,7 @@ export function syntheticWindow(locus: Locus, rowFrom = 0, pageRows = 200): Rend
   const n = reads.length, field = (pick: (read: typeof reads[number]) => number) => Int32Array.from(reads, pick);
   const columns: Columns = {
     start: field(r => r.start), end: field(r => r.end), row: field(r => r.row), drawnFrom: field(r => r.start - r.left), drawnTo: field(r => r.end + r.right),
-    mateAhead: new Int32Array(n).fill(-1), insertSize: new Int32Array(n), hash: reads.map((r, i) => hex(r.row) + hex(r.start + i)),
+    mateAhead: new Int32Array(n).fill(-1), insertSize: new Int32Array(n), hash: reads.map((r, i) => hex(r.row) + hex(r.start + i)), cigarHash: new Uint32Array(n),
     segmentOffsets: Int32Array.from(segmentOffsets), markOffsets: Int32Array.from(markOffsets),
     segmentStart: Int32Array.from(segments, s => s[0]), segmentEnd: Int32Array.from(segments, s => s[1]), segmentQuery: Int32Array.from(segments, s => s[2]),
     segmentOperation: Uint8Array.from(segments, s => s[3]), segmentLength: Int32Array.from(segments, s => s[4]),

@@ -10,8 +10,8 @@ import { fileURLToPath } from 'node:url';
 
 const root = path.dirname(fileURLToPath(import.meta.url));
 const methods = new Set(['capabilities', 'open', 'close', 'locus', 'unmapped-mates', 'coverage-view', 'structural-variants', 'fusions', 'fusion-support', 'counts', 'read-names', 'gene', 'gene-suggestions', 'gene-card', 'window', 'read', 'mate', 'trace', 'nameindex', 'coverage', 'reference',
-  'track', 'close-track', 'table', 'feature-row', 'genes', 'align', 'build-index', 'tars', 'slice', 'export', 'export-preview', 'export-tags', 'realign', 'realign-read', 'tag-rules', 'realign-references', 'exon-depths', 'names', 'name-indexes', 'delete-name-indexes', 'configure', 'reveal', 'load-genome', 'multimap', 'homology', 'aggregate', 'credentials', 'in-view', 'pick-index', 'aligner-indexes', 'delete-aligner-index']);
-const jobs = new Set(['align', 'build-index', 'tars', 'slice', 'export', 'export-tags', 'nameindex', 'realign', 'realign-read', 'exon-depths', 'multimap', 'aggregate']);
+  'track', 'close-track', 'table', 'feature-row', 'genes', 'align', 'build-index', 'tars', 'slice', 'export', 'export-preview', 'export-tags', 'realign', 'realign-read', 'tag-rules', 'realign-references', 'exon-depths', 'names', 'name-indexes', 'delete-name-indexes', 'configure', 'reveal', 'load-genome', 'multimap', 'homology', 'aggregate', 'credentials', 'in-view', 'pick-index', 'aligner-indexes', 'delete-aligner-index', 'view-picks', 'unaligned']);
+const jobs = new Set(['align', 'build-index', 'tars', 'slice', 'export', 'export-tags', 'nameindex', 'realign', 'realign-read', 'exon-depths', 'multimap', 'aggregate', 'unaligned']);
 /** Methods both engines take: the background one runs jobs under what they set. */
 const shared = new Set(['configure', 'load-genome', 'credentials']);
 /** Each request under way by the page's name for it, with its session and the step its engine last said it is on. */

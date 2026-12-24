@@ -427,10 +427,22 @@ final class WebEngine {
         let hash: UInt64
         if let encoded = input["hash"] as? String, let value = UInt64(encoded, radix: 16) { hash = value }
         else { hash = NameHash.of(try required(input, "name")) }
-        guard let read = try reader.detail(contig: try required(input, "contig"), position: number(input, "position"),
-                                          nameHash: hash, flag: (input["flag"] as? NSNumber).map { UInt16(clamping: $0.intValue) })
-        else { throw Problem("That alignment could not be found again") }
+        let contig = try required(input, "contig"), position = number(input, "position")
+        let found = try (input["flag"] as? NSNumber).map { flag in
+            try reader.detail(contig: contig, record: .init(nameHash: hash, position: Int32(clamping: position), flag: UInt16(clamping: flag.intValue),
+                                                            cigar: (input["cigarHash"] as? NSNumber)?.uint32Value ?? 0))
+        } ?? reader.detail(contig: contig, position: position, nameHash: hash)
+        guard let read = found else { throw Problem("That read was not found again: its BAM may have changed. Reload, in the menu, reads the view again.") }
         return read
+    }
+
+    /// A record as the page names one it has drawn: its name's hash, its start, its flag and its CIGAR's hash, which one a
+    /// session kept without has none of.
+    private static func recordKey(_ pick: [Any]) -> AlignmentWindow.RecordKey? {
+        guard pick.count >= 3, let hash = (pick[0] as? String).flatMap({ UInt64($0, radix: 16) }),
+              let position = (pick[1] as? NSNumber)?.intValue, let flag = (pick[2] as? NSNumber)?.intValue else { return nil }
+        return .init(nameHash: hash, position: Int32(clamping: position), flag: UInt16(truncatingIfNeeded: flag),
+                     cigar: pick.count > 3 ? (pick[3] as? NSNumber)?.uint32Value ?? 0 : 0)
     }
 
     /// Name hashes go to the browser as 16 hexadecimal digits: a UInt64 does
@@ -503,7 +515,7 @@ final class WebEngine {
                                       "track", "close-track", "table", "feature-row", "genes", "align", "build-index", "tars", "slice", "export", "export-preview", "export-tags",
                                       "realign", "realign-read", "tag-rules", "realign-references", "exon-depths", "names", "name-indexes", "delete-name-indexes", "configure", "reveal",
                                       "load-genome", "multimap", "homology", "aggregate", "credentials", "in-view", "pick-index",
-                                      "aligner-indexes", "delete-aligner-index"],
+                                      "aligner-indexes", "delete-aligner-index", "view-picks", "unaligned"],
                           "customGenomes": WebReferences.allowsGenomes, "hosted": WebHosting.isHosted,
                           "aligners": Realigner.Tool.allCases.map { ["name": $0.rawValue, "available": Realigner.resolveExecutable($0.executableName) != nil] },
                           "executables": Self.executables])
@@ -600,6 +612,10 @@ final class WebEngine {
                      "mapq": entry.mappingQuality, "cigar": entry.cigar, "kind": entry.kind.rawValue, "pairEnd": entry.pairEnd] as [String: Any]
                 }]
             })
+        case "unaligned":
+            // Whether a read a BAM's name index has not got is in it unaligned, as the index holds aligned records alone.
+            // Looked for among the records with no place, by the background engine, as those can be millions.
+            return .json(try withReader(input) { try $0.holdsUnplaced(readNamed: try required(input, "name")) })
         case "load-genome":
             // Desktop REX's Load Genome: a FASTA with its .fai beside it in place of the locked reference, only when
             // the server was started allowing it.
@@ -903,19 +919,15 @@ final class WebEngine {
             return .json(["problems": problems, "swatches": swatches, "fields": Array(Expression.fieldNames),
                           "colours": Expression.colourNames])
         case "names":
-            // The names of records picked by hash, place and flag, as the Selection panel lists them.
+            // The name of each record picked by hash, place and flag, as the Selection panel lists them, and where its mate
+            // aligns, for what takes a read with its mates: null for one not found again.
             let contig = try required(input, "contig")
-            let picks = (input["picks"] as? [[Any]] ?? []).prefix(2_000).compactMap { pick -> (hash: UInt64, position: Int, flag: UInt16)? in
-                guard pick.count == 3, let hash = (pick[0] as? String).flatMap({ UInt64($0, radix: 16) }),
-                      let position = (pick[1] as? NSNumber)?.intValue, let flag = (pick[2] as? NSNumber)?.intValue else { return nil }
-                return (hash, position, UInt16(truncatingIfNeeded: flag))
-            }
-            return .json(try withReader(input) { reader -> [String: String] in
-                var names: [String: String] = [:]
-                for pick in picks where names[Self.hex(pick.hash)] == nil {
-                    if let read = try? reader.detail(contig: contig, position: pick.position, nameHash: pick.hash, flag: pick.flag) { names[Self.hex(pick.hash)] = read.name }
+            let picks = (input["picks"] as? [[Any]] ?? []).prefix(2_000).map(Self.recordKey)
+            return .json(try withReader(input) { reader in
+                picks.map { pick -> Any in
+                    guard let read = pick.flatMap({ try? reader.detail(contig: contig, record: $0) }) else { return NSNull() }
+                    return ["name": read.name, "mate": read.mappedMate.map { [$0.contig, $0.position] as [Any] } as Any? ?? NSNull()]
                 }
-                return names
             })
         case "export-preview":
             // What Export would run, as its samtools command, and the table's header, without writing anything.
@@ -932,6 +944,8 @@ final class WebEngine {
                                                     index: nameIndex(path), selection: try exportSelection(input)))
         case "realign":
             return .json(try realign(input))
+        case "view-picks":
+            return .json(try viewPicks(input))
         case "realign-read":
             // The Read pane's Realign: one read, or a piece of it, asked of an aligner against one reference, every hit
             // it reports with what a BLAT-style table shows of each. With bwa or bwa-mem2, as desktop REX's card: its Min
@@ -1329,6 +1343,33 @@ final class WebEngine {
         let result = try Exporter.exportBam(sourcePath: path, indexPath: optional(input, "index"),
             index: index, selection: selection, outputPrefix: output, referenceFasta: cramReference(path), protecting: protecting)
         return ["records": result.recordsWritten, "output": result.outputPath, "index": result.indexPath as Any? ?? NSNull()]
+    }
+
+    /// The most reads the Realign panel's batch sends, as desktop REX's. Each is read again by its place, which on a remote
+    /// BAM is a round trip.
+    private static let batchLimit = 2_000
+
+    /// Records a view's window holds, whichever rows the page has: every one of the reads named by `hashes`, for With mates
+    /// turned off; or without them, those a batch over the view sends of one BAM, each end of each read in it, the first
+    /// of them named and all counted.
+    private func viewPicks(_ input: [String: Any]) throws -> Any {
+        let key = (input["sourceID"] as? String ?? "") + ":" + (input["pane"] as? String ?? "main")
+        guard let window = windows[key] else { return NSNull() }
+        let contig = window.locus.contig, found: [Int]
+        if let hashes = input["hashes"] as? [String] {
+            let wanted = Set(hashes.compactMap { UInt64($0, radix: 16) })
+            found = (0..<window.count).filter { wanted.contains(window.nameHash[$0]) }
+        } else {
+            let view = try span(input)
+            guard contig == view.contig else { return NSNull() }
+            let shown = (0..<window.count).filter { Int(window.start[$0]) < view.end && Int(window.end[$0]) > view.start }
+            found = BatchRealigner.oneForEachEnd(shown) { (window.nameHash[$0], window.flag[$0]) }
+        }
+        let sent = input["hashes"] == nil ? found.prefix(Self.batchLimit) : found[...]
+        return ["total": found.count, "picks": sent.map { i -> [Any] in
+            let record = window.recordKey(i)
+            return [contig, Self.hex(record.nameHash), Int(record.position), Int(record.flag), Int(record.cigar), Int(window.end[i])]
+        }] as [String: Any]
     }
 
     /// The Realign panel's batch: the reads the page picked, from the view or those command clicked, each piece asked

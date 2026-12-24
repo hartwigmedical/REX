@@ -88,11 +88,14 @@ test('coverage comes from the index per chromosome, and over the view at the dep
 test('names are read for records picked by hash, place and flag', { skip }, async t => {
   const engine = engineFor(); t.after(() => engine.close());
   const data = await decoded(engine, { ...window, sourceID: 'n', contig: 'chr1', start: 1000, end: 1500 }), c = data.columns;
-  const picks = [0, 1, 2].map(i => [c.hash[i], c.start[i], c.flag[i]]);
-  const names = (await engine.request({ method: 'names', path: fixture, contig: 'chr1', picks })).result;
-  for (const [hash, position, flag] of picks) {
-    const read = (await engine.request({ method: 'read', path: fixture, contig: 'chr1', position, hash, flag })).result;
-    assert.equal(names[hash], read.name);
+  const picks = [0, 1, 2].map(i => [c.hash[i], c.start[i], c.flag[i], c.cigarHash[i]]);
+  // One that is not there has no name, and the others keep their places.
+  const names = (await engine.request({ method: 'names', path: fixture, contig: 'chr1', picks: [picks[0], ['0123456789abcdef', 1200, 0, 0], ...picks.slice(1)] })).result;
+  assert.equal(names[1], null);
+  for (const [at, [hash, position, flag, cigarHash]] of [[0, picks[0]], [2, picks[1]], [3, picks[2]]]) {
+    const read = (await engine.request({ method: 'read', path: fixture, contig: 'chr1', position, hash, flag, cigarHash })).result;
+    assert.equal(names[at].name, read.name);
+    assert.deepEqual(names[at].mate, flag & 8 ? null : [read.mateContig, read.matePosition], 'and where its mate aligns');
   }
 });
 

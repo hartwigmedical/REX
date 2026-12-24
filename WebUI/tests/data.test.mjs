@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
-import { parseLocus, displayLocus, panLocus, syntheticWindow, hitRead, baseAt, safeSession, alignmentIndexNames, cursorPositionAt, decodeWindow, ultimaPerBase, MARK_MISMATCH } from '../build/data.js';
+import { parseLocus, displayLocus, panLocus, syntheticWindow, hitRead, baseAt, safeSession, alignmentIndexNames, cursorPositionAt, decodeWindow, ultimaPerBase, recordAt, recordKey, MARK_MISMATCH } from '../build/data.js';
 import { drawReads, drawReference, drawRuler, drawCentre, defaultColours, readColour, rulerTickStep, themes, mappingQualityLevel, mappingQualityAlpha, mappingQualityShaded, readTip, cutRect } from '../build/render.js';
 import { ZoomScale, Scale, READ_SPAN_LIMIT, forgiving } from '../build/data.js';
 import { drawCoverage, insertionMarks, insertionMarkAt, markStrip } from '../build/render.js';
@@ -86,7 +86,7 @@ test('a binary window decodes in place, with name hashes as 16 hexadecimal digit
   let json = JSON.stringify(header); while ((json.length + 4) % 4) json += ' ';
   const words = [], bytes = [];
   const int32 = (...values) => words.push(...values.map(v => ['i', v])), uint32 = (...values) => words.push(...values.map(v => ['u', v]));
-  int32(100, 110, 0, 100, 110, -1, 0); uint32(0xffffffff, 0x00000001); int32(0, 1, 0, 1, 100, 110, 0, 10, 105, 7, 9);
+  int32(100, 110, 0, 100, 110, -1, 0); uint32(0xffffffff, 0x00000001, 0xfffffff7); int32(0, 1, 0, 1, 100, 110, 0, 10, 105, 7, 9);
   const head = Buffer.alloc(4 + json.length); head.writeUInt32LE(json.length, 0); head.write(json, 4, 'latin1');
   const body = Buffer.alloc(words.length * 4); words.forEach(([kind, value], at) => kind === 'i' ? body.writeInt32LE(value, at * 4) : body.writeUInt32LE(value, at * 4));
   // Colours, flag, MAPQ, facing, mate chromosome, group and hard clips; the segment's operation; the mark's base, kind and quality; the reference.
@@ -95,7 +95,7 @@ test('a binary window decodes in place, with name hashes as 16 hexadecimal digit
   const buffer = Buffer.concat([head, body, Buffer.from(bytes)]);
   const data = decodeWindow(buffer.buffer.slice(buffer.byteOffset, buffer.byteOffset + buffer.length), 50);
   assert.deepEqual([...data.columns.start], [100]); assert.deepEqual([...data.columns.end], [110]);
-  assert.deepEqual(data.columns.hash, ['ffffffff00000001']);
+  assert.deepEqual(data.columns.hash, ['ffffffff00000001']); assert.deepEqual([...data.columns.cigarHash], [0xfffffff7]);
   assert.equal(data.columns.flag[0], 16); assert.equal(data.columns.mapq[0], 60);
   assert.equal(String.fromCharCode(data.columns.segmentOperation[0]), 'M');
   assert.equal(data.columns.markPosition[0], 105); assert.equal(String.fromCharCode(data.columns.markBase[0]), 'T'); assert.equal(data.columns.markQuality[0], 30);
@@ -109,8 +109,8 @@ test('an Ultima read’s indel qualities follow the reference, one a segment, wh
     bases: 'mismatch', groups: [], reads: 1, segments: 3, marks: 0, coverageLength: 0, referenceLength: 0, indelQualities: 3 };
   let json = JSON.stringify(header); while ((json.length + 4) % 4) json += ' ';
   const head = Buffer.alloc(4 + json.length); head.writeUInt32LE(json.length, 0); head.write(json, 4, 'latin1');
-  const words = [100, 111, 0, 100, 111, -1, 0, 0, 1, 0, 3, 0, 0, 100, 105, 106, 105, 106, 111, 0, -1, 5, 5, 0, 5];
-  const body = Buffer.alloc(words.length * 4); words.forEach((value, at) => at === 7 || at === 8 ? body.writeUInt32LE(value, at * 4) : body.writeInt32LE(value, at * 4));
+  const words = [100, 111, 0, 100, 111, -1, 0, 0, 1, 7, 0, 3, 0, 0, 100, 105, 106, 105, 106, 111, 0, -1, 5, 5, 0, 5];
+  const body = Buffer.alloc(words.length * 4); words.forEach((value, at) => at >= 7 && at <= 9 ? body.writeUInt32LE(value, at * 4) : body.writeInt32LE(value, at * 4));
   // Colours, flag, MAPQ, facing, mate chromosome, group and hard clips; the segments' operations; their qualities.
   const tail = [[0, 0, 0, 0], [0, 0, 0, 0], [60, 0, 0, 0], [0, 0, 0, 0], [0, 0, 0, 0], [255, 0, 0, 0], [0, 0, 0, 0], [77, 68, 77, 0], [255, 17, 255, 0]].flat();
   const buffer = Buffer.concat([head, body, Buffer.from(tail)]);
@@ -124,7 +124,7 @@ function indelWindow(qualities) {
   const n = 2, codes = text => Uint8Array.from(text, letter => letter.charCodeAt(0));
   const columns = {
     start: Int32Array.from([1000, 1000]), end: Int32Array.from([1021, 1020]), row: Int32Array.from([0, 1]), drawnFrom: Int32Array.from([1000, 1000]), drawnTo: Int32Array.from([1021, 1020]),
-    mateAhead: new Int32Array(n).fill(-1), insertSize: new Int32Array(n), hash: ['0000000000000001', '0000000000000002'],
+    mateAhead: new Int32Array(n).fill(-1), insertSize: new Int32Array(n), hash: ['0000000000000001', '0000000000000002'], cigarHash: Uint32Array.from([1, 2]),
     segmentOffsets: Int32Array.from([0, 3, 6]), markOffsets: Int32Array.from([0, 0, 0]),
     segmentStart: Int32Array.from([1000, 1010, 1011, 1000, 1010, 1010]), segmentEnd: Int32Array.from([1010, 1011, 1021, 1010, 1010, 1020]),
     segmentQuery: Int32Array.from([0, -1, 10, 0, 10, 12]), segmentLength: Int32Array.from([10, 0, 10, 10, 2, 10]), segmentOperation: codes('MDMMIM'),
@@ -144,6 +144,17 @@ function filledRects(commands) {
   }
   return rects;
 }
+
+test('one of two alignments of a read that start at one base with the same flags is outlined alone when it is picked alone', () => {
+  const data = indelWindow([255, 255, 255, 255, 255, 255]); data.columns.hash.fill('0000000000000001');
+  const outlined = (...picked) => {
+    const { commands, canvas } = recorder(); let colour = '', parts = 0;
+    drawReads(canvas, data, { region: { contig: 'chr1', start: 990, end: 1030 }, width: 400, height: 200, scrollTop: 0, top: 0, settings, byRecord: true, selected: new Set(picked.map(i => recordKey(recordAt(data, i)))) });
+    for (const [name, key, value] of commands) if (name === 'set' && key === 'fillStyle') colour = value; else if (name === 'fill' && key?.parts && colour === themes.light.selection) parts += key.parts.length;
+    return parts;
+  };
+  assert.equal(outlined(), 0); assert.ok(outlined(0) > 0); assert.equal(outlined(0, 1), 2 * outlined(0)); assert.equal(outlined(1), outlined(0));
+});
 
 test('an Ultima read marks a deletion with a tick along it and an insertion with a bar up it, blue at Q0 to red at Q40', () => {
   const draw = (qualities, region = { contig: 'chr1', start: 990, end: 1030 }, options = {}) => {

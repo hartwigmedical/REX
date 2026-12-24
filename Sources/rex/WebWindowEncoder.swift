@@ -7,7 +7,7 @@ import GBCore
 ///
 ///     UInt32  header length, then the header's JSON, padded with spaces
 ///     Int32   start, end, row, drawnFrom, drawnTo, mateAhead, insertSize   n each
-///     UInt32  hashHigh, hashLow                                            n each
+///     UInt32  hashHigh, hashLow, cigarHash                                 n each
 ///     Int32   segmentOffsets, markOffsets                                  n + 1 each
 ///     Int32   segmentStart, segmentEnd, segmentQuery, segmentLength        m each
 ///     Int32   markPosition                                                 k
@@ -34,6 +34,8 @@ import GBCore
 /// no mapped mate, 254 for one on this contig, 255 for another contig that is
 /// not a numbered chromosome, else that chromosome, X 23 and Y 24. `group` is
 /// 255 for none. `hardClips` has 1 for a hard clip on the left, 2 on the right.
+/// `cigarHash` is a read's CIGAR as RecordKey has it, for the browser to tell
+/// apart two of its alignments that start together with the same flags.
 enum WebWindowEncoder {
     /// What the bases of a read are drawn as, as desktop REX's Bases and
     /// Inside a clip settings say.
@@ -78,6 +80,7 @@ enum WebWindowEncoder {
                 piece.mateAhead.append(window.mateAhead(i) ?? -1); piece.insertSize.append(window.insertSize[i])
                 piece.hashHigh.append(UInt32(truncatingIfNeeded: window.nameHash[i] >> 32))
                 piece.hashLow.append(UInt32(truncatingIfNeeded: window.nameHash[i]))
+                piece.cigarHash.append(window.recordKey(i).cigar)
                 piece.flag.append(window.flag[i]); piece.mapq.append(window.mapq[i])
                 piece.facing.append(UInt8(window.pairFacing(i).rawValue))
                 let mateTid = Int(window.mateTid[i])
@@ -134,7 +137,7 @@ enum WebWindowEncoder {
         header["indelQualities"] = joined.segmentQuality.count
         var headerBytes = try JSONSerialization.data(withJSONObject: header, options: [.sortedKeys])
         while (headerBytes.count + 4) % 4 != 0 { headerBytes.append(UInt8(ascii: " ")) }
-        var out = Data(capacity: 4 + headerBytes.count + n * 80 + joined.segmentStart.count * 17 + joined.markPosition.count * 6
+        var out = Data(capacity: 4 + headerBytes.count + n * 84 + joined.segmentStart.count * 17 + joined.markPosition.count * 6
                        + coverage.count * 4 + (reference?.count ?? 0) + joined.segmentQuality.count + 64)
         func append<T: FixedWidthInteger>(_ values: [T]) {
             values.withUnsafeBytes { out.append(contentsOf: $0) }
@@ -144,7 +147,7 @@ enum WebWindowEncoder {
         out.append(headerBytes)
         let c = joined
         for column in [c.start, c.end, c.row, c.drawnFrom, c.drawnTo, c.mateAhead, c.insertSize] { append(column) }
-        append(c.hashHigh); append(c.hashLow)
+        append(c.hashHigh); append(c.hashLow); append(c.cigarHash)
         append(segmentOffsets); append(markOffsets)
         for column in [c.segmentStart, c.segmentEnd, c.segmentQuery, c.segmentLength] { append(column) }
         append(c.markPosition); append(coverage); append(c.colours)
@@ -159,6 +162,7 @@ enum WebWindowEncoder {
     private struct Piece {
         var start: [Int32] = [], end: [Int32] = [], row: [Int32] = [], drawnFrom: [Int32] = [], drawnTo: [Int32] = []
         var mateAhead: [Int32] = [], insertSize: [Int32] = [], hashHigh: [UInt32] = [], hashLow: [UInt32] = []
+        var cigarHash: [UInt32] = []
         var flag: [UInt16] = [], mapq: [UInt8] = [], facing: [UInt8] = [], mateChromosome: [UInt8] = [], group: [UInt8] = []
         var hardClips: [UInt8] = [], colours: [UInt8] = []
         var segmentStart: [Int32] = [], segmentEnd: [Int32] = [], segmentQuery: [Int32] = [], segmentLength: [Int32] = []
@@ -175,12 +179,13 @@ enum WebWindowEncoder {
             for column in [\Piece.mapq, \.facing, \.mateChromosome, \.group, \.hardClips, \.segmentOperation] {
                 self[keyPath: column].reserveCapacity(count + count / 4)
             }
-            hashHigh.reserveCapacity(count); hashLow.reserveCapacity(count); flag.reserveCapacity(count); colours.reserveCapacity(4 * count)
+            hashHigh.reserveCapacity(count); hashLow.reserveCapacity(count); cigarHash.reserveCapacity(count)
+            flag.reserveCapacity(count); colours.reserveCapacity(4 * count)
         }
 
         mutating func append(_ other: Piece) {
             start += other.start; end += other.end; row += other.row; drawnFrom += other.drawnFrom; drawnTo += other.drawnTo
-            mateAhead += other.mateAhead; insertSize += other.insertSize; hashHigh += other.hashHigh; hashLow += other.hashLow
+            mateAhead += other.mateAhead; insertSize += other.insertSize; hashHigh += other.hashHigh; hashLow += other.hashLow; cigarHash += other.cigarHash
             flag += other.flag; mapq += other.mapq; facing += other.facing; mateChromosome += other.mateChromosome
             group += other.group; hardClips += other.hardClips; colours += other.colours
             segmentStart += other.segmentStart; segmentEnd += other.segmentEnd; segmentQuery += other.segmentQuery

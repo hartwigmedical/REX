@@ -24,3 +24,14 @@ import Testing
     #expect(SamTags.alternatives("chr2,notanumber,100M,3;").isEmpty)
     #expect(SamTags.splits("chr5,49622181,+;").isEmpty)
 }
+
+/// A tag that holds nothing was left out of the Read pane, as if the read had none.
+@Test func aTagThatHoldsNothingIsKept() throws {
+    try withBam(["r\t0\tchr1\t101\t60\t10M\t*\t0\t0\tACGTACGTAC\t*\tXX:Z:\tNM:i:1\tXY:Z:a:b"]) { bam in
+        let reader = try BamReader(path: bam)
+        let read = try #require(try reader.detail(contig: "chr1", position: 100, nameHash: NameHash.of("r")))
+        #expect(read.tags.map(\.0) == ["XX", "NM", "XY"] && read.tags.map(\.1) == ["", "1", "a:b"])
+        let region = Exporter.Selection(regions: [Locus(contig: "chr1", start: 0, end: 200)])
+        #expect(try Exporter.availableTags(sourcePath: bam, index: nil, selection: region) == ["NM", "XX", "XY"])
+    }
+}

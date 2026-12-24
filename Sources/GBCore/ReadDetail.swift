@@ -363,7 +363,8 @@ extension BamReader {
         // decoder and always matches what samtools would print.
         let columns = sam.split(separator: "\t", omittingEmptySubsequences: false)
         let tags: [(String, String)] = columns.dropFirst(11).compactMap { column in
-            let parts = column.split(separator: ":", maxSplits: 2).map(String.init)
+            // A tag can hold nothing, as XX:Z: does.
+            let parts = column.split(separator: ":", maxSplits: 2, omittingEmptySubsequences: false).map(String.init)
             guard parts.count == 3 else { return nil }
             return (parts[0], parts[2])
         }

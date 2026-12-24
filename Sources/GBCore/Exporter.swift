@@ -364,7 +364,7 @@ public enum Exporter {
     private static func tagValues(_ fields: [String]) -> [String: String] {
         var out: [String: String] = [:]
         for column in fields.dropFirst(11) {
-            let parts = column.split(separator: ":", maxSplits: 2).map(String.init)
+            let parts = column.split(separator: ":", maxSplits: 2, omittingEmptySubsequences: false).map(String.init)
             if parts.count == 3 { out[parts[0]] = parts[2] }
         }
         return out

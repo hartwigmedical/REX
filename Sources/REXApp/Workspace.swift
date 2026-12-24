@@ -86,11 +86,16 @@ final class Workspace {
         guard tabs.count > 1, tabs.indices.contains(index) else { return }
         let closed = tabs.remove(at: index)
         activeIndex = index < activeIndex ? activeIndex - 1 : min(activeIndex, tabs.count - 1)
-        let stillOpen = Set(tabs.flatMap { $0.sources.map(\.path) })
-        for source in closed.sources where !stillOpen.contains(source.path) {
-            ReaderPool.shared.evict(path: source.path)
-        }
+        letGo(of: [closed])
         active.updateInsertionColumns()
+    }
+
+    /// Drops the readers of closed tabs' BAMs, but for those another has open.
+    private func letGo(of closed: [BrowserModel]) {
+        let stillOpen = Set(tabs.flatMap { $0.sources.map(\.path) })
+        for path in Set(closed.flatMap { $0.sources.map(\.path) }).subtracting(stillOpen) {
+            ReaderPool.shared.evict(path: path)
+        }
     }
 
     /// Tabs made from a session in place of these, whose BAMs are let go.
@@ -106,8 +111,11 @@ final class Workspace {
     /// Every tab but this one, which is then the one shown.
     func closeTabs(except index: Int) {
         guard tabs.indices.contains(index) else { return }
-        tabs = [tabs[index]]
+        var closed = tabs
+        tabs = [closed.remove(at: index)]
         activeIndex = 0
+        letGo(of: closed)
+        active.updateInsertionColumns()
     }
 
     /// Whether a tab's title is its BAM's name, which can name a sample.

@@ -3310,11 +3310,10 @@ final class BrowserModel {
         let generation = side == .right ? compareFetchGeneration : fetchGeneration
         for source in liveSources {
             let key = readerKey(for: source)
-            let name = source.path
             Task {
                 let made = await Task.detached(priority: .userInitiated) { () -> DepthEstimate? in
                     try? ReaderPool.shared.withReader(key) { reader in
-                        try DepthEstimate.estimate(reader: reader, over: view, name: name)
+                        try DepthEstimate.estimate(reader: reader, over: view)
                     }
                 }.value
                 guard generation == (side == .right ? self.compareFetchGeneration : self.fetchGeneration) else { return }
@@ -3512,7 +3511,7 @@ final class BrowserModel {
               CloudStorage.isCloud(key.path) else { return first }
         progress?.step("Renewing the gcloud token, which lapsed, and asking again")
         do { try await CloudStorage.shared.renew(ifOlderThan: 0) } catch { return .failure(error) }
-        ReaderPool.shared.evict(path: key.path)
+        ReaderPool.shared.evict(path: key.path, keepingFile: true)
         return await attempt()
     }
 

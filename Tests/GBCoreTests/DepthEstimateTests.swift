@@ -26,7 +26,7 @@ private func reads(_ count: Int, from start: Int, across span: Int, named prefix
         + reads(1_000, from: 5 * 16_384, across: 16_000, named: "thin", seed: &seed)
     try withBam(records, contigLength: 200_000) { bam in
         let view = Locus(contig: "chr1", start: 0, end: 200_000)
-        let estimate = try #require(try DepthEstimate.estimate(reader: BamReader(path: bam), over: view, name: bam))
+        let estimate = try #require(try DepthEstimate.estimate(reader: BamReader(path: bam), over: view))
         let deep = try #require(estimate.depth(at: 1_000))
         let thin = try #require(estimate.depth(at: 5 * 16_384 + 1_000))
         #expect((15...35).contains(deep), "\(deep)")
@@ -35,7 +35,6 @@ private func reads(_ count: Int, from start: Int, across span: Int, named prefix
         #expect(estimate.depth(at: 150_000) == 0)
         #expect(estimate.peak(in: view) == deep)
         // A contig the BAM does not have gets none.
-        #expect(try DepthEstimate.estimate(reader: BamReader(path: bam), over: Locus(contig: "chr9", start: 0, end: 200_000),
-                                           name: bam) == nil)
+        #expect(try DepthEstimate.estimate(reader: BamReader(path: bam), over: Locus(contig: "chr9", start: 0, end: 200_000)) == nil)
     }
 }

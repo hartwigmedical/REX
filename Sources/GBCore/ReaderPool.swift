@@ -30,6 +30,13 @@ public final class ReaderPool: @unchecked Sendable {
     private let lock = NSLock()
     private var idle: [Key: [BamReader]] = [:]
     private var openCount: [Key: Int] = [:]
+    /// How many times the readers of a file, and of every file, have been
+    /// dropped. One lent out at the time is dropped when it comes back: it
+    /// went back in, and was lent again after Reload for all that.
+    private var evictions: [String: Int] = [:]
+    private var evictionsOfAll = 0
+    /// Called with the lock held.
+    private func evictions(of path: String) -> Int { evictionsOfAll + evictions[path, default: 0] }
 
     /// Readers kept per source. Enough for a few concurrent panels without
     /// holding open handles nobody is using.
@@ -60,11 +67,14 @@ public final class ReaderPool: @unchecked Sendable {
         }
         misses += 1
         openCount[key, default: 0] += 1
+        let opened = evictions(of: key.path)
         lock.unlock()
 
         do {
-            return try BamReader(path: key.path, indexPath: key.indexPath,
-                                 threads: threads, referenceFasta: key.referenceFasta)
+            let reader = try BamReader(path: key.path, indexPath: key.indexPath,
+                                       threads: threads, referenceFasta: key.referenceFasta)
+            reader.evictionsWhenOpened = opened
+            return reader
         } catch {
             lock.lock()
             openCount[key, default: 1] -= 1
@@ -73,12 +83,13 @@ public final class ReaderPool: @unchecked Sendable {
         }
     }
 
-    /// Hands a reader back. Beyond the limit it is simply dropped.
+    /// Hands a reader back. Beyond the limit, or once its file's readers have
+    /// been dropped, it is simply dropped.
     public func giveBack(_ reader: BamReader, for key: Key) {
         lock.lock()
         defer { lock.unlock() }
         var available = idle[key] ?? []
-        guard available.count < perSourceLimit else {
+        guard available.count < perSourceLimit, reader.evictionsWhenOpened == evictions(of: key.path) else {
             openCount[key, default: 1] -= 1
             return
         }
@@ -94,11 +105,15 @@ public final class ReaderPool: @unchecked Sendable {
         return try body(reader)
     }
 
-    /// Drops every reader for a source, for when it is closed or its index
-    /// changes underneath it.
-    public func evict(path: String) {
+    /// Drops every reader for a source, for when it is closed, read afresh or
+    /// changes underneath them, and what is kept of its file with them, a
+    /// remote one's index and its depths. `keepingFile` keeps that, for a file
+    /// that is the same and only needs new readers, as for a new token.
+    public func evict(path: String, keepingFile: Bool = false) {
+        if !keepingFile { BamReader.letGo(of: path) }
         lock.lock()
         defer { lock.unlock() }
+        evictions[path, default: 0] += 1
         for key in idle.keys where key.path == path {
             idle.removeValue(forKey: key)
             openCount.removeValue(forKey: key)
@@ -109,6 +124,7 @@ public final class ReaderPool: @unchecked Sendable {
     public func evictAll() {
         lock.lock()
         defer { lock.unlock() }
+        evictionsOfAll += 1
         idle.removeAll()
         openCount.removeAll()
         NativeBam.forgetAll()

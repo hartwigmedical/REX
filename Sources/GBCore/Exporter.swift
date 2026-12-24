@@ -43,6 +43,7 @@ public enum Exporter {
         public let recordsWritten: Int
         public let namesMatched: Int
         public let outputPath: String
+        /// The index written beside a BAM, nil when it could not be.
         public let indexPath: String?
     }
 
@@ -196,7 +197,7 @@ public enum Exporter {
         var passed = 0
         // A record two regions reach, the view and a selected read's place
         // say, is written once.
-        var taken = Set<AlignmentWindow.RecordKey>()
+        var taken = Set<RecordIdentity>()
         for region in selection.regions {
             if shouldStop() { throw Stopped() }
             try reader.forEachRecord(region: region.regionString) { record in
@@ -206,12 +207,7 @@ public enum Exporter {
                     progress(Double(passed + into) / Double(bases))
                 }
                 if accept(record) {
-                    if selection.regions.count > 1 {
-                        let key = AlignmentWindow.RecordKey(nameHash: record.withQueryNameBytes { NameHash.of($0) },
-                                                            position: Int32(truncatingIfNeeded: record.pointee.core.pos),
-                                                            flag: record.pointee.core.flag)
-                        guard taken.insert(key).inserted else { return true }
-                    }
+                    if selection.regions.count > 1, !taken.insert(RecordIdentity(record)).inserted { return true }
                     visit(record)
                     matched += 1
                 }
@@ -257,8 +253,8 @@ public enum Exporter {
                                  shouldStop: shouldStop, progress: progress) { record in
             if let copy = bam_dup1(record) { records.append(copy) }
         }
-        let (written, indexPath) = try BamWriter.write(&records, header: reader.headerPointer,
-                                                       to: outputPath, sources: [sourcePath, indexPath])
+        let (written, index) = try BamWriter.write(&records, header: reader.headerPointer,
+                                                   to: outputPath, sources: [sourcePath, indexPath] + others)
 
         var names = Set<UInt64>()
         for record in records { names.insert(record.withQueryNameBytes { NameHash.of($0) }) }
@@ -266,7 +262,7 @@ public enum Exporter {
         return Summary(recordsWritten: written,
                        namesMatched: selection.names.isEmpty ? names.count : matched,
                        outputPath: outputPath,
-                       indexPath: indexPath)
+                       indexPath: index)
     }
 
     // MARK: - Table

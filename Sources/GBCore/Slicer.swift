@@ -19,6 +19,7 @@ public enum Slicer {
         /// Reads whose primary was in the regions.
         public let reads: Int
         public let outputPath: String
+        /// The index written beside it, nil when it could not be.
         public let indexPath: String?
         public let followedByNameIndex: Bool
     }
@@ -113,7 +114,7 @@ public enum Slicer {
         if shouldStop?() ?? false { throw Stopped() }
         progress?(0.95, "writing \(kept.records.count) records")
         let (written, index) = try BamWriter.write(&kept.records, header: reader.headerPointer,
-                                                   to: outputPath, sources: [sourcePath, indexPath])
+                                                   to: outputPath, sources: [sourcePath, indexPath] + others)
         return Summary(recordsWritten: written, reads: reads.count, outputPath: outputPath,
                        indexPath: index, followedByNameIndex: nameIndex != nil)
     }
@@ -343,13 +344,12 @@ public enum Slicer {
     /// The records a slice holds, each once, however many ways it was reached.
     struct KeptRecords {
         var records: [UnsafeMutablePointer<bam1_t>] = []
-        private var seen = Set<String>()
+        private var seen = Set<RecordIdentity>()
 
         /// Takes over copies made for the slice, destroying any it holds already.
         mutating func adopt(_ copies: [UnsafeMutablePointer<bam1_t>]) {
             for record in copies {
-                let key = "\(Slicer.name(of: record))|\(record.flag)|\(record.tid)|\(record.position)"
-                if seen.insert(key).inserted { records.append(record) } else { bam_destroy1(record) }
+                if seen.insert(RecordIdentity(record)).inserted { records.append(record) } else { bam_destroy1(record) }
             }
         }
 

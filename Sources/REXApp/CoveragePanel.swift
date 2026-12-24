@@ -421,23 +421,24 @@ private struct ChromosomeChart: View {
     }
 
     private func axisLabels(_ axis: CountAxis) -> some View {
-        GeometryReader { geometry in
+        let width = 40 * Theme.uiScale, height = 12 * Theme.uiScale
+        return GeometryReader { geometry in
             ZStack(alignment: .topLeading) {
                 ForEach(axis.ticks, id: \.self) { tick in
                     let last = tick == axis.ticks.last
                     Text(axis.label(tick))
                         .panelNote(size: 9, design: .monospaced)
                         .fixedSize()
-                        .frame(width: 40 * Theme.uiScale, alignment: last ? .trailing : .leading)
-                        .offset(x: axis.fraction(ofTick: tick) * geometry.size.width - (last ? 40 : 0))
+                        .frame(width: width, alignment: last ? .trailing : .leading)
+                        .offset(x: axis.fraction(ofTick: tick) * geometry.size.width - (last ? width : 0))
                 }
             }
         }
-        .frame(height: 12 * Theme.uiScale)
+        .frame(height: height)
         .overlay(alignment: .bottomTrailing) {
-            Text(axis.title).panelNote(size: 9).offset(y: 12)
+            Text(axis.title).panelNote(size: 9).offset(y: height)
         }
-        .padding(.bottom, 12)
+        .padding(.bottom, height)
     }
 
     /// What the hovered bar means, in words, or the whole file's totals.

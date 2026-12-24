@@ -1,6 +1,6 @@
 import type { AppState, Settings, TrackView, PaneView, RenderWindow, Source, SourceSpec, InspectedRead, ReadDescriptor, ReadDetail, ReadPoint, Locus, Capabilities, EngineMethod, Reply, Request, TrackSpec, FeatureLayout, RealignOutcome, RealignReference, ServerInfo, TraceEntry } from './types.js';
 import { parseLocus, formatLocus, displayLocus, decodeWindow, syntheticWindow, hitRead, safeSession, alignmentIndexNames, cursorPositionAt, zoomTo, panLocus, clampLocus, fetchInterval, covers, WheelGesture, wheelZoomFactor, ZoomGesture, setViewShift, isAligned, operations, Scale, ZoomScale, READ_SPAN_LIMIT, TRACK_SPAN_LIMIT, MINIMUM_SPAN, INSERTION_SPAN_LIMIT, isProjectID, recordAt, recordKey, sameRecord, indexOfRecord, type InsertionColumn, type RecordName } from './data.js';
-import { drawRuler, drawCentre, drawReference, drawCoverage, drawReads, insertionMarks, insertionMarkAt, markStrip, COVERAGE_HEIGHT, FAR_MISMATCH_READS, defaultColours, theme, themeMode, themes, setRulerBase, patterns, textureTile, forgetTexture, surface, fonts, TOP_INSET, SHADE_CHOICES, shadedAt, type InkTexture } from './render.js';
+import { drawRuler, drawCentre, drawReference, drawCoverage, drawReads, insertionMarks, insertionMarkAt, markStrip, COVERAGE_HEIGHT, FAR_MISMATCH_READS, defaultColours, theme, themeMode, themes, setRulerBase, patterns, textureTile, forgetTexture, surface, wordsOn, fonts, TOP_INSET, SHADE_CHOICES, shadedAt, type InkTexture, type Word } from './render.js';
 import { drawVariants, drawTableFeatures, svColumns, svMatches, svDetails, variantCard, variantSummary, isPass, eventKey, eventKept, byQuality, qualitySaid, breakendPlace, type DrawnVariant, type TableFeature, type StructuralVariant, type VariantHit, type FeatureHit } from './variants.js';
 import { fusionColumns, fusionMatches, fusionTitle, fusionEnd, fabricated, typedPlace, isPassing, FABRICATED, type Fusion } from './fusions.js';
 import { tableState, tableHTML, attachTables, filtered, sorted, sortBy, orderSaid, commonest, type Column, type TableState } from './tables.js';
@@ -3250,8 +3250,8 @@ function download(name: string, data: string, type = 'text/plain') {
 }
 /**
  * The view as a picture, saved and copied, as the desktop's Take Screenshot: every half and every track as drawn, the
- * names that could name a sample covered, files' and reads' alike. What it covers is a best effort, worth a look before
- * the picture goes anywhere.
+ * names that could name a sample covered, files' and reads' alike, and those among the words drawn on a track. What it
+ * covers is a best effort, worth a look before the picture goes anywhere.
  */
 async function screenshot() {
   const panes = [...paneViews.values()]; if (!panes.length) throw new Error('Open a BAM first');
@@ -3261,6 +3261,8 @@ async function screenshot() {
   ctx.fillStyle = palette.panel; ctx.fillRect(0, 0, area.width, area.height);
   const at = (element: Element) => { const box = element.getBoundingClientRect(); return { x: box.left - area.left, y: box.top - area.top, w: box.width, h: box.height }; };
   let covered = 0;
+  const written: (Word & { within: { y: number; h: number } })[] = [];
+  const cover = (x: number, y: number, w: number, h: number) => { ctx.fillStyle = '#000'; ctx.fillRect(x - 2, y - 1, w + 4, h + 2); covered++; };
   for (const pane of panes) {
     // Each track's body as drawn, then its name, a sample's covered.
     for (const body of pane.element.querySelectorAll<HTMLElement>('.track-body')) {
@@ -3270,6 +3272,7 @@ async function screenshot() {
         if (clip.bottom <= clip.y || !picture.width) continue;
         const scale = picture.width / part.w;
         ctx.drawImage(picture, 0, (clip.y - part.y) * scale, picture.width, (clip.bottom - clip.y) * scale, part.x, clip.y, part.w, clip.bottom - clip.y);
+        for (const word of wordsOn(picture)) written.push({ ...word, x: part.x + word.x, y: part.y + word.y, within: box });
       }
       for (const line of body.querySelectorAll('.marker-line')) { const mark = at(line); ctx.fillStyle = palette.marker; ctx.fillRect(mark.x + mark.w / 2 - 0.75, box.y, 1.5, box.h); }
     }
@@ -3279,12 +3282,21 @@ async function screenshot() {
         const text = label.textContent ?? '', place = at(label); if (!text.trim()) continue;
         ctx.font = getComputedStyle(label).font; ctx.textBaseline = 'top';
         const width = Math.min(place.w, ctx.measureText(text).width);
-        if (label.matches('[data-sensitive]')) { ctx.fillStyle = '#000'; ctx.fillRect(place.x - 2, place.y - 1, width + 4, place.h + 2); covered++; }
+        if (label.matches('[data-sensitive]')) cover(place.x, place.y, width, place.h);
         else { ctx.fillStyle = label.matches('small') ? palette.dim : palette.text; ctx.fillText(text, place.x, place.y + 1, place.w); }
       }
     }
     const header = pane.element.querySelector<HTMLInputElement>('.split-header input');
     if (header) { const box = at(header); ctx.fillStyle = palette.text; ctx.font = `11px ${fonts.mono}`; ctx.textBaseline = 'middle'; ctx.fillText(header.value, box.x + 6, box.y + box.h / 2); }
+  }
+  // The engine tells which of the words drawn could name a sample, as desktop REX does. With no answer, all are covered.
+  if (written.length) {
+    const paths = [...state.tracks.map(track => track.path), ...(state.fusionsFile ? [state.fusionsFile] : [])];
+    const found = await rpc<boolean[]>('cover', { texts: written.map(word => word.text), bams: bamSources().map(sourceInput), paths }).then(reply => reply.result, () => written.map(() => true));
+    written.forEach((word, index) => {
+      const top = Math.max(word.y, word.within.y), bottom = Math.min(word.y + word.height, word.within.y + word.within.h);
+      if (found[index] && bottom > top) cover(word.x, top, word.width, bottom - top);
+    });
   }
   const blob = await new Promise<Blob | null>(resolve => canvas.toBlob(resolve, 'image/png')); if (!blob) throw new Error('Could not take a screenshot');
   const name = `REX ${new Date().toISOString().slice(0, 19).replace('T', ' at ').replace(/:/g, '.')}.png`;

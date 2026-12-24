@@ -926,6 +926,13 @@ final class WebEngine {
             return .json(["deleted": true])
         case "slice", "export":
             return .json(try export(input))
+        case "cover":
+            // Which of the words drawn on a screenshot could name a sample, as the Mac app finds them in its own: a file
+            // open, a read group, and whatever looks like a sample ID, an address or a path.
+            let bams = input["bams"] as? [[String: Any]] ?? []
+            let names = try ((input["paths"] as? [String] ?? []) + bams.compactMap { $0["path"] as? String }).flatMap(Redaction.names(ofSource:))
+                + bams.flatMap { bam in try withReader(bam) { Redaction.readGroupValues(inHeader: $0.headerText) } }
+            return .json((input["texts"] as? [String] ?? []).map { !Redaction.ranges(in: $0, names: names).isEmpty })
         case "tag-rules":
             // What is wrong with each colour rule's expressions, for the editor to say, the colour a written colour
             // stands for, for its swatch, and what expressions can name.

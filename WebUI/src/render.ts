@@ -154,7 +154,18 @@ export function surface(canvas: HTMLCanvasElement, width: number, height: number
   }
   canvas.style.width = width + 'px'; canvas.style.height = height + 'px';
   const context = canvas.getContext('2d')!; context.setTransform(ratio, 0, 0, ratio, 0, 0);
-  context.clearRect(0, 0, width, height); return context;
+  context.clearRect(0, 0, width, height); words.delete(canvas); return context;
+}
+/** Words on a canvas that can name something of the person's own, a table's label or a path, and where they are. */
+export interface Word { text: string; x: number; y: number; width: number; height: number }
+const words = new WeakMap<HTMLCanvasElement, Word[]>();
+export const wordsOn = (canvas: HTMLCanvasElement): Word[] => words.get(canvas) ?? [];
+/** Draws such words and keeps their place, for a screenshot to cover those that could name a sample. */
+export function write(ctx: CanvasRenderingContext2D, text: string, x: number, y: number) {
+  ctx.fillText(text, x, y);
+  const box = ctx.measureText(text), word = { text, x: x - box.actualBoundingBoxLeft, y: y - box.actualBoundingBoxAscent,
+    width: box.actualBoundingBoxLeft + box.actualBoundingBoxRight, height: box.actualBoundingBoxAscent + box.actualBoundingBoxDescent };
+  const held = words.get(ctx.canvas); held ? held.push(word) : words.set(ctx.canvas, [word]);
 }
 
 /** About eight ticks across, fewer where labels would run into each other, on 1, 2 or 5 times a power of ten. */
@@ -349,7 +360,7 @@ export function drawReference(canvas: HTMLCanvasElement, region: Locus, referenc
     // Why there is no reference comes first at any zoom, as desktop REX's reference note says it.
     const text = scale >= 2 || missing ? note : 'Zoom in to read bases', textWidth = ctx.measureText(text).width;
     ctx.fillStyle = palette.background; ctx.fillRect(width / 2 - textWidth / 2 - 6, 3, textWidth + 12, height - 6);
-    ctx.fillStyle = palette.dim; ctx.fillText(text, width / 2, height / 2 + 0.5); ctx.textAlign = 'left'; return;
+    ctx.fillStyle = palette.dim; write(ctx, text, width / 2, height / 2 + 0.5); ctx.textAlign = 'left'; return;
   }
   // Part way into its first base after a pinch, the view shows part of the base past its end too.
   const ratio = window.devicePixelRatio || 1, first = Math.max(region.start, bases.start), last = Math.min(region.end + (sc.shift > 0 ? 1 : 0), bases.start + bases.bases.length);

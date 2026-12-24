@@ -1,6 +1,6 @@
 import type { Locus } from './types.js';
 import { Scale, type InsertionColumn } from './data.js';
-import { surface, fonts, type Theme } from './render.js';
+import { surface, write, fonts, type Theme } from './render.js';
 import { escape, grouped, field, shown, shownNumber, placeShown, placeSought, isBetween } from './ui.js';
 import type { Column } from './tables.js';
 
@@ -194,7 +194,7 @@ export function drawTableFeatures(canvas: HTMLCanvasElement, features: TableFeat
       ctx.fillRect(x0 - 0.75, y, 1.5, laneHeight - 2); ctx.beginPath(); ctx.arc(x0, y + 2.5, 2.5, 0, Math.PI * 2); ctx.fill();
       box = [x0 - 3, y, x0 + 3, y + laneHeight - 2];
     } else { ctx.beginPath(); ctx.roundRect(x0, y + 2, x1 - x0, laneHeight - 6, 2); ctx.fill(); box = [x0, y + 2, x1, y + laneHeight - 4]; }
-    if (!compact && feature.label) { ctx.fillStyle = palette.text; ctx.fillText(feature.label, feature.point ? x0 + 4 : x1 + 3, y - 0.5); }
+    if (!compact && feature.label) { ctx.fillStyle = palette.text; write(ctx, feature.label, feature.point ? x0 + 4 : x1 + 3, y - 0.5); }
     hits.push({ feature, x0: box[0] - 3, x1: box[2] + 3, y0: box[1] - 1, y1: box[3] + 1 });
   });
   return hits;

@@ -192,3 +192,14 @@ test('the Read pane’s Realign card runs bwa at its Min score with a seed that 
   // minimap2 places a read alone, its scoring its own.
   if (has('minimap2')) assert.doesNotMatch((await engine.request({ ...read, tool: 'minimap2', reference, minimumScore: 20, withMate: true })).result.command, /-k 15| -p /);
 });
+
+test('the words a screenshot covers are a file’s name, a read group’s, and what looks like a sample ID, an address or a path', { skip: skip || !has('samtools') }, async t => {
+  const directory = await scratch(t), engine = engineFor(); t.after(() => engine.close());
+  const bam = pathModule.join(directory, 'reads_of_one.bam');
+  await writeFile(bam + '.sam', `@SQ\tSN:chr1\tLN:30000\n@RG\tID:lane_of_one\tSM:someone\nr1\t0\tchr1\t101\t60\t4M\t*\t0\t0\tACGT\tIIII\tRG:Z:lane_of_one\n`);
+  samtools('view', '-b', '-o', bam, bam + '.sam'); samtools('index', bam);
+  const covered = ['lane_of_one', 'someone, exon 3', 'reads_of_one', 'made_up_calls', 'S1234567T', 'could not read gs://bucket/genome.fa', '/tmp/made_up/genome.fa'];
+  const texts = ['exon 3', 'TP53', ...covered, 'DEL 1,200 bp', 'Loading features…'];
+  const { result } = await engine.request({ method: 'cover', texts, bams: [{ path: bam }], paths: ['/data/made_up_calls.tsv'] });
+  assert.deepEqual(texts.filter((_, i) => result[i]), covered);
+});

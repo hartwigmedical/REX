@@ -9,7 +9,7 @@ export interface Locus { contig: string; start: number; end: number }
 export interface Contig { name: string; length: number }
 export type EngineMethod = 'capabilities' | 'open' | 'close' | 'window' | 'read' | 'mate' | 'trace' | 'nameindex' | 'coverage' | 'reference' | 'track' | 'genes' | 'align' | 'build-index' | 'tars' | 'slice' | 'export' | 'locus' | 'unmapped-mates' | 'coverage-view' | 'structural-variants' | 'fusions' | 'counts' | 'read-names' | 'gene' | 'gene-suggestions' | 'gene-card'
   | 'fusion-support' | 'close-track' | 'table' | 'feature-row' | 'export-preview' | 'export-tags' | 'realign' | 'realign-references' | 'exon-depths' | 'name-indexes'
-  | 'delete-name-indexes' | 'configure' | 'reveal' | 'names' | 'realign-read' | 'tag-rules' | 'load-genome' | 'multimap' | 'homology' | 'aggregate' | 'credentials' | 'in-view' | 'pick-index' | 'aligner-indexes' | 'delete-aligner-index' | 'view-picks' | 'unaligned';
+  | 'delete-name-indexes' | 'configure' | 'reveal' | 'names' | 'realign-read' | 'tag-rules' | 'load-genome' | 'multimap' | 'homology' | 'aggregate' | 'credentials' | 'in-view' | 'pick-index' | 'aligner-indexes' | 'delete-aligner-index' | 'view-picks' | 'unaligned' | 'cover';
 /** A BAM to open; `label` names its track in place of the file name, as a link's OLD and NEW do. */
 export interface SourceSpec { path: string; index?: string; label?: string }
 /** What the server says of itself: its release, and whether it checks for updates and lets Load Genome choose a FASTA. */

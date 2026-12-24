@@ -294,10 +294,10 @@ struct REXApp: App {
                     Divider()
                     Button("Zoom In") { model.zoomInPlace(by: 0.5) }
                         .keyCommand("zoomIn")
-                        .disabled(model.sources.isEmpty)
+                        .disabled(!model.showsTracks)
                     Button("Zoom Out") { model.zoomInPlace(by: 2.0) }
                         .keyCommand("zoomOut")
-                        .disabled(model.sources.isEmpty)
+                        .disabled(!model.showsTracks)
                     // Rows are put in order when a window is built: this does
                     // it again at the line or centre where it is now.
                     Button("Sort Again") { model.resort() }
@@ -307,7 +307,7 @@ struct REXApp: App {
                     Button(model.isComparing ? "Close Split" : "Split") {
                         if model.isComparing { model.closeCompare() } else { model.openCompare(model.locus) }
                     }
-                    .disabled(model.sources.isEmpty)
+                    .disabled(!model.showsTracks)
                     Divider()
                     Button("Next Theme") { model.nextTheme() }
                         .keyCommand("nextTheme")

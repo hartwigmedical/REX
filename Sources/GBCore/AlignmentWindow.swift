@@ -1556,13 +1556,9 @@ public struct AlignmentWindow: Sendable {
     /// What an expression sees when it looks at one read, worked out only as
     /// far as `names` asks, as Filter's Where sees a record.
     private func expressionContext(_ i: Int, names: Set<String>, needs: Expression.TextNeeds) -> Expression.Context {
-        var tags: [String: String] = [:]
-        for (tag, values) in tagText where values.indices.contains(i) {
-            if let text = values[i], !text.isEmpty { tags[tag] = text }
-        }
-        for (tag, values) in tagNumber where values.indices.contains(i) {
-            if !values[i].isNaN { tags[tag] = "\(values[i])" }
-        }
+        var tags: [String: Expression.Value] = [:]
+        for (tag, values) in tagText where values.indices.contains(i) { tags[tag] = values[i].map(Expression.Value.text) }
+        for (tag, values) in tagNumber where values.indices.contains(i) && !values[i].isNaN { tags[tag] = .number(values[i]) }
         var read = ReadFacts()
         read.flag = flag[i]
         read.tid = tidOfWindow
@@ -1579,6 +1575,7 @@ public struct AlignmentWindow: Sendable {
             read.mateContig = mateTid[i] == tidOfWindow ? locus.contig : expressionHeader.name(of: mateTid[i])
         }
         // A window keeps a read's name only as a hash: qname is unknown here.
+        if needs.cigar { read.cigarText = Cigar.string(operations(i)) }
         if needs.bases, loadsSequence { read.bases = bases(i) }
         if needs.qualities, loadsSequence { read.qualities = qualities(i) }
         if needs.library {

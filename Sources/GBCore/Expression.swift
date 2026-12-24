@@ -12,8 +12,9 @@ import Foundation
 ///
 /// It takes samtools' precedence and its unknown values: a tag the read lacks
 /// fails every comparison, == and != alike, leaves a sum unknown, and is false
-/// to !, && and ||. REX's own words from before, insert, clip, has(SA) and the
-/// like, still read, so a saved rule keeps working; the help shows samtools'.
+/// to !, && and ||. Text is text, whatever it looks like: BC:Z:007 is not 7.
+/// REX's own words from before, insert, clip, has(SA) and the like, still read,
+/// so a saved rule keeps working; the help shows samtools'.
 ///
 /// It is deliberately small. No variables, no control flow, no user defined
 /// functions: it reads one read and returns one answer.
@@ -34,8 +35,7 @@ public enum Expression {
             switch self {
             case .number(let value): value
             case .truth(let value): value ? 1 : 0
-            case .text(let value): Double(value)
-            case .colour, .missing: nil
+            case .text, .colour, .missing: nil
             }
         }
 
@@ -43,8 +43,8 @@ public enum Expression {
             switch self {
             case .truth(let value): value
             case .number(let value): value != 0
-            case .text(let value): !value.isEmpty
-            case .colour: true
+            // Text is true to samtools, empty too.
+            case .text, .colour: true
             case .missing: false
             }
         }
@@ -70,9 +70,9 @@ public enum Expression {
     /// What a read looks like to an expression.
     public struct Context: Sendable {
         public var fields: [String: Value]
-        public var tags: [String: String]
+        public var tags: [String: Value]
 
-        public init(fields: [String: Value] = [:], tags: [String: String] = [:]) {
+        public init(fields: [String: Value] = [:], tags: [String: Value] = [:]) {
             self.fields = fields
             self.tags = tags
         }
@@ -82,11 +82,7 @@ public enum Expression {
             return tag(name)
         }
 
-        /// A tag's value: a number where it reads as one, else its text.
-        func tag(_ name: String) -> Value {
-            guard let raw = tags[name] else { return .missing }
-            return Double(raw).map(Value.number) ?? .text(raw)
-        }
+        func tag(_ name: String) -> Value { tags[name] ?? .missing }
     }
 
     // MARK: - Nodes
@@ -106,9 +102,13 @@ public enum Expression {
     /// A POSIX extended regular expression, unanchored, compiled with the
     /// same regcomp samtools matches with.
     final class Pattern: @unchecked Sendable {
+        let source: String
         private let compiled: UnsafeMutablePointer<regex_t>
 
-        private init(_ compiled: UnsafeMutablePointer<regex_t>) { self.compiled = compiled }
+        private init(_ source: String, _ compiled: UnsafeMutablePointer<regex_t>) {
+            self.source = source
+            self.compiled = compiled
+        }
 
         deinit {
             regfree(compiled)
@@ -125,7 +125,7 @@ public enum Expression {
                 let reason = String(decoding: message.prefix { $0 != 0 }.map { UInt8(bitPattern: $0) }, as: UTF8.self)
                 throw Failure("\"\(source)\" is not a regular expression: \(reason)")
             }
-            return Pattern(compiled)
+            return Pattern(source, compiled)
         }
 
         /// regexec only reads a compiled pattern, so threads share one.
@@ -332,10 +332,12 @@ public enum Expression {
 
     // MARK: - Parsing
 
-    /// samtools' precedence, loosest first: || and &&, then == != =~ !~,
-    /// then < <= > >=, then |, ^ and &, + and -, * / and %, and the unary
-    /// ! ~ - +, tightest. REX's words or, and and not still read, not looser
-    /// than any comparison, as it always was.
+    /// samtools' precedence, loosest first: && and ||, which it takes as they
+    /// come, a || b && c as (a || b) && c, then == != =~ !~, then < <= > >=,
+    /// then |, ^ and &, + and -, * / and %, and the unary ! ~ - +, tightest.
+    /// Of a chain of comparisons it takes the last first. REX's words or, and
+    /// and not still read, or looser than and, and not looser than any
+    /// comparison, as they always were.
     struct Parser {
         let tokens: [Token]
         var position = 0
@@ -371,14 +373,21 @@ public enum Expression {
 
         mutating func parseOr() throws -> Node {
             var left = try parseAnd()
-            while match(name: "or") || match(symbol: "||") { left = .binary("or", left, try parseAnd()) }
+            while match(name: "or") { left = .binary("or", left, try parseAnd()) }
             return left
         }
 
         mutating func parseAnd() throws -> Node {
             var left = try parseNot()
-            while match(name: "and") || match(symbol: "&&") { left = .binary("and", left, try parseNot()) }
-            return left
+            while true {
+                if match(name: "and") || match(symbol: "&&") {
+                    left = .binary("and", left, try parseNot())
+                } else if match(symbol: "||") {
+                    left = .binary("or", left, try parseNot())
+                } else {
+                    return left
+                }
+            }
         }
 
         mutating func parseNot() throws -> Node {
@@ -387,33 +396,23 @@ public enum Expression {
         }
 
         mutating func parseEquality() throws -> Node {
-            var left = try parseRelation()
-            while let symbol = matchAny(["==", "!=", "=~", "!~", "="]) {
-                if symbol == "=~" || symbol == "!~" {
-                    left = try matching(left, negated: symbol == "!~")
-                } else {
-                    // A single = is taken as equality; nothing here assigns.
-                    left = .binary(symbol == "=" ? "==" : symbol, left, try parseRelation())
-                }
+            let left = try parseRelation()
+            guard let symbol = matchAny(["==", "!=", "=~", "!~", "="]) else { return left }
+            let right = try parseEquality()
+            // A pattern written out is compiled once, and one that is no
+            // regular expression said at once; one worked out from the read,
+            // each time it is asked.
+            if symbol == "=~" || symbol == "!~", case .literal(.text(let source)) = right {
+                return .match(left, try Pattern.compile(source), negated: symbol == "!~")
             }
-            return left
-        }
-
-        /// A pattern written out is compiled once, and one that is no
-        /// regular expression said at once; one worked out from the read,
-        /// each time it is asked.
-        mutating func matching(_ left: Node, negated: Bool) throws -> Node {
-            let right = try parseRelation()
-            if case .literal(.text(let source)) = right {
-                return .match(left, try Pattern.compile(source), negated: negated)
-            }
-            return .binary(negated ? "!~" : "=~", left, right)
+            // A single = is taken as equality; nothing here assigns.
+            return .binary(symbol == "=" ? "==" : symbol, left, right)
         }
 
         mutating func parseRelation() throws -> Node {
-            var left = try parseBitOr()
-            while let symbol = matchAny(["<=", ">=", "<", ">"]) { left = .binary(symbol, left, try parseBitOr()) }
-            return left
+            let left = try parseBitOr()
+            guard let symbol = matchAny(["<=", ">=", "<", ">"]) else { return left }
+            return .binary(symbol, left, try parseRelation())
         }
 
         mutating func parseBitOr() throws -> Node {
@@ -546,7 +545,7 @@ public enum Expression {
                 let found = try Pattern.compile(right.asText).matches(left.asText)
                 return .truth(op == "=~" ? found : !found)
             case "<", ">", "<=", ">=":
-                guard let order = order(left, right) else { return .missing }
+                guard let order = order(left, right) else { return .truth(false) }
                 switch op {
                 case "<": return .truth(order < 0)
                 case ">": return .truth(order > 0)
@@ -559,10 +558,11 @@ public enum Expression {
 
             guard let a = left.asNumber, let b = right.asNumber else { return .missing }
             switch op {
-            case "+": return .number(a + b)
-            case "-": return .number(a - b)
-            case "*": return .number(a * b)
-            case "/": return b == 0 ? .missing : .number(a / b)
+            case "+": return result(a + b)
+            case "-": return result(a - b)
+            case "*": return result(a * b)
+            // By 0 it is without end, not unknown, as samtools has it.
+            case "/": return result(a / b)
             // Bits and remainders are of whole numbers, as samtools takes them.
             case "%", "&", "|", "^":
                 guard let x = integer(a), let y = integer(b) else { return .missing }
@@ -606,12 +606,15 @@ public enum Expression {
             && (characters[1].isUppercase || characters[1].isNumber) && characters[1].isASCII
     }
 
+    /// Text is never a number's equal, whatever it looks like.
     private static func equal(_ left: Value, _ right: Value) -> Bool {
-        if let a = left.asNumber, let b = right.asNumber { return a == b }
-        return left.asText.utf8.elementsEqual(right.asText.utf8)
+        if case .text(let a) = left, case .text(let b) = right { return a.utf8.elementsEqual(b.utf8) }
+        guard let a = left.asNumber, let b = right.asNumber else { return false }
+        return a == b
     }
 
-    /// Numbers by value, and text byte by byte as samtools orders it.
+    /// Numbers by value, and text byte by byte as samtools orders it; nil for
+    /// one of each, which is neither.
     private static func order(_ left: Value, _ right: Value) -> Int? {
         if let a = left.asNumber, let b = right.asNumber { return a < b ? -1 : (a > b ? 1 : 0) }
         guard case .text(let a) = left, case .text(let b) = right else { return nil }
@@ -634,7 +637,7 @@ public enum Expression {
     }
 
     /// A number worked out, unknown where it has none, as the square root of
-    /// a negative.
+    /// a negative or 0 / 0.
     private static func result(_ value: Double) -> Value { value.isNaN ? .missing : .number(value) }
 
     /// Text's lowest or highest byte, as samtools' min(qual), or a number
@@ -708,9 +711,13 @@ public enum Expression {
             guard let first = arguments.first else { return .missing }
             return context.lookup(first.asText)
 
+        // A tag the read lacks is text of no length to samtools' functions.
         case "length":
-            guard case .text(let text) = arguments[0] else { return .missing }
-            return .number(Double(text.unicodeScalars.count))
+            switch arguments[0] {
+            case .text(let text): return .number(Double(text.unicodeScalars.count))
+            case .missing: return .number(0)
+            default: return .missing
+            }
 
         case "min", "max":
             // One value as samtools takes it; two or more, the lowest or
@@ -724,19 +731,17 @@ public enum Expression {
             switch arguments[0] {
             case .text(let text):
                 let bytes = text.unicodeScalars.map { Double($0.value) }
-                return bytes.isEmpty ? .missing : .number(bytes.reduce(0, +) / Double(bytes.count))
-            case .missing: return .missing
+                return .number(bytes.reduce(0, +) / Double(max(1, bytes.count)))
+            case .missing: return .number(0)
             default: return arguments[0].asNumber.map(Value.number) ?? .missing
             }
 
-        case "sqrt", "log", "exp", "abs":
-            guard let value = arguments[0].asNumber else { return .missing }
-            switch name {
-            case "sqrt": return result(value.squareRoot())
-            case "log": return result(Foundation.log(value))
-            case "exp": return result(Foundation.exp(value))
-            default: return .number(abs(value))
-            }
+        case "sqrt": return result((arguments[0].asNumber ?? 0).squareRoot())
+        case "log": return result(Foundation.log(arguments[0].asNumber ?? 0))
+        case "exp": return result(Foundation.exp(arguments[0].asNumber ?? 0))
+
+        case "abs":
+            return arguments[0].asNumber.map { .number(abs($0)) } ?? .missing
 
         case "pow":
             guard let base = arguments[0].asNumber, let power = arguments[1].asNumber else { return .missing }
@@ -760,7 +765,7 @@ public enum Expression {
         "mapq", "flag", "flag.paired", "flag.proper_pair", "flag.unmap", "flag.munmap", "flag.reverse",
         "flag.mreverse", "flag.read1", "flag.read2", "flag.secondary", "flag.qcfail", "flag.dup",
         "flag.supplementary", "qname", "library", "rname", "rnext", "mrname", "pos", "endpos", "pnext", "mpos",
-        "tlen", "refid", "mrefid", "qlen", "rlen", "sclen", "hclen", "ncigar", "seq", "qual",
+        "tlen", "refid", "mrefid", "qlen", "rlen", "sclen", "hclen", "cigar", "ncigar", "seq", "qual",
     ]
     static let rexFields = ["mismatches", "indels", "leftclip", "rightclip", "introns", "intron", "elsewhere"]
     static let earlierFields = ["length", "span", "insert", "clip", "reverse", "duplicate", "secondary",
@@ -799,6 +804,7 @@ public enum Expression {
             Term(words: "qlen", gives: "read bases aligned or clipped: M, I, S, = and X"),
             Term(words: "rlen", gives: "reference bases covered: M, D, N, = and X"),
             Term(words: "sclen  hclen", gives: "soft- and hard-clipped bases"),
+            Term(words: "cigar", gives: "the CIGAR as text: cigar =~ \"[0-9]{3,}N\" is an intron of 100 bases or more"),
             Term(words: "ncigar", gives: "CIGAR operations"),
         ]),
         ("Bases", [

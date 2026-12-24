@@ -32,11 +32,9 @@ public struct RecordChecks: Sendable {
         minimumLength = max(0, filter.minimumReadLength)
         maximumLength = max(0, filter.maximumReadLength)
         maximumInsert = max(0, filter.maximumInsertSize)
-        let source = filter.onlyExpression.trimmingCharacters(in: .whitespacesAndNewlines)
-        only = source.isEmpty ? nil
-            : (try? Expression.compile(source)).flatMap { Expression.unknownNames(in: $0).isEmpty ? $0 : nil }
+        only = Self.expression(of: filter)
         needs = Expression.TextNeeds(only?.names ?? [])
-        tags = only == nil ? [] : ReadRules.tagsMentioned(in: source)
+        tags = only.map { ReadRules.tagsMentioned(in: $0.source) } ?? []
         self.contig = contig
         self.header = header
         motif = Self.masks(filter.motif) ?? []
@@ -46,6 +44,15 @@ public struct RecordChecks: Sendable {
         hiddenKinds = filter.hiddenKinds
         if minimumLength == 0, maximumLength == 0, maximumInsert == 0, only == nil, motif.isEmpty,
            onlyKinds.isEmpty, hiddenKinds.isEmpty { return nil }
+    }
+
+    /// Filter's expression, nil for none and for one that asks nothing: that
+    /// cannot be read, or names a word REX does not know.
+    static func expression(of filter: ReadRules.Filter) -> Expression.Program? {
+        let source = filter.onlyExpression.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !source.isEmpty, let program = try? Expression.compile(source),
+              Expression.unknownNames(in: program).isEmpty else { return nil }
+        return program
     }
 
     /// Whether a record is of a kind Filter lists, as the panel counts it.
@@ -166,14 +173,13 @@ public struct RecordChecks: Sendable {
         if needs.contig { read.contig = header.name(of: core.tid) ?? contig }
         if needs.mateContig { read.mateContig = header.name(of: core.mtid) }
         if needs.name { read.name = record.queryName }
+        if needs.cigar { read.cigarText = Cigar.string(Cigar.operations(of: record)) }
         if needs.bases { read.bases = Self.bases(record) }
         if needs.qualities { read.qualities = Self.qualities(record) }
-        if needs.library { read.library = Self.tagText(record, "RG").flatMap { header.libraries[$0] } ?? "" }
-        if needs.editDistance { read.editDistance = Self.tagText(record, "NM").flatMap(Double.init) }
-        var values: [String: String] = [:]
-        for tag in tags {
-            if let text = Self.tagText(record, tag) { values[tag] = text }
-        }
+        if needs.library { read.library = Self.value(of: "RG", record).flatMap { header.libraries[$0.asText] } ?? "" }
+        if needs.editDistance { read.editDistance = Self.value(of: "NM", record)?.asNumber }
+        var values: [String: Expression.Value] = [:]
+        for tag in tags { values[tag] = Self.value(of: tag, record) }
         return Expression.Context(fields: Expression.fields(only?.names ?? [], of: read), tags: values)
     }
 
@@ -203,21 +209,22 @@ public struct RecordChecks: Sendable {
         core.flag & UInt16(BAM_FPAIRED) != 0 && core.flag & UInt16(BAM_FMUNMAP) == 0 && core.mtid >= 0 && core.mtid != core.tid
     }
 
-    /// A tag's value as a window's expressions see it: a number as a Double
-    /// writes it, a character or text as it is.
-    private static func tagText(_ record: UnsafeMutablePointer<bam1_t>, _ tag: String) -> String? {
-        tag.withCString { name -> String? in
+    /// A tag's value as an expression takes it: a number for a tag that holds
+    /// one, and text for any other, whatever it looks like.
+    private static func value(of tag: String, _ record: UnsafeMutablePointer<bam1_t>) -> Expression.Value? {
+        tag.withCString { name -> Expression.Value? in
             guard let pointer = gb_aux_get(record, name) else { return nil }
             switch UInt8(bitPattern: gb_aux_type(pointer)) {
             case UInt8(ascii: "c"), UInt8(ascii: "C"), UInt8(ascii: "s"),
                  UInt8(ascii: "S"), UInt8(ascii: "i"), UInt8(ascii: "I"):
-                return "\(Double(bam_aux2i(pointer)))"
+                return .number(Double(bam_aux2i(pointer)))
             case UInt8(ascii: "f"), UInt8(ascii: "d"):
-                return "\(bam_aux2f(pointer))"
+                let value = bam_aux2f(pointer)
+                return value.isNaN ? .text("nan") : .number(value)
             case UInt8(ascii: "A"):
-                return String(UnicodeScalar(UInt8(bitPattern: bam_aux2A(pointer))))
+                return .text(String(UnicodeScalar(UInt8(bitPattern: bam_aux2A(pointer)))))
             default:
-                return bam_aux2Z(pointer).map { String(cString: $0) }
+                return bam_aux2Z(pointer).map { .text(String(cString: $0)) }
             }
         }
     }

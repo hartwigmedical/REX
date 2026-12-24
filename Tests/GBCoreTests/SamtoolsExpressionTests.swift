@@ -20,9 +20,9 @@ private func qualities(_ count: Int, low: Int = 0) -> String {
 /// failure clipped both ends, a lone reverse read and one placed nowhere,
 /// in two read groups of their own libraries.
 private let records = [
-    "pairA\t99\tchr1\t101\t60\t50M\t=\t251\t200\t\(bases(50, after: "CCCA"))\t\(qualities(50))\tNM:i:0\tRG:Z:a\tAS:i:50",
-    "dup\t1123\tchr1\t121\t20\t30M5I15M\t=\t300\t229\t\(bases(50))\t\(qualities(50, low: 10))\tNM:i:6\tRG:Z:b",
-    "away\t97\tchr1\t131\t60\t25M2D25M\tchr2\t100\t0\t\(bases(50))\t\(qualities(50))\tNM:i:3\tRG:Z:b\taD:i:3\tUT:Z:DUAL",
+    "pairA\t99\tchr1\t101\t60\t50M\t=\t251\t200\t\(bases(50, after: "CCCA"))\t\(qualities(50))\tNM:i:0\tRG:Z:a\tAS:i:50\tBC:Z:007",
+    "dup\t1123\tchr1\t121\t20\t30M5I15M\t=\t300\t229\t\(bases(50))\t\(qualities(50, low: 10))\tNM:i:6\tRG:Z:b\tAS:i:30\tBC:Z:7",
+    "away\t97\tchr1\t131\t60\t25M2D25M\tchr2\t100\t0\t\(bases(50))\t\(qualities(50))\tNM:i:3\tRG:Z:b\taD:i:3\tUT:Z:DUAL\tZE:Z:",
     "munmap\t73\tchr1\t141\t0\t50M\t=\t141\t0\t\(bases(50))\t\(qualities(50, low: 50))\tXS:i:0",
     "munmap\t133\tchr1\t141\t0\t*\t=\t141\t0\t\(bases(50))\t\(qualities(50))",
     "spliced\t0\tchr1\t161\t255\t20M300N30M\t*\t0\t0\t\(bases(50, after: "CCCA"))\t\(qualities(50))\tNM:i:1\tXF:f:1.5\tZB:B:c,1,2,3",
@@ -61,6 +61,17 @@ private let expressions = [
     "sqrt(mapq) > 7", "log(mapq) > 3", "exp(1) > 2.7", "pow(2, 10) == 1024",
     "\"a\" < \"b\"", "rname < \"chr2\"",
     "(mapq > 30 || flag.dup) && !flag.secondary", "sclen > 0 || exists([SA]) || !flag.proper_pair",
+    // A tag's text is no number, whatever it looks like.
+    "[BC] =~ \"^00\"", "[BC] == \"7\"", "[BC] == 7", "[BC] != 7", "[BC] > 5", "(rname > 5) == 0", "[MD] == 44",
+    "\"7\" == 7", "7 == \"7\"", "7 != \"7\"",
+    // Text is true, empty too, and a tag the read lacks is not.
+    "[ZE]", "exists([ZE])", "[ZE] == \"\"", "library", "!library", "seq", "!rname", "length([SA]) == 0", "avg([SA]) == 0",
+    "avg(qual) < 30", "sqrt([AS]) < 6", "log([AS]) < 0", "exp([AS]) == 1",
+    // && and || are taken as they come, and the rest of a chain first.
+    "flag.dup || mapq > 50 && flag.unmap", "mapq > 50 && flag.paired || flag.dup && flag.unmap",
+    "3 > 2 > 1", "1 == 2 == 0", "mapq != 60 == 0",
+    "[AS] / [NM] > 10", "-mapq / 0 < 0", "0 / 0 == 0", "!(0 / 0)",
+    "cigar == \"50M\"", "cigar =~ \"[0-9]N\"", "cigar == \"*\"", "length(cigar) > 4",
 ]
 
 /// Every expression asked of every record by htslib's own filter, as

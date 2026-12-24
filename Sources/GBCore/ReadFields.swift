@@ -20,6 +20,8 @@ struct ReadFacts {
     var contig: String?
     var mateContig: String?
     var name: String?
+    /// The CIGAR as text, * for none.
+    var cigarText: String?
     var bases: String?
     var qualities: String?
     /// LB of the read's read group, empty where it has none, as samtools
@@ -147,6 +149,7 @@ extension Expression {
         case "rlen": return .number(Double(cigar.referenceBases))
         case "sclen": return .number(Double(cigar.softClipped))
         case "hclen": return .number(Double(cigar.hardClipped))
+        case "cigar": return read.cigarText.map(Value.text)
         case "ncigar": return .number(Double(cigar.operations))
         case "qname": return read.name.map(Value.text)
         case "seq": return read.bases.map(Value.text)
@@ -182,6 +185,7 @@ extension Expression {
         let contig: Bool
         let mateContig: Bool
         let name: Bool
+        let cigar: Bool
         let bases: Bool
         let qualities: Bool
         let library: Bool
@@ -191,6 +195,7 @@ extension Expression {
             contig = names.contains("rname") || names.contains("contig")
             mateContig = names.contains("rnext") || names.contains("mrname")
             name = names.contains("qname")
+            cigar = names.contains("cigar")
             bases = names.contains("seq")
             qualities = names.contains("qual")
             library = names.contains("library")

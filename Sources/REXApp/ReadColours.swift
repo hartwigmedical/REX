@@ -41,7 +41,9 @@ struct ReadColourSettings: Codable, Equatable {
         t = read(.t, fallback.t)
         texture = read(.texture, fallback.texture)
         baseTint = read(.baseTint, fallback.baseTint)
-        cigar = read(.cigar, fallback.cigar)
+        // By an operation's letter alone: two keys of one first letter, as a
+        // file changed by hand can hold, ended REX as it opened.
+        cigar = read(.cigar, fallback.cigar).filter { picked in Self.cigarOperations.contains { $0.key == picked.key } }
     }
 
     func base(_ call: UInt8) -> NSColor {

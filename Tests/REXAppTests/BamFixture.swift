@@ -1,5 +1,7 @@
+import AppKit
 import CHTSlib
 import Foundation
+import SwiftUI
 import Testing
 @testable import GBCore
 @testable import REXApp
@@ -34,6 +36,28 @@ func madeUpBam(_ name: String, _ records: [String], in folder: URL, nameIndex: B
     #expect(sam_index_build(bam, 0) == 0)
     if nameIndex { _ = try NameIndexBuilder(bamPath: bam, outputPath: bam + ".rni").build() }
     return bam
+}
+
+/// A window never ordered in, so nothing of it is on the screen, holding
+/// `view` at its size.
+@MainActor
+func offScreen<Content: View>(_ view: Content, width: CGFloat, height: CGFloat) -> NSWindow {
+    _ = NSApplication.shared
+    let holder = NSWindow(contentRect: NSRect(x: 0, y: 0, width: width, height: height), styleMask: [.borderless],
+                          backing: .buffered, defer: true)
+    holder.isReleasedWhenClosed = false
+    holder.contentView = NSHostingView(rootView: view.frame(width: width, height: height))
+    return holder
+}
+
+/// What the text views in a window say, as it is laid out now.
+@MainActor
+func words(in window: NSWindow) -> [String] {
+    func words(_ view: NSView) -> [String] {
+        (view as? NSTextView).map { [$0.string] } ?? view.subviews.flatMap(words)
+    }
+    window.contentView?.layoutSubtreeIfNeeded()
+    return window.contentView.map(words) ?? []
 }
 
 /// Waits until `done`, for ten seconds at most.

@@ -296,6 +296,9 @@ struct ReadInspector: View {
     var body: some View { WithPerceptionTracking { tracked } }
 
     @ViewBuilder private var tracked: some View {
+        // In a window of its own nothing around it is drawn again when Count
+        // from changes, so it asks itself.
+        let _ = model.settings.coordinateBase
         PanelFrame(title: "Read",
                    trailing: { HStack(spacing: 6) {
                        CopyButton(value: read.name, label: "Copy read name")

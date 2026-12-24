@@ -42,20 +42,10 @@ struct LateResultsTests {
             await model.open(path: bam, at: "chr1:149,900-150,300")?.value
             try await settled(model)
 
-            _ = NSApplication.shared
-            // Never ordered in, so nothing of it is on the screen.
-            let holder = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 420, height: 1_600), styleMask: [.borderless],
-                                  backing: .buffered, defer: true)
-            holder.isReleasedWhenClosed = false
-            let host = NSHostingView(rootView: CoveragePanel(model: model).frame(width: 420, height: 1_600))
-            holder.contentView = host
-            @MainActor func words(_ view: NSView) -> [String] {
-                (view as? NSTextView).map { [$0.string] } ?? view.subviews.flatMap(words)
-            }
+            let holder = offScreen(CoveragePanel(model: model), width: 420, height: 1_600)
             /// How many exons the card lists, or none while it measures.
             @MainActor func exons() -> Int? {
-                host.layoutSubtreeIfNeeded()
-                return words(host).first { $0.contains("Exon 1") }.map { $0.split(separator: "\n").count }
+                words(in: holder).first { $0.contains("Exon 1") }.map { $0.split(separator: "\n").count }
             }
             @MainActor func gene() -> String? { model.genesInView.first?.gene.name }
 

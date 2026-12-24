@@ -48,6 +48,29 @@ struct CountFromTests {
         #expect(event.matches("chr2:699-699", base: .zero) && !event.matches("chr2:700-700", base: .zero))
     }
 
+    /// A read popped out went on counting as it did when it was opened, since
+    /// nothing around it is drawn again when the setting changes.
+    @Test func aReadInItsOwnWindowFollowsTheSetting() async throws {
+        try await withFolder { folder in
+            let path = try madeUpBam("a", ["alpha\t0\tchr1\t1000\t60\t50M\t*\t0\t0\t\(String(repeating: "A", count: 50))\t*"], in: folder)
+            let model = BrowserModel(preferences: Preferences())
+            await model.open(path: path, at: "chr1:900-1,300")?.value
+            try await settled(model)
+            model.inspect(sourceId: model.sources[0].id, index: 0)
+            try await waitUntil { model.selectedRead != nil }
+            let window = offScreen(ReadInspector(read: try #require(model.selectedRead), onClose: {}, onPopOut: nil,
+                                                 realignment: ReadRealignment(), model: model), width: 380, height: 760)
+            @MainActor func says(_ place: String) -> Bool { words(in: window).contains { $0.contains(place) } }
+            try await waitUntil { says("chr1:1,000") }
+            #expect(says("chr1:1,000"))
+
+            defer { Coordinates.base = .one }
+            model.setCoordinateBase(.zero)
+            try await waitUntil { says("chr1:999") }
+            #expect(says("chr1:999") && !says("chr1:1,000"))
+        }
+    }
+
     /// The place of a picked read was the text of it, counting from 1, which
     /// Unmapped Mates read back and a session kept.
     @Test func aPickedReadsPlaceIsShownAsTheSettingCounts() async throws {

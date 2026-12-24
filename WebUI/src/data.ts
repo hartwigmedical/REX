@@ -2,6 +2,8 @@ import type { Locus, Contig, RenderWindow, Columns, WindowHeader, SourceSpec } f
 
 /** Reads are fetched for views up to this span, as desktop REX fetches them. */
 export const READ_SPAN_LIMIT = 150_000;
+/** The widest view the engine reads a track over at once. */
+export const TRACK_SPAN_LIMIT = 2_000_000;
 /** The narrowest view desktop REX zooms to. */
 export const MINIMUM_SPAN = 40;
 /** A base drawn on a read lies in a soft clip, and differs from the reference. */

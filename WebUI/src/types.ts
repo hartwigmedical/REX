@@ -87,8 +87,8 @@ export interface TrackView {
 }
 export interface PaneView {
   pane: string; element: HTMLElement; ruler: HTMLCanvasElement; centre: HTMLCanvasElement; referenceCanvas: HTMLCanvasElement; genesCanvas: HTMLCanvasElement; featureCanvases: HTMLCanvasElement[];
-  /** Each track's variants or features over `featureLocus`, in the order of `state.tracks`. */
-  trackItems?: (DrawnVariant[] | TableFeature[])[]; featureLocus?: Locus; trackHits?: (VariantHit[] | FeatureHit[])[];
+  /** Each track's variants or features over `featureLocus`, in the order of `state.tracks`, and what was asked for last. */
+  trackItems?: (DrawnVariant[] | TableFeature[])[]; featureLocus?: Locus; featuresAsked?: Locus; trackHits?: (VariantHit[] | FeatureHit[])[];
   genes?: GenesInView & { locus: Locus }; genesAsked?: Locus; geneHits?: GeneHit[]; shownGenes?: GeneLine[]; genesProblem?: string;
 }
 export interface MateRow extends ReadDetail { offset: number; reversed?: boolean }

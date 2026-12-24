@@ -1,5 +1,5 @@
 import type { AppState, Settings, TrackView, PaneView, RenderWindow, Source, SourceSpec, InspectedRead, ReadDescriptor, ReadDetail, ReadPoint, Locus, Capabilities, EngineMethod, Reply, Request, TrackSpec, FeatureLayout, RealignOutcome, RealignReference, ServerInfo, TraceEntry } from './types.js';
-import { parseLocus, formatLocus, displayLocus, decodeWindow, syntheticWindow, hitRead, safeSession, alignmentIndexNames, cursorPositionAt, zoomTo, panLocus, clampLocus, fetchInterval, covers, WheelGesture, wheelZoomFactor, ZoomGesture, setViewShift, isAligned, operations, Scale, ZoomScale, READ_SPAN_LIMIT, MINIMUM_SPAN, INSERTION_SPAN_LIMIT, isProjectID, recordAt, recordKey, sameRecord, indexOfRecord, type InsertionColumn, type RecordName } from './data.js';
+import { parseLocus, formatLocus, displayLocus, decodeWindow, syntheticWindow, hitRead, safeSession, alignmentIndexNames, cursorPositionAt, zoomTo, panLocus, clampLocus, fetchInterval, covers, WheelGesture, wheelZoomFactor, ZoomGesture, setViewShift, isAligned, operations, Scale, ZoomScale, READ_SPAN_LIMIT, TRACK_SPAN_LIMIT, MINIMUM_SPAN, INSERTION_SPAN_LIMIT, isProjectID, recordAt, recordKey, sameRecord, indexOfRecord, type InsertionColumn, type RecordName } from './data.js';
 import { drawRuler, drawCentre, drawReference, drawCoverage, drawReads, insertionMarks, insertionMarkAt, markStrip, COVERAGE_HEIGHT, FAR_MISMATCH_READS, defaultColours, theme, themeMode, themes, setRulerBase, patterns, textureTile, forgetTexture, surface, fonts, TOP_INSET, SHADE_CHOICES, shadedAt, type InkTexture } from './render.js';
 import { drawVariants, drawTableFeatures, svColumns, svMatches, svDetails, variantCard, variantSummary, isPass, eventKey, eventKept, byQuality, qualitySaid, breakendPlace, type DrawnVariant, type TableFeature, type StructuralVariant, type VariantHit, type FeatureHit } from './variants.js';
 import { fusionColumns, fusionMatches, fusionTitle, fusionEnd, fabricated, typedPlace, isPassing, FABRICATED, type Fusion } from './fusions.js';
@@ -585,16 +585,19 @@ function drawPane(pane: PaneView, palette = theme(state.settings)) {
     pane.genesProblem ? 'No gene data: set an Ensembl folder in Settings' : !genes && bam && !bam.demo ? 'Loading genes…' : undefined, columns);
   const shown = new Set(lines.map(line => line.gene.id)).size;
   setText(pane.genesCanvas.closest('.track')!.querySelector('.genes-stat'), pane.genesProblem ? 'no data, set Ensembl' : !genes ? (bam && !bam.demo ? 'loading' : '') : shown ? `${grouped(shown)} in view` : 'none here');
-  const tracks = pane.featureLocus?.contig === view.contig ? pane.trackItems ?? [] : [];
+  // Past what the engine reads a track over, none is drawn, as with reads; none is said to be here before it has been read here.
+  const span = view.end - view.start, wide = span > TRACK_SPAN_LIMIT, landed = !wide && covers(pane.featureLocus, view);
+  const tracks = !wide && pane.featureLocus?.contig === view.contig ? pane.trackItems ?? [] : [];
   pane.trackHits = [];
   pane.featureCanvases.forEach((canvas, index) => {
-    const spec = state.tracks[index], items = (tracks[index] ?? []) as { start: number; end: number }[];
+    const spec = state.tracks[index], items = (tracks[index] ?? []) as { start: number; end: number }[], what = spec && isVariantTrack(spec) ? 'variants' : 'features';
+    const none = wide ? `Zoom in to see ${what}: this view is ${grouped(span)} bp, ${what} show below ${grouped(TRACK_SPAN_LIMIT)} bp` : landed ? undefined : `Loading ${what}…`;
     const inView = items.filter(item => item.start < view.end && item.end > view.start);
     pane.trackHits![index] = spec && isVariantTrack(spec)
-      ? drawVariants(canvas, inView as DrawnVariant[], view, width, 46, palette, themeMode(state.settings), state.selectedVariant, columns)
+      ? drawVariants(canvas, inView as DrawnVariant[], view, width, 46, palette, themeMode(state.settings), state.selectedVariant, columns, none)
       : drawTableFeatures(canvas, inView as TableFeature[], view, width, 46, palette, { feature: palette.feature, highlight: palette.highlight },
-        state.selectedFeature?.track === index ? state.selectedFeature.row : null, columns);
-    setText(canvas.closest('.track')!.querySelector('.feature-stat'), `${grouped(inView.length)} in view`);
+        state.selectedFeature?.track === index ? state.selectedFeature.row : null, columns, none);
+    if (landed || !inView.length) setText(canvas.closest('.track')!.querySelector('.feature-stat'), landed ? `${grouped(inView.length)} in view` : '');
   });
 }
 function drawView(view: TrackView, palette = theme(state.settings)) {
@@ -713,13 +716,15 @@ async function fetchWindow(view: TrackView, want: ReturnType<typeof wants>) {
   }
 }
 let featuresFailedAt = -Infinity;
+/** The tracks of every half asked for anew, as a track came, went or moved. */
+const askTracksAgain = () => { for (const pane of paneViews.values()) pane.featuresAsked = pane.featureLocus = undefined; };
 async function ensureFeatures(pane: PaneView) {
   const view = region(pane.pane);
-  if (!state.tracks.length || view.end - view.start > 2_000_000 || covers(pane.featureLocus, view) || pane.featureLocus?.contig === 'pending') return;
+  if (!state.tracks.length || view.end - view.start > TRACK_SPAN_LIMIT || covers(pane.featuresAsked, view)) return;
   if (performance.now() - featuresFailedAt < 3000) return;
   // With its margins no wider than the engine reads a track at once.
-  const margined = fetchInterval(view, contigLength(view)), interval = margined.end - margined.start <= 2_000_000 ? margined : view, asked = { ...interval, contig: 'pending' };
-  pane.featureLocus = asked;
+  const margined = fetchInterval(view, contigLength(view)), interval = { ...(margined.end - margined.start <= TRACK_SPAN_LIMIT ? margined : view) };
+  pane.featuresAsked = interval;
   try {
     const items: (DrawnVariant[] | TableFeature[])[] = [];
     for (const track of state.tracks) {
@@ -727,8 +732,8 @@ async function ensureFeatures(pane: PaneView) {
       for (const item of result) if ('structural' in item) item.file = track.path;
       items.push(result);
     }
-    if (pane.featureLocus === asked) { pane.trackItems = items; pane.featureLocus = interval; scheduleDraw(true); }
-  } catch (error) { if (pane.featureLocus === asked) pane.featureLocus = undefined; featuresFailedAt = performance.now(); setTimeout(() => scheduleDraw(), 3100); }
+    if (pane.featuresAsked === interval) { pane.trackItems = items; pane.featureLocus = interval; scheduleDraw(true); }
+  } catch (error) { if (pane.featuresAsked === interval) pane.featuresAsked = undefined; featuresFailedAt = performance.now(); setTimeout(() => scheduleDraw(), 3100); }
 }
 
 // Tracks below the genes: a VCF's variants, or a table's features, each clicked for a card.
@@ -3546,7 +3551,7 @@ async function openVariants(path: string) {
   for (const variant of result.variants) variant.file = path;
   state.variantFiles.push({ path, structural: result.structural, count: result.count, variants: result.variants });
   if (!state.tracks.some(track => track.path === path)) state.tracks.push({ path, kind: 'variants' });
-  for (const pane of paneViews.values()) pane.featureLocus = undefined;
+  askTracksAgain();
   log('info', 'variants', `opened, ${counted(result.count, result.structural ? 'SV' : 'variant')}`);
   if (result.damagedAfter !== null) {
     const damaged = `${shownName(path)} is damaged part way, so the rest of it is missing. Read before that: ${counted(result.damagedAfter, 'record')}. Copy or make the file again, then open it again.`;
@@ -3568,7 +3573,7 @@ function removeTrack(index: number) {
   if (track && isVariantTrack(track)) state.variantFiles = state.variantFiles.filter(file => file.path !== track.path);
   if (state.selectedFeature?.track === index) { state.selectedFeature = null; selectedFeatureRow = null; }
   else if (state.selectedFeature && state.selectedFeature.track > index) state.selectedFeature = { ...state.selectedFeature, track: state.selectedFeature.track - 1 };
-  for (const pane of paneViews.values()) { pane.featureLocus = undefined; pane.trackItems = []; }
+  askTracksAgain();
 }
 /** With every file closed and no BAM, there is nothing to show. */
 function forgetTrackOnlyView() {
@@ -3666,7 +3671,7 @@ function addStagedTrack() {
   const name = $('#table-name').value.trim() || staged.name;
   state.tracks.push({ path: staged.path, kind: 'features', layout: staged.layout, name, count: staged.rows, columns: staged.columns,
     labelHeading: staged.layout.label !== null ? staged.columns[staged.layout.label] : undefined });
-  state.stagedTable = null; for (const pane of paneViews.values()) pane.featureLocus = undefined;
+  state.stagedTable = null; askTracksAgain();
   log('info', 'tracks', 'added a table');
   attempt(async () => { await showWithoutBam(); layout(); renderPanel(); });
 }
@@ -4023,7 +4028,7 @@ document.addEventListener('click', event => {
   }
   if (button.dataset.moveTrack) {
     const from = +button.dataset.moveTrack, to = from + Number(button.dataset.direction);
-    if (to >= 0 && to < state.tracks.length) { [state.tracks[from], state.tracks[to]] = [state.tracks[to], state.tracks[from]]; state.selectedFeature = null; for (const pane of paneViews.values()) pane.featureLocus = undefined; layout(); }
+    if (to >= 0 && to < state.tracks.length) { [state.tracks[from], state.tracks[to]] = [state.tracks[to], state.tracks[from]]; state.selectedFeature = null; askTracksAgain(); layout(); }
   }
   if (button.dataset.closeFile) {
     const [kind, ...rest] = button.dataset.closeFile.split(':'), what = rest.join(':');

@@ -117,12 +117,12 @@ export interface VariantHit { variant: DrawnVariant; x0: number; x1: number; y0:
  * thinner when not, shared only past that.
  */
 export function drawVariants(canvas: HTMLCanvasElement, variants: DrawnVariant[], view: Locus, width: number, height: number, palette: Theme,
-  mode: 'light' | 'dark' | 'matrix', selected: string | null, columns: InsertionColumn[] = []): VariantHit[] {
+  mode: 'light' | 'dark' | 'matrix', selected: string | null, columns: InsertionColumn[] = [], none = 'No variants here'): VariantHit[] {
   const ctx = surface(canvas, width, height), sc = new Scale(view, width, columns);
   ctx.fillStyle = palette.background; ctx.fillRect(0, 0, width, height);
   if (!variants.length) {
     ctx.font = `10px ${fonts.system}`; ctx.fillStyle = palette.dim; ctx.textAlign = 'center'; ctx.textBaseline = 'top';
-    ctx.fillText('No variants here', width / 2, 6); ctx.textAlign = 'left'; return [];
+    ctx.fillText(none, width / 2, 6); ctx.textAlign = 'left'; return [];
   }
   ctx.font = `bold 8px ${fonts.system}`;
   const x = (position: number) => sc.x(position);
@@ -167,11 +167,11 @@ export interface FeatureHit { feature: TableFeature; x0: number; x1: number; y0:
  * labels; a range a rounded bar, a point a tick with a head, the one clicked in the highlight colour.
  */
 export function drawTableFeatures(canvas: HTMLCanvasElement, features: TableFeature[], view: Locus, width: number, height: number, palette: Theme,
-  colours: { feature: string; highlight: string }, selected: number | null, columns: InsertionColumn[] = []): FeatureHit[] {
+  colours: { feature: string; highlight: string }, selected: number | null, columns: InsertionColumn[] = [], none = 'No features here'): FeatureHit[] {
   const ctx = surface(canvas, width, height), sc = new Scale(view, width, columns);
   ctx.fillStyle = palette.background; ctx.fillRect(0, 0, width, height);
   ctx.font = `9px ${fonts.system}`; ctx.textBaseline = 'top';
-  if (!features.length) { ctx.fillStyle = palette.dim; ctx.textAlign = 'center'; ctx.fillText('No features here', width / 2, 6); ctx.textAlign = 'left'; return []; }
+  if (!features.length) { ctx.fillStyle = palette.dim; ctx.textAlign = 'center'; ctx.fillText(none, width / 2, 6); ctx.textAlign = 'left'; return []; }
   const x = (position: number) => sc.x(position);
   const lanes = (laneHeight: number, labels: boolean) => {
     const count = Math.max(1, Math.floor((height - 4) / laneHeight)), free = new Array(count).fill(-Infinity), out: number[] = [];

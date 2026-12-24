@@ -1797,20 +1797,20 @@ final class AlignmentView: NSView {
         }
         line.target = self
         menu.addItem(line)
-        func add(_ title: String, _ action: Selector, _ index: Int, enabled: Bool = true, tip: String = "") {
+        func add(_ title: String, _ action: Selector, _ read: MenuRead, enabled: Bool = true, tip: String = "") {
             let item = NSMenuItem(title: title, action: action, keyEquivalent: "")
             item.target = self
-            item.tag = index
+            item.representedObject = read
             item.isEnabled = enabled
             if !tip.isEmpty { item.toolTip = tip }
             menu.addItem(item)
         }
         if let data = window_, let index = read(at: point, in: data) {
+            let read = MenuRead(serial: data.serial, index: index, contig: data.locus.contig, record: data.recordKey(index))
             menu.addItem(.separator())
-            add("Show in Read Pane", #selector(inspectRead(_:)), index, tip: "As a click on it does")
-            let picked = settings.selectionGrabsMates ? settings.selected.contains(data.nameHash[index])
-                                                      : settings.selectedRecords.contains(data.recordKey(index))
-            add(picked ? "Remove from Selection" : "Add to Selection", #selector(toggleRead(_:)), index,
+            add("Show in Read Pane", #selector(inspectRead(_:)), read, tip: "As a click on it does")
+            let picked = settings.picks(index, of: data)
+            add(picked ? "Remove from Selection" : "Add to Selection", #selector(toggleRead(_:)), read,
                 tip: "As a command click on it does")
             if let insertion = nearestInsertion(of: index, to: point.x, in: data, on: locus) {
                 let open = insertionColumns.contains { $0.position == insertion.site }
@@ -1825,12 +1825,12 @@ final class AlignmentView: NSView {
             }
             if data.hasMappedMate(index) {
                 menu.addItem(.separator())
-                add("Go to Mate", #selector(goToMate(_:)), index)
-                add("Open Mate Beside", #selector(openMateBeside(_:)), index,
+                add("Go to Mate", #selector(goToMate(_:)), read)
+                add("Open Mate Beside", #selector(openMateBeside(_:)), read,
                     tip: "The mate's place in the other half of a split")
             }
             menu.addItem(.separator())
-            add("Select Bases", #selector(pickBases(_:)), index, enabled: data.loadsSequence,
+            add("Select Bases", #selector(pickBases(_:)), read, enabled: data.loadsSequence,
                 tip: data.loadsSequence ? "Drag across the read, and its bases come away in a strip to lay elsewhere"
                                         : "Bases are off, so there are none to pick")
         }
@@ -1856,10 +1856,31 @@ final class AlignmentView: NSView {
             .map { ($0.referenceStart, $0.queryLength) }
     }
 
-    @objc private func inspectRead(_ item: NSMenuItem) { onInspect?(item.tag, nil) }
-    @objc private func toggleRead(_ item: NSMenuItem) { onToggleSelection?(item.tag) }
-    @objc private func goToMate(_ item: NSMenuItem) { onMate?(item.tag, false) }
-    @objc private func openMateBeside(_ item: NSMenuItem) { onMate?(item.tag, true) }
+    /// The read a menu was opened on. The reads can be read again while it is
+    /// open, which numbers them anew: its number was then another read's.
+    private struct MenuRead {
+        let serial: Int
+        let index: Int
+        let contig: String
+        let record: AlignmentWindow.RecordKey
+    }
+
+    /// The read a menu item is for, among the reads now drawn, or a beep when
+    /// the view has moved on from it.
+    private func read(for item: NSMenuItem) -> Int? {
+        guard let read = item.representedObject as? MenuRead, let data = window_ else { return nil }
+        if data.serial == read.serial { return read.index }
+        let found = data.locus.contig == read.contig ? (0..<data.count).first {
+            data.nameHash[$0] == read.record.nameHash && data.recordKey($0) == read.record
+        } : nil
+        if found == nil { NSSound.beep() }
+        return found
+    }
+
+    @objc private func inspectRead(_ item: NSMenuItem) { if let read = read(for: item) { onInspect?(read, nil) } }
+    @objc private func toggleRead(_ item: NSMenuItem) { if let read = read(for: item) { onToggleSelection?(read) } }
+    @objc private func goToMate(_ item: NSMenuItem) { if let read = read(for: item) { onMate?(read, false) } }
+    @objc private func openMateBeside(_ item: NSMenuItem) { if let read = read(for: item) { onMate?(read, true) } }
 
     @objc private func pinLine(_ item: NSMenuItem) {
         if let base = item.representedObject as? Int { onPinMarker?(base) }
@@ -1870,7 +1891,8 @@ final class AlignmentView: NSView {
     }
 
     @objc private func pickBases(_ item: NSMenuItem) {
-        picking = (item.tag, nil, nil)
+        guard let read = read(for: item) else { return }
+        picking = (read, nil, nil)
         window?.makeFirstResponder(self)
     }
 

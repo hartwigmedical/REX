@@ -49,6 +49,10 @@ final class Workspace {
             tab.settings.selected = []
             tab.settings.selectedRecords = []
             tab.settings.trackOrder = [.sequence, .genes]
+            // Verdicts are of the reads they were run on: with Only show those
+            // that moved kept and none of its own, the tab drew no read.
+            tab.settings.onlyInterestingRealignments = false
+            tab.settings.realignmentVerdicts = [:]
             // Its own Group or Realignment verdict stays in the tab it is in.
             if tab.settings.colourBy.staysInItsTab { tab.settings.colourBy = tab.settings.colourBeneath }
             tab.take(source.look)

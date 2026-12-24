@@ -31,6 +31,8 @@ final class WebEngine {
     private var references: [String: ReferenceSequence] = [:]
     private var lockedReference: WebReferenceBlocks?
     private var referenceProblem: String?
+    /// The reference whose bases the window asked for last could not be read from.
+    private var unreadReference: String?
     /// HMF's reference of each build asked for, for BAMs the locked one is not for.
     private var buildReferences: [Int: WebReferenceBlocks] = [:]
     /// The reference each BAM reads with, and the BAMs neither the locked one nor their build's agrees with.
@@ -108,7 +110,15 @@ final class WebEngine {
                         await Self.chooseBilling(billing)
                     }
                     do {
-                        reply = try dispatch(request)
+                        unreadReference = nil
+                        var answer = try dispatch(request)
+                        // A bucket's token lasts an hour, and a BAM outside a bucket has none renewed for its reference:
+                        // the bases are asked for once more with a new one, as desktop REX asks.
+                        if let unread = unreadReference, CloudStorage.isCloud(unread), !stopping.isStopped,
+                           (try? await CloudStorage.shared.renew(ifOlderThan: 0)) != nil {
+                            answer = try dispatch(request)
+                        }
+                        reply = answer
                     } catch let error where !(error is CancellationError) && Self.isUnbilled(request) {
                         throw Problem("\(error). Its bucket is requester pays: name a project to bill its reads to under Settings, Google Cloud, Billing")
                     }
@@ -750,7 +760,8 @@ final class WebEngine {
             let key = (input["sourceID"] as? String ?? input["path"] as? String ?? "") + ":" + (input["pane"] as? String ?? "main")
             let position = number(input, "position")
             guard let window = windows[key], let counts = window.baseCounts(at: position) else { return .json(NSNull()) }
-            let reference = lockedReference.flatMap { $0.bases(contig: window.locus.contig, start: position, end: position + 1)?.first }
+            let reference = (input["path"] as? String).flatMap { readerReferences[$0] }?
+                .bases(contig: window.locus.contig, start: position, end: position + 1)?.first
             return .json(["forward": counts.forward, "reverse": counts.reverse,
                           "reference": reference.map { String(UnicodeScalar($0 & 0xDF)) } as Any? ?? NSNull()])
         case "in-view":
@@ -1088,12 +1099,17 @@ final class WebEngine {
         let key = (input["sourceID"] as? String ?? input["path"] as? String ?? "") + ":" + (input["pane"] as? String ?? "main")
         var names: [String] = []
         let loading = ReferenceLoad()
+        var reading: String?, lacksContig = false
         let fetchedAt = Date()
         let window = try withReader(input) { reader -> AlignmentWindow in
             names = reader.referenceNames
             let reference = region.length <= Self.referenceSpanLimit ? self.reference(for: reader) : nil
             // Read alongside the reads: for the streamed reference both wait on the network.
-            if let reference { loading.start(reference, region) }
+            if let reference {
+                reading = reference.path
+                lacksContig = reference.contig(for: region.contig) == nil
+                loading.start(reference, region)
+            }
             let sortReference = activeRules.sortKey == .base
                 ? reference?.bases(contig: region.contig, start: line, end: line + 1)?.first : nil
             let stopping = stopping
@@ -1158,12 +1174,19 @@ final class WebEngine {
             "memoryBytes": window.approximateBytes, "bases": bases == nil ? "none" : bases!.all ? "all" : "mismatch",
             "groups": window.groups.map(\.name),
             "groupRows": groupRows.map { $0 == Int.max ? -1 : $0 }]
+        // Bases that did not come are not on their way: the page says why, in desktop REX's words, not that it waits.
+        if reference == nil, let reading {
+            if !lacksContig { unreadReference = reading }
+            header["referenceProblem"] = lacksContig ? "The reference has no contig \(region.contig)"
+                : "Could not read the reference's bases. Reload (⌘R) tries again"
+        }
         if let profile { header["profile"] = try JSONSerialization.jsonObject(with: profile.speedscopeData()) }
         let encoded = try WebWindowEncoder.encode(window: window, indices: indices, rows: indices.map { display.values[$0] },
                                                   header: header, coverage: depth, reference: reference, referenceStart: region.start,
                                                   bases: bases, chromosomes: names.map { ContigNames.chromosome($0).map { UInt8($0) } ?? 255 },
                                                   extras: { extras.wait() })
-        coverageExtras[key] = (window.serial, cutoffs, extras.wait())
+        // Worked out without the bases, they are worked out again once the bases come.
+        coverageExtras[key] = unreadReference == nil ? (window.serial, cutoffs, extras.wait()) : nil
         return encoded
     }
 

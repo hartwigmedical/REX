@@ -574,9 +574,10 @@ function drawPane(pane: PaneView, palette = theme(state.settings)) {
   const held = [...trackViews.values()].filter(v => v.pane === pane.pane && v.data?.referenceLength && v.data.locus.contig === view.contig).map(v => v.data!);
   const best = held.find(data => covers(data.locus, view)) ?? held[0];
   const meta = state.sources.find(s => s.kind === 'bam')?.meta;
+  const unread = [...trackViews.values()].find(v => v.pane === pane.pane && v.data?.referenceProblem && covers(v.data.locus, view))?.data!.referenceProblem;
   drawReference(pane.referenceCanvas, view, best ? { start: best.locus.start, bases: best.reference } : null, width, palette,
-    !meta?.reference ? (meta?.referenceProblem ?? meta?.referenceMismatch ?? 'Reference not loaded') : view.end - view.start > READ_SPAN_LIMIT ? 'Zoom in to read bases' : 'Reading the reference…', state.settings.referenceMinus, columns,
-    !!meta && !meta.reference);
+    !meta?.reference ? (meta?.referenceProblem ?? meta?.referenceMismatch ?? 'Reference not loaded') : view.end - view.start > READ_SPAN_LIMIT ? 'Zoom in to read bases' : unread ?? 'Reading the reference…', state.settings.referenceMinus, columns,
+    !!meta && !meta.reference || !!unread);
   const genes = pane.genes?.locus.contig === view.contig ? pane.genes : undefined, lines = genes ? packGenes(genes.lines, view) : [];
   pane.shownGenes = lines;
   const rows = lines.length ? Math.max(...lines.map(line => line.row)) + 1 : 0, bam = state.sources.find(s => s.kind === 'bam');

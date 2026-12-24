@@ -39,6 +39,8 @@ export interface WindowHeader {
   reads: number; segments: number; marks: number; coverageLength: number; referenceLength: number;
   /** How many segment qualities follow the reference: every segment's when a read of the page is an Ultima read with an indel, else none. */
   indelQualities?: number;
+  /** Why the BAM's reference has no bases here. */
+  referenceProblem?: string;
   /** Columns split by their calls: position, then A, C, G and T counts, five numbers each. */
   alleles?: number[];
   /** Insertion sites where several reads insert: position and longest width, two numbers each. */

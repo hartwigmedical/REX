@@ -220,6 +220,23 @@ test('a BAM the locked reference is not for gets HMF\'s reference of its own bui
   assert.equal(mismatched.referenceMismatch, '2 is 300,000,000 bp in this BAM and 243,199,373 bp in the reference, grch37.fa, so its reads show without bases');
 });
 
+test('the reference\'s base in a depth count is of the BAM\'s own reference, not the locked one', { skip }, async t => {
+  const directory = await mkdtemp(pathModule.join(tmpdir(), 'rex-web-counts-test-'));
+  t.after(() => rm(directory, { recursive: true, force: true }));
+  // Made up: a read on GRCh37's chromosome 1, by its length, and a FASTA with the start of one, where the locked one has another base.
+  const locked = readFileSync(reference, 'utf8').split('\n')[1], at = 1500, base = locked[at] === 'T' ? 'G' : 'T';
+  const fasta = pathModule.join(directory, 'grch37.fa'), sam = pathModule.join(directory, 'grch37.sam'), bam = pathModule.join(directory, 'grch37.bam');
+  await writeFile(fasta, `>1\n${base.repeat(300_000)}\n`); await writeFile(fasta + '.fai', '1\t249250621\t3\t249250621\t249250622\n');
+  await writeFile(sam, `@HD\tVN:1.6\tSO:coordinate\n@SQ\tSN:1\tLN:249250621\nr1\t0\t1\t${at - 49}\t60\t100M\t*\t0\t0\t${'A'.repeat(100)}\t${'I'.repeat(100)}\n`);
+  execFileSync('samtools', ['view', '-b', '-o', bam, sam]); execFileSync('samtools', ['index', bam]);
+  const engine = engineFor({ REX_WEB_REFERENCE_37: fasta }); t.after(() => engine.close());
+  const counted = async (path, contig) => {
+    await engine.request({ method: 'window', path, sourceID: path, pane: 'main', contig, start: at - 100, end: at + 100, rows: 100, width: 200, rules: { filter: {} } });
+    return (await engine.request({ method: 'counts', path, sourceID: path, pane: 'main', position: at })).result.reference;
+  };
+  assert.equal(await counted(bam, '1'), base); assert.equal(await counted(fixture, 'chr1'), locked[at].toUpperCase());
+});
+
 test('marked bases are the mismatches samtools records show against the reference, clips included', { skip }, async t => {
   const engine = engineFor(); t.after(() => engine.close());
   const [from, to] = [1000, 4000], sequence = readFileSync(reference, 'utf8').split('\n')[1];

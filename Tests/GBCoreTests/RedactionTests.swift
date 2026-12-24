@@ -39,6 +39,12 @@ private func covered(_ text: String, names: [String] = []) -> [String] {
     let tumor = "CP" + "CT" + String(repeating: "0", count: 8) + "T"
     let rna = "WI" + "DE" + String(repeating: "0", count: 8) + "TII"
     #expect(covered("tumor \(tumor) and RNA \(rna)") == [tumor, rna])
+    // One letter and a run of digits, some read off the picture as letters.
+    let numbered = "H" + String(repeating: "0", count: 7) + "O"
+    #expect(covered("\(numbered).redux.bam and \(numbered)_dna") == [numbered, numbered])
+    #expect(covered("GA" + "YA" + "0000 and CO" + "RE" + "DB0000").count == 2)
+    // Genes, transcripts, variants and places are no one's sample.
+    #expect(covered("TP53 C11orf95 ENST00000269305 NM_000546.6 rs28934578 7674220C>T chr17:7,674,220 60S88M").isEmpty)
     #expect(covered("gs://bucket/x.bam opened") == ["gs://bucket/x.bam"])
     #expect(covered("from /Users/someone/data/x.bam") == ["/Users/someone/data/x.bam"])
     #expect(covered("GRCh38 chr1:1,000,001").isEmpty)

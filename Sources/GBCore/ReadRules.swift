@@ -295,12 +295,17 @@ public struct ReadRules: Sendable, Equatable, Codable {
             guard let tag = requiredTag?.trimmingCharacters(in: .whitespaces) else { return nil }
             // As samtools writes a tag, [NM]: alone, true when the read has it.
             let named = "[\(tag)]"
-            func literal(_ text: String) -> String { Double(text) != nil ? text : "\"\(text)\"" }
+            // The tag and sign went by how a value is written alone, and so
+            // took 1 for a number's and a text's, which an expression tells apart.
+            func written(_ sign: String, _ either: String) -> String {
+                let text = "\(named) \(sign) \"\(value)\""
+                return Double(value) == nil ? text : "\(named) \(sign) \(value) \(either) \(text)"
+            }
             switch condition {
             case .present: return named
             case .absent: return "!" + named
-            case .equals: return "\(named) == \(literal(value))"
-            case .notEquals: return "\(named) != \(literal(value))"
+            case .equals: return written("==", "||")
+            case .notEquals: return written("!=", "&&")
             case .greaterThan: return "\(named) > \(value)"
             case .atLeast: return "\(named) >= \(value)"
             case .lessThan: return "\(named) < \(value)"

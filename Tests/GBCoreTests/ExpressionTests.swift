@@ -157,12 +157,17 @@ private func context() -> Expression.Context {
                  ReadRules.TagRule(tag: "NM", condition: .absent),
                  ReadRules.TagRule(tag: "NM", condition: .atLeast, value: "3"),
                  ReadRules.TagRule(tag: "RG", condition: .notEquals, value: "groupA"),
-                 ReadRules.TagRule(tag: "AS", condition: .between, value: "100", upperValue: "140")]
-    #expect(rules.map { $0.tagExpression }
-            == ["[NM]", "![NM]", "[NM] >= 3", "[RG] != \"groupA\"", "[AS] >= 100 && [AS] <= 140"])
-    // Each picks the reads its tag and sign picked.
+                 ReadRules.TagRule(tag: "AS", condition: .between, value: "100", upperValue: "140"),
+                 ReadRules.TagRule(tag: "RG", condition: .equals, value: "1"),
+                 ReadRules.TagRule(tag: "NM", condition: .equals, value: "3"),
+                 ReadRules.TagRule(tag: "RG", condition: .notEquals, value: "1"),
+                 ReadRules.TagRule(tag: "NM", condition: .notEquals, value: "3")]
+    #expect(rules.prefix(6).map { $0.tagExpression }
+            == ["[NM]", "![NM]", "[NM] >= 3", "[RG] != \"groupA\"", "[AS] >= 100 && [AS] <= 140", "[RG] == 1 || [RG] == \"1\""])
+    // Each picks the reads its tag and sign picked, a read group named 1 too.
     let reads = [Expression.Context(tags: ["NM": .number(3), "RG": .text("groupB"), "AS": .number(120)]),
-                 Expression.Context(tags: ["RG": .text("groupA"), "AS": .number(90)])]
+                 Expression.Context(tags: ["RG": .text("groupA"), "AS": .number(90)]),
+                 Expression.Context(tags: ["NM": .number(4), "RG": .text("1")])]
     for rule in rules {
         let program = try Expression.compile(try #require(rule.tagExpression))
         for read in reads {

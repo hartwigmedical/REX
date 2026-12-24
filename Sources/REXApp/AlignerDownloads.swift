@@ -36,9 +36,10 @@ final class AlignerDownloads {
     func download(_ spec: AlignerIndexes.Spec) {
         guard tasks[spec.id] == nil else { return }
         states[spec.id] = .downloading(done: 0, total: spec.bytes, step: "Starting")
+        let sources = Workspace.shared?.openFiles ?? []
         tasks[spec.id] = Task {
             do {
-                try await Self.fetch(spec) { done, total, step in
+                try await Self.fetch(spec, against: sources) { done, total, step in
                     Task { @MainActor in
                         if case .downloading? = self.states[spec.id] {
                             self.states[spec.id] = .downloading(done: done, total: total, step: step)
@@ -79,9 +80,10 @@ final class AlignerDownloads {
     typealias Progress = @Sendable (_ done: Int64, _ total: Int64, _ step: String) -> Void
 
     /// Puts every file of `spec` in its staging folder, then into its own,
-    /// a DVC file from the first of `buckets` the gcloud login can read.
+    /// a DVC file from the first of `buckets` the gcloud login can read, and
+    /// none over any of `sources`.
     nonisolated static func fetch(_ spec: AlignerIndexes.Spec, from buckets: [String] = AlignerIndexes.dvcBuckets,
-                                  progress: @escaping Progress) async throws {
+                                  against sources: [String?], progress: @escaping Progress) async throws {
         if case .dvc = spec.source, buckets.isEmpty {
             throw HtsError.ioFailed("\(spec.title) downloads from the pipeline resources' DVC buckets: "
                                     + "name them in Settings, Google Cloud.")
@@ -98,7 +100,7 @@ final class AlignerDownloads {
         switch spec.source {
         case .archive(let url, let folder):
             let archive = staging.appendingPathComponent("download.tar.gz")
-            try await FileDownload.fetch(URLRequest(url: URL(string: url)!), to: archive) { done, total in
+            try await FileDownload.fetch(URLRequest(url: URL(string: url)!), to: archive, against: sources) { done, total in
                 progress(done, total, "Downloading the pipeline's bwa index")
             }
             progress(spec.bytes, spec.bytes, "Unpacking it")
@@ -109,7 +111,7 @@ final class AlignerDownloads {
             for file in files {
                 let destination = staging.appendingPathComponent(file.name)
                 let start = before
-                try await fetchFromDvc(file, from: buckets, to: destination) { done in
+                try await fetchFromDvc(file, from: buckets, to: destination, against: sources) { done in
                     progress(start + done, spec.bytes, "Downloading \(file.name)")
                 }
                 progress(start + file.size, spec.bytes, "Checking \(file.name)")
@@ -121,12 +123,13 @@ final class AlignerDownloads {
             }
         }
         try Task.checkCancellation()
-        try AlignerIndexes.install(spec)
+        try AlignerIndexes.install(spec, against: sources)
     }
 
     /// One file of the pipeline resources from the first of `buckets` the
     /// gcloud login can read.
     private nonisolated static func fetchFromDvc(_ file: AlignerIndexes.DvcFile, from buckets: [String], to destination: URL,
+                                                 against sources: [String?],
                                                  progress: @escaping @Sendable (Int64) -> Void) async throws {
         var refused: [String] = []
         for bucket in buckets {
@@ -135,7 +138,7 @@ final class AlignerDownloads {
             var request = URLRequest(url: URL(string: "https://storage.googleapis.com/\(bucket)/\(AlignerIndexes.dvcObject(file.md5))")!)
             request.setValue("Bearer \(try await CloudStorage.shared.accessToken())", forHTTPHeaderField: "Authorization")
             do {
-                try await FileDownload.fetch(request, to: destination) { done, _ in progress(done) }
+                try await FileDownload.fetch(request, to: destination, against: sources) { done, _ in progress(done) }
                 return
             } catch let answer as FileDownload.Refused where [401, 403, 404].contains(answer.status) {
                 refused.append("\(bucket) \(answer.status)")
@@ -197,8 +200,9 @@ final class FileDownload: NSObject, URLSessionDownloadDelegate, @unchecked Senda
         self.progress = progress
     }
 
-    static func fetch(_ request: URLRequest, to destination: URL,
+    static func fetch(_ request: URLRequest, to destination: URL, against sources: [String?],
                       progress: @escaping @Sendable (Int64, Int64) -> Void) async throws {
+        try ReadOnly.check(destination.path, against: sources)
         var resumeData: Data?
         for attempt in 1...4 {
             do {

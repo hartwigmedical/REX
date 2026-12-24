@@ -95,7 +95,7 @@ struct Preferences: Codable, Equatable {
         let directory = Self.fileURL.deletingLastPathComponent()
         try? FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
         guard let data = try? JSONEncoder().encode(self) else { return }
-        try? data.write(to: Self.fileURL, options: .atomic)
+        try? ReadOnly.write(data, to: Self.fileURL.path, against: [])
     }
 
     // MARK: - Resolution

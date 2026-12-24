@@ -151,24 +151,24 @@ final class Tour {
         // file is named once more after it.
         var list = frames.map { "file '\($0.file)'\nduration \($0.hold)" }
         if let last = frames.last { list.append("file '\(last.file)'") }
-        try? list.joined(separator: "\n").appending("\n")
-            .write(to: request.output.appendingPathComponent("frames.txt"),
-                   atomically: true, encoding: .utf8)
-        if !problems.isEmpty {
-            try? problems.joined(separator: "\n").appending("\n")
-                .write(to: request.output.appendingPathComponent("problems.txt"),
-                       atomically: true, encoding: .utf8)
-        }
+        try? keep(list, as: "frames.txt")
+        if !problems.isEmpty { try? keep(problems, as: "problems.txt") }
         // A quarter of a second is where a pause starts to feel like one;
         // the spinning pointer comes after about two.
         measurements += stalls.worst(over: 0.25).map {
             String(format: "stall %.2f s during %@", $0.seconds, $0.command)
         }
-        if !measurements.isEmpty {
-            try? measurements.joined(separator: "\n").appending("\n")
-                .write(to: request.output.appendingPathComponent("measurements.txt"),
-                       atomically: true, encoding: .utf8)
-        }
+        if !measurements.isEmpty { try? keep(measurements, as: "measurements.txt") }
+    }
+
+    /// Writes one of the tour's own files in its output folder, never over a
+    /// BAM or an index open.
+    private func keep(_ data: Data, as name: String) throws {
+        try ReadOnly.write(data, to: request.output.appendingPathComponent(name).path, against: model.openFiles)
+    }
+
+    private func keep(_ lines: [String], as name: String) throws {
+        try keep(Data((lines.joined(separator: "\n") + "\n").utf8), as: name)
     }
 
     struct Failure: Error, CustomStringConvertible {
@@ -310,7 +310,7 @@ final class Tour {
             let name = String(format: "redacted-%04d.png", frames.count + 1)
             let covered = try Screenshot.save(shot.image, covering: model.screenshotNames(), drawn: shot.names,
                                               to: request.output.appendingPathComponent(name),
-                                              sources: model.sources.flatMap { [$0.path, $0.indexPath] }, copy: false)
+                                              sources: model.openFiles, copy: false)
             measurements.append("redactedshot \(name): \(covered) covered, \(shot.names.count) of them drawn names")
 
         case "menu":
@@ -346,8 +346,7 @@ final class Tour {
                   let rep = view.bitmapImageRepForCachingDisplay(in: view.bounds) else { throw Failure("no Keybindings window") }
             view.cacheDisplay(in: view.bounds, to: rep)
             guard let png = rep.representation(using: .png, properties: [:]) else { throw Failure("no picture of Keybindings") }
-            try ReadOnly.write(png, to: request.output.appendingPathComponent("keybindings.png").path,
-                               against: model.sources.flatMap { [$0.path, $0.indexPath] })
+            try keep(png, as: "keybindings.png")
             for command in KeyCommand.all + KeyCommand.alone {
                 measurements.append("keybindings: \(command.name) \(command.shortcut?.description ?? "none")")
             }
@@ -363,8 +362,7 @@ final class Tour {
                   let rep = view.bitmapImageRepForCachingDisplay(in: view.bounds) else { throw Failure("no About window") }
             view.cacheDisplay(in: view.bounds, to: rep)
             guard let png = rep.representation(using: .png, properties: [:]) else { throw Failure("no picture of About") }
-            try ReadOnly.write(png, to: request.output.appendingPathComponent("about.png").path,
-                               against: model.sources.flatMap { [$0.path, $0.indexPath] })
+            try keep(png, as: "about.png")
             measurements.append("about: \(Build.summary); \(Build.identifiers)")
             AboutWindow.window?.close()
 
@@ -380,8 +378,7 @@ final class Tour {
             }
             view.cacheDisplay(in: view.bounds, to: rep)
             guard let png = rep.representation(using: .png, properties: [:]) else { throw Failure("no picture of onboarding") }
-            try ReadOnly.write(png, to: request.output.appendingPathComponent("onboarding-\(page).png").path,
-                               against: model.sources.flatMap { [$0.path, $0.indexPath] })
+            try keep(png, as: "onboarding-\(page).png")
             Onboarding.window?.close()
 
         case "sheet":
@@ -729,10 +726,8 @@ final class Tour {
             case .success(let result)?:
                 measurements.append("tars \(result.aligned.count) aligned, \(result.lifted.count) lifted, "
                                     + String(format: "%.1f s", result.elapsedSeconds))
-                try (result.commands + result.aligned + ["--"] + result.lifted).joined(separator: "\n")
-                    .write(to: request.output.appendingPathComponent("bwa-tars.sam"), atomically: true, encoding: .utf8)
-                try result.report(readName: read.name)
-                    .write(to: request.output.appendingPathComponent("bwa-tars.txt"), atomically: true, encoding: .utf8)
+                try keep(result.commands + result.aligned + ["--"] + result.lifted, as: "bwa-tars.sam")
+                try keep([result.report(readName: read.name)], as: "bwa-tars.txt")
             case .failure(let error)?:
                 throw Failure("tars: \(error)")
             case nil:
@@ -863,10 +858,7 @@ final class Tour {
             measurements.append("card: " + (ReadCard.isShowing ? "shown" : "none"))
             if let view = ReadCard.view, let rep = view.bitmapImageRepForCachingDisplay(in: view.bounds) {
                 view.cacheDisplay(in: view.bounds, to: rep)
-                if let png = rep.representation(using: .png, properties: [:]) {
-                    try ReadOnly.write(png, to: request.output.appendingPathComponent("card.png").path,
-                                       against: model.sources.flatMap { [$0.path, $0.indexPath] })
-                }
+                if let png = rep.representation(using: .png, properties: [:]) { try keep(png, as: "card.png") }
             }
 
         case "pinchpath":
@@ -1564,7 +1556,7 @@ final class Tour {
             // set textureimage <path> : an image as the texture, kept in a folder of the tour's own.
             ReadTextureStore.directory = FileManager.default.temporaryDirectory.appendingPathComponent("REX tour textures")
             let texture = try ReadTextureStore.add(URL(fileURLWithPath: value),
-                                                   against: model.sources.flatMap { [$0.path, $0.indexPath] })
+                                                   against: model.openFiles)
             model.readColours.texture = .image(texture.id)
         case "clips":
             if value == "off" {
@@ -1743,8 +1735,8 @@ final class Tour {
             let folder = request.output.appendingPathComponent("stand-in")
             let fasta = folder.appendingPathComponent("refs/v38/genome.fa")
             try FileManager.default.createDirectory(at: fasta.deletingLastPathComponent(), withIntermediateDirectories: true)
-            try ">chr1\nACGT\n".write(to: fasta, atomically: true, encoding: .utf8)
-            try "chr1\t248956422\t6\t60\t61\n".write(toFile: fasta.path + ".fai", atomically: true, encoding: .utf8)
+            try keep([">chr1", "ACGT"], as: "stand-in/refs/v38/genome.fa")
+            try keep(["chr1\t248956422\t6\t60\t61"], as: "stand-in/refs/v38/genome.fa.fai")
             model.findReference(in: folder.path)
             await settle()
         case "find":
@@ -1883,7 +1875,7 @@ final class Tour {
         else { return }
         let name = String(format: "frame-%04d.png", frames.count + 1)
         do {
-            try data.write(to: request.output.appendingPathComponent(name))
+            try keep(data, as: name)
             frames.append((name, hold))
         } catch {
             problems.append("could not write \(name): \(error)")
@@ -2232,13 +2224,9 @@ final class Tour {
                 let b = rendered + worst.row * image.bytesPerRow + worst.column * 4
                 lines.append("  pixel \(worst.column),\(worst.row): drawn \((0..<4).map { a[$0] }) rendered \((0..<4).map { b[$0] })")
                 // Both pictures beside the frames, to see where they part.
-                let sources = model.sources.flatMap { [$0.path, $0.indexPath] }
-                if let png = rep.representation(using: .png, properties: [:]) {
-                    try? ReadOnly.write(png, to: request.output.appendingPathComponent("rendercheck-drawn.png").path, against: sources)
-                }
+                if let png = rep.representation(using: .png, properties: [:]) { try? keep(png, as: "rendercheck-drawn.png") }
                 if let png = NSBitmapImageRep(cgImage: image).representation(using: .png, properties: [:]) {
-                    try? ReadOnly.write(png, to: request.output.appendingPathComponent("rendercheck-rendered.png").path,
-                                        against: sources)
+                    try? keep(png, as: "rendercheck-rendered.png")
                 }
             }
             let place = (view.viewLocus ?? view.window_?.locus)?.displayString ?? ""

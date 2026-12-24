@@ -275,7 +275,7 @@ actor CloudStorage {
             "access_token": token, "token_type": "Bearer", "expires_in": 60,
         ])
         for host in hosts {
-            try body.write(to: Self.tokenDirectory.appendingPathComponent(host), options: .atomic)
+            try ReadOnly.write(body, to: Self.tokenDirectory.appendingPathComponent(host).path, against: [])
         }
         renewedAt = Date()
     }
@@ -366,8 +366,8 @@ actor CloudStorage {
         }
         let signed = Self.keys(exported: exported) != nil
         awsAccount = !signed ? Self.unsigned : profile.isEmpty ? "the default AWS profile" : "AWS profile \(profile)"
-        try Data(Self.configFile(exported: exported, region: region, endpoint: endpoint).utf8)
-            .write(to: Self.s3Config, options: .atomic)
+        try ReadOnly.write(Data(Self.configFile(exported: exported, region: region, endpoint: endpoint).utf8),
+                           to: Self.s3Config.path, against: [])
         try FileManager.default.setAttributes([.posixPermissions: 0o600], ofItemAtPath: Self.s3Config.path)
         s3Endpoint = endpoint
         let host = endpoint?.host

@@ -190,12 +190,12 @@ public enum BatchRealigner {
         }
         let uniqueCount = keyForSequence.count
 
+        let targets = library.enabled(for: tool)
         let readsURL = workspace.appendingPathComponent("queries.fq")
-        try fastq.write(to: readsURL, atomically: true, encoding: .utf8)
+        try ReadOnly.write(Data(fastq.utf8), to: readsURL.path, against: targets.map(\.path))
 
         var outcomes: [Outcome] = []
         var failures: [(reference: String, reason: String)] = []
-        let targets = library.enabled(for: tool)
         // Every core: the aligner is the only work under way.
         let threads = ProcessInfo.processInfo.activeProcessorCount
         let extra = extraArguments.split(whereSeparator: \.isWhitespace).map(String.init)

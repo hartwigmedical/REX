@@ -645,7 +645,7 @@ public enum Realigner {
         if pairing, let mateSequence {
             fastq += fastqRecord(name: read.name, sequence: mateSequence)
         }
-        try fastq.write(to: readsURL, atomically: true, encoding: .utf8)
+        try ReadOnly.write(Data(fastq.utf8), to: readsURL.path, against: [configuration.referencePath])
 
         var arguments = configuration.tool.leadingArguments
         // Two records of one name are a pair only under -p, and bwa pairs

@@ -47,7 +47,7 @@ struct AlignerIndexesTests {
         #expect(AlignerIndexes.buckets(named: " , ").isEmpty)
         #expect(AlignerIndexes.buckets(named: " gs://bucket-a/, bucket-b  bucket-c//") == ["bucket-a", "bucket-b", "bucket-c"])
         do {
-            try await AlignerDownloads.fetch(AlignerIndexes.spec(.v38, .transcripts)!, from: []) { _, _, _ in }
+            try await AlignerDownloads.fetch(AlignerIndexes.spec(.v38, .transcripts)!, from: [], against: []) { _, _, _ in }
             Issue.record("downloaded with no bucket named")
         } catch {
             #expect("\(error)".contains("name them in Settings, Google Cloud"))
@@ -63,11 +63,13 @@ struct AlignerIndexesTests {
             let staging = AlignerIndexes.staging(of: spec)
             try FileManager.default.createDirectory(at: staging, withIntermediateDirectories: true)
             for name in spec.files.dropLast() { try Data("x".utf8).write(to: staging.appendingPathComponent(name)) }
-            #expect(throws: HtsError.self) { try AlignerIndexes.install(spec) }
+            #expect(throws: HtsError.self) { try AlignerIndexes.install(spec, against: []) }
             #expect(!AlignerIndexes.isReady(spec), "a file short is not installed")
 
             try Data("x".utf8).write(to: staging.appendingPathComponent(spec.files.last!))
-            try AlignerIndexes.install(spec)
+            let taken = AlignerIndexes.folder(of: spec).appendingPathComponent(spec.files[0]).path
+            #expect(throws: ReadOnly.Refused.self) { try AlignerIndexes.install(spec, against: [taken]) }
+            try AlignerIndexes.install(spec, against: [])
             #expect(AlignerIndexes.isReady(spec))
             #expect(!FileManager.default.fileExists(atPath: staging.path))
 
@@ -100,7 +102,7 @@ struct AlignerIndexesTests {
     @Test func aDownloadedArchiveIsUnpackedAndInstalled() async throws {
         try await withRoot { root in
             let spec = try archiveSpec(in: root, holding: ["amb", "ann", "bwt", "pac", "sa", "gridsscache"])
-            try await AlignerDownloads.fetch(spec) { _, _, _ in }
+            try await AlignerDownloads.fetch(spec, against: []) { _, _, _ in }
             #expect(AlignerIndexes.isReady(spec))
             let kept = try FileManager.default.contentsOfDirectory(atPath: AlignerIndexes.folder(of: spec).path).sorted()
             #expect(kept == (spec.files + [AlignerIndexes.marker]).sorted(), "only the index's files and the marker")
@@ -169,7 +171,7 @@ struct AlignerIndexesTests {
     @Test func anArchiveShortOfAFileIsNotInstalled() async throws {
         try await withRoot { root in
             let spec = try archiveSpec(in: root, holding: ["amb", "ann", "bwt", "pac"])
-            await #expect(throws: HtsError.self) { try await AlignerDownloads.fetch(spec) { _, _, _ in } }
+            await #expect(throws: HtsError.self) { try await AlignerDownloads.fetch(spec, against: []) { _, _, _ in } }
             #expect(!AlignerIndexes.isReady(spec))
             #expect(!FileManager.default.fileExists(atPath: AlignerIndexes.folder(of: spec).path))
         }

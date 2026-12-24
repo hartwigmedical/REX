@@ -188,16 +188,20 @@ public enum AlignerIndexes {
     }
 
     /// Moves a whole download into its folder, in place of what was there,
-    /// and marks it downloaded. Every file must be in the staging folder.
-    public static func install(_ spec: Spec) throws {
+    /// and marks it downloaded. Every file must be in the staging folder, and
+    /// none be one of `sources`.
+    public static func install(_ spec: Spec, against sources: [String?]) throws {
         let staging = staging(of: spec), folder = folder(of: spec)
+        for name in spec.files + [marker] {
+            try ReadOnly.check(folder.appendingPathComponent(name).path, against: sources)
+        }
         let missing = spec.files.filter { !FileManager.default.fileExists(atPath: staging.appendingPathComponent($0).path) }
         guard missing.isEmpty else {
             throw HtsError.ioFailed("The download is missing \(missing.joined(separator: ", ")).")
         }
         try? FileManager.default.removeItem(at: folder)
         try FileManager.default.moveItem(at: staging, to: folder)
-        try Data(spec.source.description.utf8).write(to: folder.appendingPathComponent(marker))
+        try ReadOnly.write(Data(spec.source.description.utf8), to: folder.appendingPathComponent(marker).path, against: sources)
     }
 
     /// The program a locked run takes: the one packed in REX, else one found

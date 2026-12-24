@@ -43,6 +43,13 @@ test_data/*
 # NCBI's MANE transcripts, public reference data REX packs with its genes.
 !Resources/MANE.GRCh38.*.tsv
 
+# Sessions, REX's and IGV's, and views asked for: they name files, samples and
+# places.
+*.xml
+*.rexsession
+*.rexview
+*session*.json
+
 # Compressed files and archives, which can hold any of the above
 *.gz
 *.bgz

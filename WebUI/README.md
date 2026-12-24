@@ -1,6 +1,6 @@
 # REX web UI
 
-TypeScript UI, Canvas reads, and desktop REX's own native GBCore engine. Requires macOS, Node 22+, Swift, htslib and libdeflate for now. This is a prototype; it does not yet replace desktop REX.
+TypeScript UI, Canvas reads, and desktop REX's own native GBCore engine. Requires macOS, or Linux for a shared server, with Node 22+, Swift, htslib and libdeflate. This is a prototype; it does not yet replace desktop REX.
 
 ## Run
 
@@ -28,7 +28,7 @@ Use a file path to open a large local BAM without copying it. The engine finds a
 
 ## Reference
 
-For this first version the reference is fixed: HMF's GRCh38 at the address SETUP.md downloads it from, with its index at a separate address. A BAM whose contigs agree with it by length, named `chr1` or `1`, reads its bases and mismatches from it; any other BAM, GRCh37 among them, shows reads without bases. Only the intervals in view are read, in 256 kb blocks kept by the engine, so panning about a locus reads it once. Streaming sends the byte ranges read, and so the loci viewed, to that host.
+For this first version the reference is fixed: HMF's GRCh38 at the address SETUP.md downloads it from, with its index at a separate address. A BAM whose contigs agree with it by length, named `chr1` or `1`, reads its bases and mismatches from it; any other GRCh37 or GRCh38 BAM reads them from HMF's reference of its own build, at the same host, and a BAM that agrees with neither shows reads without bases. Only the intervals in view are read, in 256 kb blocks kept by the engine, so panning about a locus reads it once. Streaming sends the byte ranges read, and so the loci viewed, to that host.
 
 `REX_WEB_REFERENCE` (and `REX_WEB_REFERENCE_INDEX` when the index is not beside it) puts a copy elsewhere in its place, which is faster and works offline. Started with `--custom-genomes` (or `REX_WEB_CUSTOM_GENOMES=1`), the server lets Load Genome (⇧⌘G) put a FASTA of the person's own, with its `.fai` beside it, in place of the reference, as desktop REX's Load Genome does; without it the command says the reference is fixed. A CRAM decodes with the reference only when it is such a copy with its index beside it; htslib does not find a separately located index for CRAM decoding.
 
@@ -127,4 +127,4 @@ The benchmark produces JSON results, `.native.speedscope.json` for native reques
 
 The web version has desktop REX's views and panels: reads, coverage, reference, genes and variant and table tracks in one view or a split; the Read, Filter, Display, Fusions, Structural variants, Tracks, Coverage, Selection, Realign, Export and Settings panels, the colours under Display's More, and the desktop's parked Trace, Multimap, Homology and Aggregate behind Settings → Parked panels; sessions in the desktop's `.rexsession` format; keybindings; Select Bases; Insertions opened out; Hover's card at the pointer and the pointer's settings in its menu; Shade by on its strip of the MAPQs in view; one look in every tab of the same server; the Light, Dark and Matrix themes; Load Genome where the server allows it; Check for Updates where the server names a release feed (`REX_UPDATE_FEED` or `--update-feed`); and, in the macOS wrapper, the docked terminal. Each does what the desktop's does, as `FUNCTIONAL_SPEC.md` at the repository root describes.
 
-Not built, by decision: a terminal in a plain browser, which would put a shell behind the page's HTTP API; the terminal is the wrapper's. Tabs are the browser's own, or in the macOS wrapper the window's tab bar: New Tab opens another on the same server. Linux and Windows engine builds, browser-only WebAssembly, and packing Node, the engines and resources into the macOS wrapper are not done.
+Not built, by decision: a terminal in a plain browser, which would put a shell behind the page's HTTP API; the terminal is the wrapper's. Tabs are the browser's own, or in the macOS wrapper the window's tab bar: New Tab opens another on the same server. A Windows engine build, browser-only WebAssembly, and packing Node, the engines and resources into the macOS wrapper are not done.

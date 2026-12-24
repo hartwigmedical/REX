@@ -75,12 +75,14 @@ public struct IsofoxFusion: Sendable, Identifiable, Equatable {
             return lower.hasPrefix("chr") ? String(lower.dropFirst(3)) : lower
         }
         let parts = text.split(separator: ":", maxSplits: 1).map(String.init)
-        let chromosome = bare(parts[0])
+        // A lone colon, on the way to a place, names nothing yet.
+        guard let named = parts.first else { return true }
+        let chromosome = bare(named)
         let onChromosome = [up, down].filter { bare($0.chromosome) == chromosome }
         if parts.count == 2 {
             let bounds = parts[1].split(separator: "-").compactMap { Int($0) }
             guard let first = bounds.first else { return false }
-            let (low, high) = bounds.count == 2 ? (first, bounds[1]) : (first - 1_000, first + 1_000)
+            let (low, high) = bounds.count == 2 ? (first, bounds[1]) : (first &- 1_000, first &+ 1_000)
             return onChromosome.contains { low <= $0.position && $0.position <= high }
         }
         // A chromosome's name alone: digits, X, Y or M, with or without chr.

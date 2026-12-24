@@ -143,6 +143,12 @@ private func variants(_ lines: [String]) throws -> [StructuralVariant] {
     #expect(found.map(\.quality) == [30, 30, nil, nil])
 }
 
+@Test func aSearchHalfTypedShowsEverything() throws {
+    let deletion = try #require(try variants(["chr2\t100\tm1\tN\t<DEL>\t30\tPASS\tSVTYPE=DEL;END=400\tGT\t./."]).first)
+    #expect(deletion.matches(":") && deletion.matches(",") && deletion.matches(" , "))
+    #expect(!deletion.matches("chr2:\(Int.max)") && !deletion.matches("chr2:-\(Int.max)"))
+}
+
 @Test func anSVKeepsEveryInfoFieldInTheVcfsOrder() throws {
     let found = try variants([
         "chr1\t1001\tsv6o\tA\tA[chr1:1038[\t500\tPASS\tSVTYPE=DEL;MATEID=sv6h;CIPOS=-2,3;IMPRECISE;VF=12\tGT\t./.",

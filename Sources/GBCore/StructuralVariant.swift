@@ -83,12 +83,14 @@ public struct StructuralVariant: Sendable, Hashable {
         if query.uppercased() == kind.rawValue { return true }
         let ends = [start] + (end.map { [$0] } ?? [])
         let parts = query.lowercased().replacingOccurrences(of: ",", with: "").split(separator: ":", maxSplits: 1)
-        let chromosome = parts[0].hasPrefix("chr") ? String(parts[0].dropFirst(3)) : String(parts[0])
+        // A lone comma or colon, on the way to a place, names nothing yet.
+        guard let named = parts.first else { return true }
+        let chromosome = named.hasPrefix("chr") ? String(named.dropFirst(3)) : String(named)
         let here = ends.filter { ($0.contig.lowercased().hasPrefix("chr") ? String($0.contig.dropFirst(3)) : $0.contig).lowercased() == chromosome }
         guard parts.count == 2 else { return !here.isEmpty }
         let bounds = parts[1].split(separator: "-").compactMap { Int($0) }
         guard let first = bounds.first else { return false }
-        let (low, high) = bounds.count == 2 ? (first, bounds[1]) : (first - 1_000, first + 1_000)
+        let (low, high) = bounds.count == 2 ? (first, bounds[1]) : (first &- 1_000, first &+ 1_000)
         return here.contains { low <= $0.position && $0.position <= high }
     }
 }

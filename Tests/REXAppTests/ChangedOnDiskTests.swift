@@ -91,8 +91,8 @@ struct ChangedOnDiskTests {
             let deadline = Date().addingTimeInterval(10)
             while !model.traceIsFull, Date() < deadline { try await Task.sleep(for: .milliseconds(10)) }
             let trace = try #require(model.trace)
-            #expect(trace.entries.count == 1)
-            #expect(trace.entries.first?.source == "reads.bam")
+            #expect(trace.entries.map(\.source) == [model.sources[1].id])
+            #expect(trace.unreadSources.isEmpty, "the old one's part is what was in view, not a failure")
         }
     }
 

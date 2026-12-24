@@ -713,6 +713,11 @@ struct ViewSettings: Equatable {
     /// Command click takes a read with its mate and its other alignments,
     /// rather than the one record clicked. Off to start with.
     var selectionGrabsMates = false
+    /// Whether a window's record is picked: with its name's others, or alone.
+    func picks(_ i: Int, of data: AlignmentWindow) -> Bool {
+        selectionGrabsMates ? selected.contains(data.nameHash[i])
+            : !selectedRecords.isEmpty && selectedRecords.holds(data.recordKey(i))
+    }
     var themeMode: ThemeMode = .light
     /// Whether positions are printed counting from zero or from one.
     var coordinateBase: CoordinateBase = .one

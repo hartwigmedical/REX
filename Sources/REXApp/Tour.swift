@@ -1225,12 +1225,11 @@ final class Tour {
                 problems.append("alsoin: no other BAMs listed for the read open")
                 break
             }
-            let own = model.selectedReadSource.flatMap { model.source($0)?.name }
             var found = 0
-            for other in model.sources.map(\.name) where other != own {
-                let entries = trace.entries(from: other)
+            for other in model.sources where other.id != model.selectedReadSource {
+                let entries = trace.entries(from: other.id)
                 found += entries.count
-                measurements.append("also in \(other): " + (entries.isEmpty ? "none" : entries.map {
+                measurements.append("also in \(model.shownName(of: other)): " + (entries.isEmpty ? "none" : entries.map {
                     "\($0.locusString) \($0.pairEnd) \($0.kind.rawValue) MAPQ \($0.mappingQuality)"
                 }.joined(separator: ", ")))
             }

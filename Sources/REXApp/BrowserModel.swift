@@ -1860,6 +1860,7 @@ final class BrowserModel {
 
     func close(sourceId: UUID) {
         let closed = source(sourceId)
+        let called = closed.map { [$0.name, shownName(of: $0)] } ?? []
         // A file opened again after it changed on disk is open twice: the
         // other's readers stay.
         if let closed, !sources.contains(where: { $0.id != sourceId && $0.path == closed.path }) {
@@ -1871,8 +1872,14 @@ final class BrowserModel {
         if selectedReadSource == sourceId { selectedRead = nil }
         if exportSourceId == sourceId { exportSourceId = nil }
         contigCoverage.removeAll { $0.id == sourceId }
-        if let closed, selectedNames.contains(where: { $0.source == closed.name }) {
-            selectedNames.removeAll { $0.source == closed.name }
+        // Its picked reads go with it. Those a session brought back know their
+        // BAM by its name alone, which another still open may have.
+        let stillCalled = sources.flatMap { [$0.name, shownName(of: $0)] }
+        let kept = selectedNames.filter {
+            $0.sourceID.map { $0 != sourceId } ?? (!called.contains($0.source) || stillCalled.contains($0.source))
+        }
+        if kept.count < selectedNames.count {
+            selectedNames = kept
             settings.selected = Set(selectedNames.map(\.hash))
             settings.selectedRecords = Set(selectedNames.compactMap(\.record))
         }
@@ -3585,11 +3592,9 @@ final class BrowserModel {
         if let kept = cardDetails.first(where: { $0.source == sourceId && $0.record == record })?.detail {
             detail = kept
         } else {
-            let position = Int(window.start[index]), hash = window.nameHash[index], key = readerKey(for: source)
+            let key = readerKey(for: source)
             let found = await Task.detached(priority: .userInitiated) {
-                try? ReaderPool.shared.withReader(key) { reader in
-                    try reader.detail(contig: contig, position: position, nameHash: hash, flag: record.flag)
-                }
+                try? ReaderPool.shared.withReader(key) { try $0.detail(contig: contig, record: record) }
             }.value
             guard let found = found ?? nil else { return nil }
             detail = found
@@ -3614,8 +3619,6 @@ final class BrowserModel {
         }
         // Reading one record can mean a network round trip on a remote source,
         // and doing that on the main actor froze the whole window on a click.
-        let position = Int(window.start[index])
-        let hash = window.nameHash[index]
         let record = window.recordKey(index)
         let key = readerKey(for: source)
         if selectedReadSource == sourceId, selectedReadRecord == record,
@@ -3635,9 +3638,7 @@ final class BrowserModel {
 
         Task {
             let found = await Task.detached(priority: .userInitiated) {
-                try? ReaderPool.shared.withReader(key) { reader in
-                    try reader.detail(contig: contig, position: position, nameHash: hash, flag: record.flag)
-                }
+                try? ReaderPool.shared.withReader(key) { try $0.detail(contig: contig, record: record) }
             }.value
             self.activity.end(job)
             // A later click has already been made.
@@ -3703,23 +3704,27 @@ final class BrowserModel {
             contig = loaded.window.locus.contig
             records = loaded.records
         } else {
-            guard let index = nameIndex, let reader else {
-                missed(sources.contains(where: { if case .building = $0.indexState { true } else { false } })
-                    ? "\(name) is not in view yet, still indexing"
-                    : "\(name) is not in view")
-                return
-            }
-            let hits = index.candidates(for: hash)
-            guard !hits.isEmpty else {
-                missed("No read named \(name) in this BAM")
+            // Then every BAM's name index, the first's before the others'. A
+            // file changed on disk is read no more, nor is an index of it.
+            let live = sources.filter { $0.changedOnDisk == nil }
+            let indexed = live.compactMap { source in source.nameIndex.map { (source: source, index: $0) } }
+            let found = indexed.lazy.map { (reader: $0.source.reader, hits: $0.index.candidates(for: hash)) }
+                .first { !$0.hits.isEmpty }
+            guard let (reader, hits) = found else {
+                let indexing = live.contains { if case .building = $0.indexState { true } else { false } }
+                missed(indexing ? "\(name) is not in view yet, still indexing"
+                    : indexed.isEmpty ? "\(name) is not in view"
+                    : "No read named \(name) in " + (sources.count == 1 ? "this BAM"
+                        : indexed.count == sources.count ? "these BAMs" : "view, or in the BAMs with a read name index"))
+                lookAmongUnaligned(name, in: indexed.map(\.source))
                 return
             }
             let contigId = hits[0].tid
-            guard let found = reader.referenceName(contigId) else {
+            guard let named = reader.referenceName(contigId) else {
                 reloadBoth()
                 return
             }
-            contig = found
+            contig = named
             // The index knows where each record starts, not where it ends.
             records = hits.filter { $0.tid == contigId }.map { (Int($0.position), Int($0.position) + 150, true) }
                 .sorted { $0.start < $1.start }
@@ -3748,6 +3753,26 @@ final class BrowserModel {
         status = elsewhere > 0
             ? "Pinned \(name), \(records.count) here, \(elsewhere) on other contigs"
             : "Pinned \(name), \(counted(records.count, "alignment"))"
+    }
+
+    /// Whether a read no name index has is in one of its BAMs unaligned: they
+    /// index aligned records alone, so it read as not in the BAM at all.
+    /// Looked for in the background among the records with no place, and said
+    /// in place of the miss, while that still shows.
+    private func lookAmongUnaligned(_ name: String, in bams: [BamSource]) {
+        let bams = bams.map { (name: shownName(of: $0), key: readerKey(for: $0)) }
+        let missed = status
+        guard !bams.isEmpty else { return }
+        Task {
+            let found = await Task.detached(priority: .userInitiated) {
+                bams.first { bam in
+                    (try? ReaderPool.shared.withReader(bam.key) { try $0.holdsUnplaced(readNamed: name) }) ?? false
+                }?.name
+            }.value
+            guard let found, self.status == missed else { return }
+            self.status = "\(name) is in \(found) but did not align, so it has no place to show"
+            self.log.info("focus", "found among the unaligned reads")
+        }
     }
 
     /// Every record of a read, its mate's among them, lifted to the top rows
@@ -4147,30 +4172,34 @@ final class BrowserModel {
         traceHiddenBySource = [:]
         traceIsFull = false
         guard !sources.isEmpty else { trace = nil; return }
-        trace = ReadTracer.inView(name: name, sources: sources.map {
-            (window: $0.window, contigs: $0.contigs.map(\.name), indexed: $0.nameIndex != nil, label: $0.name)
-        })
+        // A file changed on disk is read no more, and has what it was read of.
+        let inView = sources.map { source in
+            (part: ReadTracer.inView(name: name, in: source.id, window: source.window, contigs: source.contigs.map(\.name),
+                                     indexed: source.nameIndex != nil && source.changedOnDisk == nil),
+             key: source.changedOnDisk == nil ? readerKey(for: source) : nil, index: source.nameIndex, window: source.window)
+        }
+        trace = ReadTracer.trace(name: name, parts: inView.map(\.part))
         let generation = traceGeneration
-        // A file changed on disk is read no more, and one reader refused gave
-        // up the search in every BAM.
-        let inputs = liveSources.map { (key: readerKey(for: $0), index: $0.nameIndex, window: $0.window, label: $0.name) }
         Task {
-            let full = await Task.detached(priority: .userInitiated) { () -> ReadTrace? in
-                let pool = ReaderPool.shared
-                var borrowed: [(reader: BamReader, key: ReaderPool.Key)] = []
-                defer { for held in borrowed { pool.giveBack(held.reader, for: held.key) } }
-                for input in inputs {
-                    guard let reader = try? pool.borrow(input.key) else { return nil }
-                    borrowed.append((reader, input.key))
+            let full = await Task.detached(priority: .userInitiated) { () -> ReadTrace in
+                var parts: [ReadTracer.Part] = [], unread: [UUID: String] = [:]
+                for bam in inView {
+                    guard let key = bam.key else { parts.append(bam.part); continue }
+                    do {
+                        parts.append(try ReaderPool.shared.withReader(key) {
+                            try ReadTracer.part(of: name, in: bam.part.source, reader: $0, index: bam.index, window: bam.window)
+                        })
+                    } catch {
+                        // The others are looked in all the same.
+                        parts.append(bam.part)
+                        unread[bam.part.source] = "\(error)"
+                    }
                 }
-                return ReadTracer.trace(name: name, sources: zip(borrowed, inputs).map {
-                    (reader: $0.reader, index: $1.index, window: $1.window, label: $1.label)
-                })
+                return ReadTracer.trace(name: name, parts: parts, unread: unread)
             }.value
-            // A later search has started, or this one could not be read.
+            // A later search has started.
             guard generation == self.traceGeneration else { return }
             self.traceIsFull = true
-            guard let full else { return }
             // Read in full from the name index, it holds what the view's
             // filters leave out, so they are applied here as at a fetch.
             let shown = full.following(self.rules.filter)
@@ -4184,7 +4213,7 @@ final class BrowserModel {
     @PerceptionIgnored private var traceGeneration = 0
     /// Alignments of the traced read the Filter panel hides.
     private(set) var traceHidden = 0
-    private(set) var traceHiddenBySource: [String: Int] = [:]
+    private(set) var traceHiddenBySource: [UUID: Int] = [:]
     private(set) var traceIsFull = false
 
     func go(to entry: ReadTraceEntry) {
@@ -4243,12 +4272,11 @@ final class BrowserModel {
         let hash = window.nameHash[index]
         let record: AlignmentWindow.RecordKey? = settings.selectionGrabsMates ? nil : window.recordKey(index)
 
-        let isIn = record.map { settings.selectedRecords.contains($0) } ?? settings.selected.contains(hash)
-        if isIn {
+        if settings.picks(index, of: window) {
             guard !adding else { return }
             if let record {
-                settings.selectedRecords.remove(record)
-                selectedNames.removeAll { $0.record == record }
+                settings.selectedRecords.subtract([record, record.anyCigar])
+                selectedNames.removeAll { $0.record == record || $0.record == record.anyCigar }
                 if !settings.selectedRecords.contains(where: { $0.nameHash == hash }) { settings.selected.remove(hash) }
             } else {
                 settings.selected.remove(hash)
@@ -4265,7 +4293,7 @@ final class BrowserModel {
             }
             let entry = SelectedRead(hash: hash, name: "",
                                      locus: "\(contig):\(Coordinates.grouped(position + 1))",
-                                     source: source.name, record: record, sourceID: source.id, places: places)
+                                     source: shownName(of: source), record: record, sourceID: source.id, places: places)
             selectedNames.append(entry)
             nameSelected(entry, key: readerKey(for: source), contig: contig, position: position)
         }
@@ -4276,7 +4304,7 @@ final class BrowserModel {
     /// Takes reads one by one, or with their mates and other alignments.
     /// What was picked is kept across the switch, where it was cleared
     /// unasked: records become their reads, and reads the records of them in
-    /// view, the ones outlined.
+    /// view, the ones outlined. A read with none in view is let go, and said.
     func setSelectionGrabsMates(_ grabs: Bool) {
         guard grabs != settings.selectionGrabsMates else { return }
         if grabs {
@@ -4293,23 +4321,28 @@ final class BrowserModel {
             var kept: [SelectedRead] = []
             var records = Set<AlignmentWindow.RecordKey>()
             for entry in selectedNames {
-                for source in sources {
-                    guard let window = source.window else { continue }
+                for (source, window) in sources.flatMap({ source in
+                    [source.window, source.compareWindow].compactMap { $0 }.map { (source, $0) }
+                }) {
                     for i in 0..<window.count where window.nameHash[i] == entry.hash {
                         let key = window.recordKey(i)
                         guard records.insert(key).inserted else { continue }
                         let start = Int(window.start[i])
                         kept.append(SelectedRead(hash: entry.hash, name: entry.name,
                                                  locus: "\(window.locus.contig):\(Coordinates.grouped(start + 1))",
-                                                 source: source.name, record: key, sourceID: source.id,
+                                                 source: shownName(of: source), record: key, sourceID: source.id,
                                                  places: [Locus(contig: window.locus.contig, start: start, end: start + 1)]))
                     }
                 }
             }
+            let letGo = Set(selectedNames.map(\.hash)).subtracting(kept.map(\.hash)).count
             selectedNames = kept
             settings.selectedRecords = records
             settings.selected = Set(kept.map(\.hash))
+            if letGo > 0 { log.info("select", "\(counted(letGo, "read")) not in view let go") }
+            status = "\(kept.count) selected" + (letGo > 0 ? ", \(counted(letGo, "read")) not in view let go" : "")
         }
+        if grabs { status = "\(selectedNames.count) selected" }
         settings.selectionGrabsMates = grabs
     }
 
@@ -4327,7 +4360,7 @@ final class BrowserModel {
         /// when picked with its mates. An export looks there as well as in
         /// view, so a read picked before a pan or a zoom still goes.
         var places: [Locus] = []
-        var id: String { record.map { "\($0.nameHash)-\($0.position)-\($0.flag)" } ?? "\(hash)" }
+        var id: String { record.map { "\($0.nameHash)-\($0.position)-\($0.flag)-\($0.cigar)" } ?? "\(hash)" }
     }
 
     private(set) var selectedNames: [SelectedRead] = []
@@ -4338,16 +4371,19 @@ final class BrowserModel {
             let named = await Task.detached(priority: .userInitiated) { () -> Result<String?, Error> in
                 Result { try ReaderPool.shared.withReader(key) { try $0.detail(contig: contig, position: position, nameHash: hash, flag: entry.record?.flag)?.name } }
             }.value
-            guard let at = self.selectedNames.firstIndex(where: { $0.id == entry.id && $0.name.isEmpty }) else { return }
+            // By the name's hash: With mates may have been switched meanwhile,
+            // which makes a record its read, or a read its records.
+            let unnamed = self.selectedNames.indices.filter { self.selectedNames[$0].hash == hash && self.selectedNames[$0].name.isEmpty }
+            guard !unnamed.isEmpty else { return }
             switch named {
             case .success(let name?):
-                self.selectedNames[at].name = name
+                for at in unnamed { self.selectedNames[at].name = name }
             case .success(nil):
-                self.selectedNames[at].nameError = "Read not found; select it again"
+                for at in unnamed { self.selectedNames[at].nameError = "Read not found; select it again" }
                 self.diagnostics.record(.warning, what: "A selected read was not found again",
                                         detail: "No record at \(entry.locus) has its name.", remedy: "Select it again.")
             case .failure(let error):
-                self.selectedNames[at].nameError = "Could not load the name; select it again"
+                for at in unnamed { self.selectedNames[at].nameError = "Could not load the name; select it again" }
                 self.diagnostics.record(error, what: "Could not read a selected read's name", remedy: "Select it again.")
             }
         }

@@ -129,7 +129,7 @@ import Testing
             // Every mapped record is there to be passed over, the unmapped mate alone left out.
             #expect(window.count == 7, "\(engine)")
             let view = Locus(contig: "chr1", start: 90, end: 200)
-            #expect(Set(window.recordsWithUnmappedMates(overlapping: view)) == [
+            #expect(Set(window.recordsWithUnmappedMates(overlapping: view).map(\.anyCigar)) == [
                 AlignmentWindow.RecordKey(nameHash: NameHash.of("kept"), position: 100, flag: 73),
                 AlignmentWindow.RecordKey(nameHash: NameHash.of("reverse"), position: 102, flag: 153),
             ], "\(engine)")

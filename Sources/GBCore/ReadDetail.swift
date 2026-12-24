@@ -198,14 +198,45 @@ extension BamReader {
     /// Re-reads one alignment at a known position and returns its full detail.
     public func detail(contig: String, position: Int, nameHash wanted: UInt64, flag: UInt16? = nil) throws -> ReadDetail? {
         var found: ReadDetail?
-        try forEachRecord(region: "\(contig):\(position + 1)-\(position + 1)") { record in
-            guard flag.map({ record.flag == $0 }) ?? !record.isUnmapped,
-                  Int(record.position) == position,
-                  record.withQueryNameBytes({ NameHash.of($0) }) == wanted else { return true }
+        try forEachRecord(of: wanted, contig: contig, position: position) { record in
+            guard flag.map({ record.flag == $0 }) ?? !record.isUnmapped else { return true }
             found = self.makeDetail(record)
             return false
         }
         return found
+    }
+
+    /// The full detail of one record a window holds.
+    public func detail(contig: String, record key: AlignmentWindow.RecordKey) throws -> ReadDetail? {
+        var found: ReadDetail?
+        try forEachRecord(of: key.nameHash, contig: contig, position: Int(key.position)) { record in
+            guard record.flag == key.flag,
+                  key.cigar == 0 || Cigar.hash(Cigar.operations(of: record)) == key.cigar else { return true }
+            found = self.makeDetail(record)
+            return false
+        }
+        return found
+    }
+
+    /// Every alignment of a read that starts at a position: both of a pair
+    /// whose reads start together, and each of a read spliced several ways.
+    func details(contig: String, position: Int, nameHash wanted: UInt64) throws -> [ReadDetail] {
+        var found: [ReadDetail] = []
+        try forEachRecord(of: wanted, contig: contig, position: position) { record in
+            if !record.isUnmapped { found.append(self.makeDetail(record)) }
+            return true
+        }
+        return found
+    }
+
+    /// Visits a read's records that start at a position, until `body` says to stop.
+    private func forEachRecord(of wanted: UInt64, contig: String, position: Int,
+                               _ body: (UnsafeMutablePointer<bam1_t>) -> Bool) throws {
+        try forEachRecord(region: "\(contig):\(position + 1)-\(position + 1)") { record in
+            guard Int(record.position) == position,
+                  record.withQueryNameBytes({ NameHash.of($0) }) == wanted else { return true }
+            return body(record)
+        }
     }
 
     /// The most records of the unplaced tail one search for mates reads.
@@ -278,6 +309,18 @@ extension BamReader {
         var stoppedShort = false
         if found.count < keys.count { stoppedShort = try forEachUnplaced(limit: unplacedLimit, accept) }
         return (found.keys.sorted().compactMap { found[$0] }, stoppedShort)
+    }
+
+    /// Whether a read is among the records with no place, as one of a pair
+    /// neither end of which aligned, looking through at most `limit` of them.
+    public func holdsUnplaced(readNamed name: String, limit: Int = unplacedSearchLimit) throws -> Bool {
+        let wanted = NameHash.of(name)
+        var found = false
+        _ = try forEachUnplaced(limit: limit) { record in
+            found = record.withQueryNameBytes { NameHash.of($0) } == wanted
+            return !found
+        }
+        return found
     }
 
     /// Visits the unplaced tail, at most `limit` records of it, asking

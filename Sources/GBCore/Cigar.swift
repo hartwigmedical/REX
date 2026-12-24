@@ -15,6 +15,12 @@ enum Cigar {
         return text.isEmpty ? "*" : text
     }
 
+    /// A CIGAR as a number, the same from one launch to the next, as a session
+    /// keeps it. Never 0, which stands for one not known.
+    static func hash<C: Sequence>(_ operations: C) -> UInt32 where C.Element == UInt32 {
+        max(1, operations.reduce(0x811c_9dc5) { ($0 ^ $1) &* 0x0100_0193 })
+    }
+
     /// Counts a record's aligned bases into a difference array over `span`: one
     /// more where each aligned block starts and one less just past its end.
     /// Only M, = and X count; a deletion or an N gap has no read bases, and

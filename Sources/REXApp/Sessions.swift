@@ -73,12 +73,14 @@ extension BrowserModel {
         tab.highlighted = settings.highlighted.sorted().map(Session.hex)
         tab.selection = selectedNames.filter { !$0.name.isEmpty }.map {
             Session.Pick(name: $0.name, locus: $0.locus, bam: $0.source,
-                         position: $0.record.map { Int($0.position) }, flag: $0.record.map { Int($0.flag) })
+                         position: $0.record.map { Int($0.position) }, flag: $0.record.map { Int($0.flag) },
+                         cigar: $0.record?.cigar)
         }
         tab.selected = settings.selected.sorted().map(Session.hex)
         tab.selectionGrabsMates = settings.selectionGrabsMates
         if let read = selectedRead, let source = selectedReadSource, let bam = bams[source] {
-            tab.read = Session.Read(bam: bam, name: read.name, position: read.position, flag: Int(read.flag))
+            tab.read = Session.Read(bam: bam, name: read.name, position: read.position, flag: Int(read.flag),
+                                    cigar: selectedReadRecord?.cigar)
         }
         tab.trace = trace?.name
         tab.panel = openPanel?.caseName
@@ -295,7 +297,7 @@ extension BrowserModel {
             let hash = NameHash.of(pick.name)
             let record = pick.position.flatMap { position in
                 pick.flag.map { AlignmentWindow.RecordKey(nameHash: hash, position: Int32(clamping: position),
-                                                          flag: UInt16(clamping: $0)) }
+                                                          flag: UInt16(clamping: $0), cigar: pick.cigar ?? 0) }
             }
             return SelectedRead(hash: hash, name: pick.name, locus: pick.locus, source: pick.bam, record: record)
         }
@@ -321,7 +323,8 @@ extension BrowserModel {
             func find(_ window: AlignmentWindow?) -> Int? {
                 guard let window else { return nil }
                 let named = (0..<window.count).filter { window.nameHash[$0] == hash && Int(window.flag[$0]) == read.flag }
-                return named.first { Int(window.start[$0]) == read.position } ?? named.first
+                let there = named.filter { Int(window.start[$0]) == read.position }
+                return there.first { window.recordKey($0).cigar == read.cigar } ?? there.first ?? named.first
             }
             if let index = find(source.window) {
                 inspect(sourceId: source.id, index: index)

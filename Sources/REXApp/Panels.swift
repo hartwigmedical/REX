@@ -251,10 +251,11 @@ struct ReadInspector: View {
         return rows
     }
 
-    @ViewBuilder private func otherBam(_ source: String, in trace: ReadTrace) -> some View {
-        let entries = trace.entries(from: source)
-        let hidden = model.traceHiddenBySource[source] ?? 0
-        panelCard("Also in \(source)", titleIsAName: true) {
+    @ViewBuilder private func otherBam(_ source: BamSource, in trace: ReadTrace) -> some View {
+        let entries = trace.entries(from: source.id)
+        let hidden = model.traceHiddenBySource[source.id] ?? 0
+        let unread = trace.unreadSources[source.id]
+        panelCard("Also in \(model.shownName(of: source))", titleIsAName: true) {
             if !entries.isEmpty {
                 SelectableText(traceText(entries), onLink: { link in
                     if let index = Int(link), entries.indices.contains(index) { model.go(to: entries[index]) }
@@ -269,11 +270,18 @@ struct ReadInspector: View {
                     ThinkingOrb(state: .searching, size: 10)
                     Text("Looking").panelNote()
                 }
-            } else if hidden == 0 {
-                Text(trace.partialSources.contains(source)
+            } else if hidden == 0, unread == nil {
+                Text(source.changedOnDisk != nil
+                     ? "Not in view, and its file changed on disk, so the rest of it was not searched"
+                     : trace.partialSources.contains(source.id)
                      ? "Not in view, and without its read name index the rest of it was not searched"
                      : "Not in this BAM")
                     .panelNote()
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+            if let unread {
+                Text("Could not search this BAM: \(unread)")
+                    .panelWarning()
                     .fixedSize(horizontal: false, vertical: true)
             }
             if hidden > 0 {
@@ -508,8 +516,7 @@ struct ReadInspector: View {
             }
 
             if model.sources.count > 1, let trace = model.trace, trace.name == read.name {
-                let own = sourceId.flatMap { model.source($0)?.name }
-                ForEach(model.sources.map(\.name).filter { $0 != own }, id: \.self) { other in
+                ForEach(model.sources.filter { $0.id != sourceId }) { other in
                     WithPerceptionTracking { otherBam(other, in: trace) }
                 }
             }
@@ -609,18 +616,20 @@ struct TracePanel: View {
                         .panelNote()
                 }
 
-                ForEach(trace.sources, id: \.self) { source in
-                    let entries = trace.entries(from: source)
-                    panelCard(source, titleIsAName: true) {
-                        // A click on a place goes there; the rest selects as text.
-                        SelectableText(traceText(entries), onLink: { link in
-                            if let index = Int(link), entries.indices.contains(index) { model.go(to: entries[index]) }
-                        }) { index in
-                            if entries.indices.contains(index) {
-                                CopyButton(value: entries[index].locusString, label: "Copy locus")
+                ForEach(model.sources.filter { trace.sources.contains($0.id) }) { source in
+                    WithPerceptionTracking {
+                        let entries = trace.entries(from: source.id)
+                        panelCard(model.shownName(of: source), titleIsAName: true) {
+                            // A click on a place goes there; the rest selects as text.
+                            SelectableText(traceText(entries), onLink: { link in
+                                if let index = Int(link), entries.indices.contains(index) { model.go(to: entries[index]) }
+                            }) { index in
+                                if entries.indices.contains(index) {
+                                    CopyButton(value: entries[index].locusString, label: "Copy locus")
+                                }
                             }
+                            .tourTarget("traceText")
                         }
-                        .tourTarget("traceText")
                     }
                 }
 
@@ -709,7 +718,8 @@ struct SelectionPanel: View {
                 .uiControlSize(.small)
                 .tourTarget("grabMates")
                 .help("Off, a command click takes the one record clicked; on, the read with its mate and its "
-                      + "other alignments, as they share its name. Switching clears the selection.")
+                      + "other alignments, as they share its name. Switched, what is picked is kept: on, each record "
+                      + "becomes its read, and off, each read its records in view.")
             Button("Open Unmapped Mates Window…") {
                 UnmappedMatesWindow.open(model: model)
                 if !model.selectedNames.isEmpty { model.unmappedStack.collect(from: model) }
@@ -1226,17 +1236,19 @@ struct SettingsPanel: View {
                         + "under 4 GB; a bigger one, as for a whole genome, waits for a yes here. Kept in REX's own "
                         + "folder, never beside a BAM, and built again when a BAM changes.") {
                 ForEach(model.sources.filter { if case .waiting = $0.indexState { true } else { false } }) { source in
-                    if case .waiting(let bytes) = source.indexState {
-                        HStack(spacing: 6) {
-                            Text(source.name).font(.ui(size: 10)).cutShort(.middle)
-                                .namesASample()
-                            Spacer()
-                            Button("Build, about \(ByteCountFormatter.string(fromByteCount: bytes, countStyle: .file))") {
-                                source.buildNameIndexIfNeeded(activity: model.activity, diagnostics: model.diagnostics,
-                                                              log: model.log, asked: true)
+                    WithPerceptionTracking {
+                        if case .waiting(let bytes) = source.indexState {
+                            HStack(spacing: 6) {
+                                Text(model.shownName(of: source)).font(.ui(size: 10)).cutShort(.middle)
+                                    .namesASample()
+                                Spacer()
+                                Button("Build, about \(ByteCountFormatter.string(fromByteCount: bytes, countStyle: .file))") {
+                                    source.buildNameIndexIfNeeded(activity: model.activity, diagnostics: model.diagnostics,
+                                                                  log: model.log, asked: true)
+                                }
+                                .uiControlSize(.small)
+                                .help("Reads the whole BAM once, in the background, to find any read in it by name")
                             }
-                            .uiControlSize(.small)
-                            .help("Reads the whole BAM once, in the background, to find any read in it by name")
                         }
                     }
                 }
@@ -2697,10 +2709,11 @@ struct ExportPanel: View {
     private var source: some View {
         panelCard("What to export") {
             if model.sources.count > 1 {
+                let bams = model.sources.map { (id: $0.id, name: model.shownName(of: $0)) }
                 Picker("From", selection: Binding(
                     get: { model.exportSource?.id },
                     set: { model.exportSourceId = $0 })) {
-                    ForEach(model.sources) { Text($0.fileName).tag(Optional($0.id)) }
+                    ForEach(bams, id: \.id) { Text($0.name).tag(Optional($0.id)) }
                 }
                 .uiControlSize(.small)
                 .help("The BAM the reads are exported from")

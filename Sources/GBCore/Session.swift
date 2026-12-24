@@ -215,32 +215,37 @@ public struct Session: Sendable, Equatable, Codable {
         public var locus: String
         public var bam: String
         /// The one record, when it was picked without its mate: its first
-        /// base, from 0, and its flag.
+        /// base, from 0, its flag and its CIGAR, hashed.
         public var position: Int?
         public var flag: Int?
+        public var cigar: UInt32?
 
-        public init(name: String, locus: String, bam: String, position: Int? = nil, flag: Int? = nil) {
+        public init(name: String, locus: String, bam: String, position: Int? = nil, flag: Int? = nil, cigar: UInt32? = nil) {
             self.name = name
             self.locus = locus
             self.bam = bam
             self.position = position
             self.flag = flag
+            self.cigar = cigar
         }
     }
 
     /// The read open in the Read pane: which BAM, from 0, and which of its
-    /// name's records, by its first base, from 0, and its flag.
+    /// name's records, by its first base, from 0, its flag and its CIGAR,
+    /// hashed.
     public struct Read: Sendable, Equatable, Codable {
         public var bam: Int
         public var name: String
         public var position: Int
         public var flag: Int
+        public var cigar: UInt32?
 
-        public init(bam: Int, name: String, position: Int, flag: Int) {
+        public init(bam: Int, name: String, position: Int, flag: Int, cigar: UInt32? = nil) {
             self.bam = bam
             self.name = name
             self.position = position
             self.flag = flag
+            self.cigar = cigar
         }
     }
 

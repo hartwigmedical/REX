@@ -171,8 +171,9 @@ public enum Exporter {
                 if let records = selection.records {
                     let key = AlignmentWindow.RecordKey(nameHash: hash,
                                                         position: Int32(truncatingIfNeeded: record.pointee.core.pos),
-                                                        flag: record.pointee.core.flag)
-                    guard records.contains(key) else { return false }
+                                                        flag: record.pointee.core.flag,
+                                                        cigar: Cigar.hash(Cigar.operations(of: record)))
+                    guard records.holds(key) else { return false }
                 }
             }
             return true

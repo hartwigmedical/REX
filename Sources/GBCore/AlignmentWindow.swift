@@ -1644,19 +1644,28 @@ public struct AlignmentWindow: Sendable {
     }
 
     /// One record, told from its mate and its other alignments, which share
-    /// its name: by name, place and flags.
+    /// its name: by name, place, flags and CIGAR, as a read spliced two ways
+    /// can have two alignments from the same base with the same flags.
     public struct RecordKey: Hashable, Sendable {
         public let nameHash: UInt64
         public let position: Int32
         public let flag: UInt16
-        public init(nameHash: UInt64, position: Int32, flag: UInt16) {
+        /// Its CIGAR, hashed. 0 is any, as a session saved without one has it.
+        public let cigar: UInt32
+        public init(nameHash: UInt64, position: Int32, flag: UInt16, cigar: UInt32 = 0) {
             self.nameHash = nameHash
             self.position = position
             self.flag = flag
+            self.cigar = cigar
         }
+
+        /// The same record, whatever its CIGAR.
+        public var anyCigar: RecordKey { RecordKey(nameHash: nameHash, position: position, flag: flag) }
     }
 
-    public func recordKey(_ i: Int) -> RecordKey { RecordKey(nameHash: nameHash[i], position: start[i], flag: flag[i]) }
+    public func recordKey(_ i: Int) -> RecordKey {
+        RecordKey(nameHash: nameHash[i], position: start[i], flag: flag[i], cigar: Cigar.hash(operations(i)))
+    }
 
     /// Depth over the part of `view` the window holds, as the coverage track
     /// counts it.
@@ -2094,4 +2103,9 @@ public enum ReadPoint: Equatable, Sendable {
     case base(position: Int, queryOffset: Int, clipped: Bool)
     case deletion(position: Int)
     case insertion(after: Int, queryOffset: Int, length: Int)
+}
+
+extension Set where Element == AlignmentWindow.RecordKey {
+    /// Whether a record is among those picked, by its CIGAR where that was kept.
+    public func holds(_ record: Element) -> Bool { contains(record) || contains(record.anyCigar) }
 }

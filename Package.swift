@@ -5,10 +5,12 @@ let package = Package(
     name: "REX",
     platforms: [.macOS(.v13)],
     // swift-testing is fetched rather than assumed: it ships with Xcode, and
-    // this project has to stay testable with Command Line Tools alone, which
-    // carry neither it nor XCTest.
+    // this project has to stay testable with Command Line Tools alone, whose
+    // copy SwiftPM does not find. It is held to 6.2: in 0.99.0, #expect passed
+    // two Bools compared whatever they were, and 6.3 links a library that
+    // SwiftPM finds in Xcode only.
     dependencies: [
-        .package(url: "https://github.com/swiftlang/swift-testing.git", from: "0.10.0"),
+        .package(url: "https://github.com/swiftlang/swift-testing.git", .upToNextMinor(from: "6.2.4")),
         // Updates for the app, checked only if the person agrees: see Updates.swift.
         .package(url: "https://github.com/sparkle-project/Sparkle", from: "2.6.0"),
         // Observation, which REX's models are built on, for macOS 13, where

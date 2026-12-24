@@ -651,8 +651,8 @@ final class VariantTrackView: NSView {
     private static var laneHeight: CGFloat { 13 * Theme.uiScale }
     private static let thinnestLane: CGFloat = 5
     /// Where each variant was drawn, for a click to find.
-    private var drawn: [(index: Int, rect: NSRect)] = []
-    private func variant(at point: NSPoint) -> Variant? {
+    private(set) var drawn: [(index: Int, rect: NSRect)] = []
+    func variant(at point: NSPoint) -> Variant? {
         // The last drawn is on top where lanes are shared.
         drawn.last { $0.rect.contains(point) }.map { variants[$0.index] }
     }
@@ -693,25 +693,42 @@ final class VariantTrackView: NSView {
         // Lanes taken first, then their height: as tall as a label wants when
         // they all fit, thinner when they do not, and shared only past that,
         // so one lane more than fit at their thinnest is as many as matter.
-        // A breakend's lane is kept free past the label beside it.
+        // A breakend's lane is kept free past the label beside it; the last,
+        // which takes all the rest, never is.
         let room = bounds.height - 4
         let most = max(1, Int(room / Self.thinnestLane)) + 1
         var free: [CGFloat] = []
         let lanes = variants.map { variant -> Int in
             let (x0, mark) = extent(variant)
-            let x1 = variant.kind.isInterval ? mark : mark + 3 + width(variant.label)
             let lane = free.firstIndex { $0 < x0 - 2 } ?? min(free.count, most - 1)
+            let x1 = lane == most - 1 ? .infinity : variant.kind.isInterval ? mark : mark + 3 + width(variant.label)
             if lane == free.count { free.append(x1) } else { free[lane] = x1 }
             return lane
         }
         let height = min(Self.laneHeight, max(Self.thinnestLane, room / CGFloat(max(1, free.count))))
         let fitting = max(1, Int(room / height))
 
-        for (index, (variant, lane)) in zip(variants, lanes).enumerated() {
-            let colour = Theme.variant(variant.kind)
-            let (x0, x1) = extent(variant)
-            let y = 2 + CGFloat(min(lane, fitting - 1)) * height
+        // A mark wholly under later ones is left out: a chromosome's few
+        // hundred thousand calls land on a few thousand pixels. Last first,
+        // `hidden` is the stretch of each lane the marks after it fill.
+        func isSelected(_ variant: Variant) -> Bool { selected.map { $0.start == variant.start && $0 == variant } ?? false }
+        var hidden = [(from: CGFloat, to: CGFloat)](repeating: (0, 0), count: fitting)
+        var shown: [(index: Int, y: CGFloat, rect: NSRect)] = []
+        for index in variants.indices.reversed() {
+            let lane = min(lanes[index], fitting - 1)
+            let (x0, x1) = extent(variants[index])
+            let y = 2 + CGFloat(lane) * height
             let rect = scale.pixelRect(from: x0, to: x1, y: y, height: height - 2)
+            let (from, to) = hidden[lane]
+            if rect.minX >= from, rect.maxX <= to, !isSelected(variants[index]) { continue }
+            shown.append((index, y, rect))
+            guard variants[index].isPass else { continue }
+            hidden[lane] = rect.minX <= to && rect.maxX >= from ? (min(from, rect.minX), max(to, rect.maxX)) : (rect.minX, rect.maxX)
+        }
+
+        for (index, y, rect) in shown.reversed() {
+            let variant = variants[index]
+            let colour = Theme.variant(variant.kind)
             if variant.isPass {
                 colour.setFill()
                 rect.fill()
@@ -721,7 +738,7 @@ final class VariantTrackView: NSView {
                 colour.setStroke()
                 NSBezierPath(rect: rect.insetBy(dx: 0.5, dy: 0.5)).stroke()
             }
-            if let selected, variant.start == selected.start, variant == selected {
+            if isSelected(variant) {
                 Theme.selection.setStroke()
                 let ring = NSBezierPath(rect: rect.insetBy(dx: -1.5, dy: -1.5))
                 ring.lineWidth = 1.5

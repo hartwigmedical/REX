@@ -77,6 +77,22 @@ test('a shared server gives each person a session of their own and grants nothin
   assert.equal((await rpc(base, a, { method: 'capabilities' })).status, 401);
 });
 
+test('what one person has open on a shared server is known to their own session alone', async t => {
+  const calls = [];
+  const { base, stop } = await listening({ engineFactory: (executable, env) => ({ close() {}, requestRaw: async input => { calls.push([env.REX_WEB_SCRATCH, input]); return { type: 'json', payload: Buffer.from('{}'), engineMs: 0 }; } }) });
+  t.after(stop);
+  const a = await session(base), b = await session(base), holds = (token, body) => post(base, '/api/holds', { page: 'page', turn: 1, ...body }, { 'X-REX-Token': token });
+  await holds(a, { files: [{ path: 'gs://bucket-a/theirs.bam', id: 's1' }], names: ['theirs.bam'] });
+  await rpc(base, b, { method: 'export', path: 'gs://bucket-b/own.bam', output: 'out.bam' });
+  assert.deepEqual([calls[0][1].protecting, calls[0][1].protectingNames], [[], []]);
+  await rpc(base, a, { method: 'export', path: 'gs://bucket-b/own.bam', output: 'out.bam' });
+  assert.deepEqual([calls[1][1].protecting, calls[1][1].protectingNames], [['gs://bucket-a/theirs.bam'], ['theirs.bam']]);
+  // Nor does one person's page closing let go of the other's files.
+  await holds(b, { turn: 2, left: true }); assert.equal(calls.length, 2);
+  await holds(a, { turn: 2, left: true }); assert.deepEqual(calls.slice(2).map(([scratch, input]) => [scratch, input.method]), [[calls[1][0], 'close'], [calls[1][0], 'close']]);
+  assert.equal((await holds('f'.repeat(64), { files: [] })).status, 401);
+});
+
 test('a shared server’s engines read only what the person gives, and twenty sessions work at once', { skip: !fixture || !engine }, async t => {
   const allowed = path.dirname(fixture), outside = await mkdtemp(path.join(tmpdir(), 'rex-outside-'));
   await writeFile(path.join(outside, 'elsewhere.bam'), 'not a BAM');

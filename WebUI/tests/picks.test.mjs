@@ -47,6 +47,9 @@ test('two alignments of one read that start at one base with the same flags are 
   // A session kept before CIGARs were has a record without one, which is either.
   assert.ok(sameRecord({ ...records[1], cigarHash: undefined }, records[0]));
   assert.ok(await ask({ method: 'read', path: bam, ...records[1], cigarHash: undefined }));
+  const written = await ask({ method: 'export', path: bam, contig: 'chr1', start: 1400, end: 2200, rules: everything, format: 'bam', output: bam.replace('two', 'one'),
+    records: [[records[1].hash, records[1].position, records[1].flag, records[1].cigarHash]] });
+  assert.equal(written.records, 1);
 });
 
 test('a view’s reads are given to a batch whole, one record for each end of each, past the rows the page holds', { skip }, async t => {

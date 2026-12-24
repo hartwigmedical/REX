@@ -213,6 +213,25 @@ function showWaits() {
   if (genome) { $('#genome-status').hidden = false; setText($('#genome-status'), genome); }
   $('#health').title = said[0] && !$('#health').classList.contains('failing') ? said[0].line : 'Problems';
 }
+/**
+ * What this page has open, said to the server each time it changes, under the page's own name: no page knows another's, so
+ * the server keeps Export and Slice off a file open in any tab, and lets go the files of a tab that is closed.
+ */
+let holdsSaid = '', holdsTurn = 0;
+function sayHolds(left = false) {
+  if (!token) return;
+  const files = [...state.sources.filter(source => source.path && !source.demo).map(source => ({ path: source.path!, index: source.index, id: source.id })),
+    ...[...openingPaths, ...state.tracks.map(track => track.path), ...(state.fusionsFile ? [state.fusionsFile] : [])].map(path => ({ path }))];
+  const holds = JSON.stringify(left ? { left } : { files, names: protectedNames() });
+  if (holds === holdsSaid) return;
+  holdsSaid = holds;
+  // Kept alive past the page's end: its last word is what lets its files go.
+  fetch('/api/holds', { method: 'POST', keepalive: left, headers: { 'Content-Type': 'application/json', 'X-REX-Token': token }, body: `{"page":"${waitPrefix}","turn":${++holdsTurn},${holds.slice(1)}` })
+    .then(response => { if (!response.ok) throw new Error(); }).catch(() => { if (holdsSaid === holds) holdsSaid = ''; });
+}
+window.addEventListener('pagehide', () => sayHolds(true));
+// A page the browser kept, gone back to, has its files open again.
+window.addEventListener('pageshow', event => { if (event.persisted) sayHolds(); });
 /** A failure, its own words kept for the Problems panel. */
 const failed = (method: string, error: any) => log('error', method, 'A failure, in the Problems panel', error?.message ?? String(error));
 /** A request a newer one replaced, or one stopped, which says nothing: what replaced it, or the person, speaks for it. */
@@ -1015,11 +1034,14 @@ function trackMenu(pane: string, body: HTMLElement, event: MouseEvent) {
 function attachSweep(view: TrackView) {
   const body = view.element.querySelector<HTMLElement>('.track-body')!;
   let sweep: { x: number; y: number; band?: HTMLElement } | null = null;
-  body.addEventListener('pointerdown', event => { if (event.button === 0 && (event.metaKey || event.ctrlKey)) { sweep = { x: event.clientX, y: event.clientY }; body.setPointerCapture(event.pointerId); } });
+  body.addEventListener('pointerdown', event => { if (event.button === 0 && (event.metaKey || event.ctrlKey)) sweep = { x: event.clientX, y: event.clientY }; });
   body.addEventListener('pointermove', event => {
+    if (sweep && !sweep.band && !(event.buttons & 1)) sweep = null;
     if (!sweep || Math.abs(event.clientX - sweep.x) + Math.abs(event.clientY - sweep.y) <= 2) return;
     const box = body.getBoundingClientRect();
-    if (!sweep.band) { sweep.band = document.createElement('div'); sweep.band.className = 'sweep-rect'; body.append(sweep.band); }
+    // The pointer is held once it is dragged and not from its press: Chrome gives the click of one held to its holder, and
+    // the read under a command click never had it.
+    if (!sweep.band) { body.setPointerCapture(event.pointerId); sweep.band = document.createElement('div'); sweep.band.className = 'sweep-rect'; body.append(sweep.band); }
     Object.assign(sweep.band.style, { left: Math.min(sweep.x, event.clientX) - box.left + 'px', top: Math.min(sweep.y, event.clientY) - box.top + 'px', width: Math.abs(event.clientX - sweep.x) + 'px', height: Math.abs(event.clientY - sweep.y) + 'px' });
   });
   body.addEventListener('pointerup', event => {
@@ -2644,16 +2666,33 @@ async function runRealign() {
 // Export: reads written out as a BAM with its index, or as a table of chosen columns and tags.
 const exportColumnNames = ['read_name', 'source', 'contig', 'position', 'end_position', 'strand', 'mapq', 'flag', 'cigar', 'left_clip', 'right_clip', 'mate_contig', 'mate_position', 'insert_size', 'alignment_type', 'pair_end', 'read_length', 'sequence', 'qualities'];
 const defaultExportColumns = ['read_name', 'source', 'contig', 'position', 'strand', 'mapq', 'cigar', 'alignment_type'];
-const exportPreview = { samtools: '', header: '', tags: null as string[] | null, tagsKey: '', last: null as { output: string; records: number; index?: string | null } | null, writing: false };
-const exportSource = () => state.sources.find(source => source.id === state.settings.exportFrom && !source.demo) ?? state.sources.find(source => source.kind === 'bam' && !source.demo);
+interface Written { output: string; records: number; index?: string | null; namesProblem?: string }
+const exportPreview = { samtools: null as string | null, notes: [] as string[], header: '', tags: null as string[] | null, tagsKey: '', last: null as Written | null, writing: false };
+/** What export reads: the BAM chosen, else the one the open read came from, else the first. */
+const exportSource = () => bamSources().find(source => source.id === state.settings.exportFrom) ?? bamSources().find(source => source === state.read?.source) ?? bamSources()[0];
 const exportStem = () => { const view = state.locus; return `${(exportSource()?.label ?? 'reads').replace(/\.(bam|cram)$/i, '')}.${view.contig}_${view.start + 1}-${view.end}`; };
-/** What Export takes, by its scope: the view, the reads command clicked, or a list of names; and what to include. */
+const exportNames = () => String(state.settings.exportNames).split(/[\s,]+/).filter(Boolean);
+/** Where the reads command clicked were seen, outside the view: without these, one picked before a pan or a zoom is left out. */
+function exportPlaces() {
+  const view = state.locus, places = new Map([...state.selected.values()].flatMap(placesPicked).map(([contig, position]) => [`${contig}:${position}`, [contig, position, position + 1] as const]));
+  return [...places.values()].filter(([contig, position]) => contig !== view.contig || position < view.start || position >= view.end);
+}
+/**
+ * What Export takes, by its scope: the view, by all of the Filter panel and with the reads pinned; or the reads command
+ * clicked, or a list of names, wherever they were seen, by its duplicates and MAPQ alone; and what to include.
+ */
+function exportScope(): Record<string, unknown> {
+  const s = state.settings, picked = [...state.selected.values()];
+  if (s.exportScope === 'names') return { names: exportNames() };
+  if (s.exportScope !== 'selection') return { unmapped: s.showsUnmappedMates, pinned: state.pinned };
+  // Picked one by one, those records alone go; with mates, every record of each name.
+  return { places: exportPlaces(), ...(s.selectionGrabsMates ? { hashes: [...new Set(picked.map(read => read.hash))], nameList: [...new Set(picked.flatMap(read => read.name ?? []))] }
+    : { records: picked.map(read => [read.hash, read.position, read.flag, read.cigarHash ?? 0]) }) };
+}
 function exportInput(source: Source) {
-  const s = state.settings, view = state.locus, selected = [...state.selected.values()].filter(read => read.source.id === source.id);
-  const scope = s.exportScope === 'selection' ? (s.selectionGrabsMates ? { hashes: selected.map(read => read.hash) } : { hashes: [], records: selected.map(read => [read.hash, read.position, read.flag]) })
-    : s.exportScope === 'names' ? { names: String(s.exportNames).split(/[\n,]/).map(name => name.trim()).filter(Boolean) } : {};
-  return { ...sourceInput(source), ...view, ...scope, supplementary: s.includeSupplementary, secondary: s.includeSecondary, duplicates: !s.hideDuplicates,
-    minimumMappingQuality: s.minimumMappingQuality, columns: s.exportColumns, tags: s.exportTags, label: source.label, protecting: protectedPaths(), protectingNames: protectedNames() };
+  const s = state.settings;
+  return { ...sourceInput(source), ...state.locus, ...exportScope(), rules: rules(), supplementary: s.includeSupplementary, secondary: s.includeSecondary,
+    columns: s.exportColumns, tags: s.exportTags, label: source.label, protecting: protectedPaths(), protectingNames: protectedNames() };
 }
 /** Every file open: BAMs and their indexes, VCFs, tables and fusions. Nothing REX writes may land on one. */
 const protectedPaths = () => [...state.sources.flatMap(source => [source.path, source.index]), ...state.tracks.map(track => track.path), state.fusionsFile].filter((path): path is string => !!path);
@@ -2663,26 +2702,36 @@ const protectedPaths = () => [...state.sources.flatMap(source => [source.path, s
  */
 const originalNames = new Map<string, string[]>();
 const protectedNames = () => [...new Set([...originalNames.entries()].filter(([path]) => protectedPaths().includes(path)).flatMap(([, names]) => names))];
-const exportOutput = () => { const s = state.settings, name = String(s.exportName).trim() || exportStem(); return `${String(s.exportWhere).replace(/\/$/, '')}/${name}${s.exportFormat === 'bam' ? '.bam' : s.exportSuffix}`; };
+// An extension typed with the name would be there twice, and a slash would name a folder.
+const exportOutput = () => { const s = state.settings, name = String(s.exportName).trim().replace(/\//g, '-').replace(/\.(bam|tsv|txt)$/i, '') || exportStem(); return `${String(s.exportWhere).replace(/\/$/, '')}/${name}${s.exportFormat === 'bam' ? '.bam' : s.exportSuffix}`; };
+/** One sentence naming the reads Export takes, and what of them a BAM without a read name index gives no way to find. */
 function scopeSentence() {
-  const s = state.settings, view = state.locus;
-  if (s.exportScope === 'selection') return state.selected.size ? `${counted(state.selected.size, s.selectionGrabsMates ? 'read' : 'record')} command clicked${s.selectionGrabsMates ? ', each with its mate and other alignments' : ', each record alone'}.` : 'Nothing selected. Command click some reads first.';
-  if (s.exportScope === 'names') return 'Every alignment of each name listed, from a read-name index where the BAM has one, else from the view.';
-  return `Every read over ${view.contig}:${grouped(view.start + 1)}-${grouped(view.end)}, as the Filter panel shows them.`;
+  const s = state.settings, count = pickedCount(), names = exportNames().length;
+  const without = (missed: string) => exportSource()?.meta.nameIndex === 'ready' ? '.' : `. This BAM has no read name index, so ${missed} are left out.`;
+  if (s.exportScope === 'selection') return !count ? 'Nothing command clicked yet.' : s.selectionGrabsMates ? `${counted(count, 'read')} command clicked, each with its mate and other alignments${without('their other records outside the view')}`
+    : `${counted(count, 'record')} command clicked, each alone.`;
+  if (s.exportScope === 'names') return names ? `${counted(names, 'read name')}, every alignment of each${without('records outside the view')}` : 'No read names entered.';
+  return `Every read over ${displayLocus(state.locus, baseOffset())}, as the Filter panel has them.`;
+}
+/** Why Export cannot run as things are, or nothing when it can. */
+function exportBlocker() {
+  const s = state.settings;
+  if (!exportSource()) return 'Open a BAM first';
+  if (s.exportFormat === 'tsv' && !(s.exportColumns as string[]).length && !(s.exportTags as string[]).length) return 'Pick at least one column';
+  if (s.exportScope === 'selection') return state.selected.size ? '' : 'Command click reads to export them';
+  if (s.exportScope === 'names') return exportNames().length ? '' : 'Enter the read names to export';
+  return state.locus.end - state.locus.start > READ_SPAN_LIMIT ? 'Zoom in until reads show. File, Slice a BAM… cuts out wider regions' : '';
 }
 function exportPanel(): PanelParts {
-  const s = state.settings, bams = state.sources.filter(source => source.kind === 'bam' && !source.demo), source = exportSource(), table = s.exportFormat === 'tsv';
-  const blocked = !source ? 'Open a BAM first' : table && !(s.exportColumns as string[]).length && !(s.exportTags as string[]).length ? 'Pick at least one column'
-    : s.exportScope === 'selection' && !state.selected.size ? 'Nothing selected' : s.exportScope === 'names' && !String(s.exportNames).trim() ? 'List some read names'
-    : s.exportScope === 'view' && state.locus.end - state.locus.start > 2_000_000 ? 'Zoom in to 2 Mb or less to export the reads in view' : '';
+  const s = state.settings, bams = bamSources(), source = exportSource(), table = s.exportFormat === 'tsv', blocked = exportBlocker(), last = exportPreview.last;
   const where = [...new Set([s.exportWhere, '~/Downloads', '~/Desktop', '~/Documents'])];
   return { trailing: `<span class="segmented">${[['bam', 'BAM'], ['tsv', 'TSV']].map(([value, label]) => `<button class="${s.exportFormat === value ? 'on' : ''}" data-action="export-format" data-value="${value}">${label}</button>`).join('')}</span>`,
-    body: card('What to export', (bams.length > 1 ? `<label class="picker"><span>From</span><select data-setting="exportFrom">${bams.map(bam => `<option value="${bam.id}"${bam === source ? ' selected' : ''} data-sensitive>${escape(bam.label)}</option>`).join('')}</select></label>` : '')
+    body: card('What to export', (bams.length > 1 ? `<label class="picker"><span>From</span><select data-setting="exportFrom">${bams.map(bam => `<option value="${bam.id}"${bam === source ? ' selected' : ''} data-sensitive>${escape(nameOf(bam))}</option>`).join('')}</select></label>` : '')
         + `<label class="picker"><span>Reads</span><select data-setting="exportScope">${[['view', 'Everything in view'], ['selection', 'Command clicked reads'], ['names', 'A list of read names']].map(([value, label]) => `<option value="${value}"${s.exportScope === value ? ' selected' : ''}>${label}</option>`).join('')}</select></label>`
         + `<p class="dim small">${escape(scopeSentence())}</p>`
         + (s.exportScope === 'selection' && state.selected.size ? '<div class="line start"><button class="small" data-action="clear-selection">Clear Selection</button></div>' : '')
         + (s.exportScope === 'names' ? `<textarea id="export-names" rows="4" spellcheck="false" data-sensitive placeholder="One per line, or comma separated">${escape(s.exportNames)}</textarea><div class="line"><span class="dim small">One per line, or comma separated</span><button class="small" data-action="clear-names">Clear</button></div>` : ''))
-      + card('Include', check('includeSupplementary', 'Supplementary') + check('includeSecondary', 'Secondary'), infoMark('A read\'s supplementary and secondary alignments, wherever they align. Duplicates and MAPQ follow the Filter panel, as the pileup shows them.'))
+      + card('Include', check('includeSupplementary', 'Supplementary') + check('includeSecondary', 'Secondary'), infoMark('Everything in view goes by the Filter panel, as the pileup does, but for Downsample: the reads it leaves out are written too. Command clicked and named reads go by its duplicates and MAPQ alone. Records picked one by one go alone; a read picked with its mates and supplementaries brings those of its records these let through.'))
       + (table ? card('Columns', `<div class="chips">${exportColumnNames.map(column => `<button class="chip toggle${(s.exportColumns as string[]).includes(column) ? ' on' : ''}" data-export-column="${column}">${column}</button>`).join('')}</div>`
           + '<div class="button-row"><button class="small" data-action="columns-all">All</button><button class="small" data-action="columns-default">Default</button><button class="small" data-action="columns-none">None</button></div>')
         + card('Tags', (exportPreview.tags === null ? '<p class="dim small">Reading which tags these reads carry; Find reads them again.</p>'
@@ -2694,21 +2743,27 @@ function exportPanel(): PanelParts {
           + (hostedServer() ? '<p class="dim small">Downloaded by this browser once written.</p>'
           : `<label class="picker"><span>Where</span><select data-action="export-where">${where.map(folder => `<option${folder === s.exportWhere ? ' selected' : ''}>${escape(folder)}</option>`).join('')}<option value="other">Other...</option></select></label>`))
       + `<div class="line start"><button class="small default" data-action="run-export"${blocked || exportPreview.writing ? ' disabled' : ''}>${table ? 'Export table' : 'Export BAM and BAI'}</button>${blocked ? `<span class="dim small">${escape(blocked)}</span>` : exportPreview.writing ? '<span class="spinner"></span><span class="dim small">Writing…</span>' : ''}</div>`
-      + (exportPreview.last ? `<p class="small done-line">${icon('tick')} Wrote ${counted(exportPreview.last.records, 'record')} ${hostedServer()
-          ? `to <code data-sensitive>${escape(exportPreview.last.output.split('/').pop() ?? '')}</code>, downloaded`
-          : `to <code data-sensitive>${escape(exportPreview.last.output)}</code> <button class="small" data-action="reveal-export">Show in Finder</button>`}</p>` : '')
-      + (!table ? `<details class="samtools" data-setting-open="showSamtools"${s.showSamtools ? ' open' : ''}><summary>EQUIVALENT SAMTOOLS</summary><pre data-sensitive>${escape(exportPreview.samtools)}</pre><div class="line"><span class="dim small">Copy this to apply the same selection to other BAMs.</span>${copyMark('Copy samtools command', () => exportPreview.samtools)}</div></details>` : '') };
+      + (last ? `<p class="small done-line">${icon('tick')} Wrote ${counted(last.records, 'record')} ${hostedServer()
+          ? `to <code data-sensitive>${escape(last.output.split('/').pop() ?? '')}</code>, downloaded`
+          : `to <code data-sensitive>${escape(last.output)}</code> <button class="small" data-action="reveal-export">Show in Finder</button>`}</p>`
+          + (last.index === null ? '<p class="small amber">Its index could not be written. REX needs one to open it: samtools index makes it.</p>' : '')
+          + (last.namesProblem ? `<p class="small amber" data-sensitive>The list of read names could not be written: ${escape(last.namesProblem)}</p>` : '') : '')
+      + (!table ? `<details class="samtools" data-setting-open="showSamtools"${s.showSamtools ? ' open' : ''}><summary>EQUIVALENT SAMTOOLS</summary>${exportPreview.samtools ? `<pre data-sensitive>${escape(exportPreview.samtools)}</pre>` : ''}`
+          + exportPreview.notes.map((note, at) => `<div class="line"><span class="dim small" data-sensitive>${escape(note)}</span>${!at && exportPreview.samtools ? copyMark('Copy samtools command', () => exportPreview.samtools ?? '') : ''}</div>`).join('') + '</details>' : '') };
 }
 let previewTimer: ReturnType<typeof setTimeout> | undefined;
 /** The samtools command and the table's header for what Export would write now, and the tags the reads carry. */
 function refreshExportPreview() {
   clearTimeout(previewTimer);
   previewTimer = setTimeout(() => attempt(async () => {
-    const source = exportSource(); if (!source || state.panel !== 'export') return;
-    if (state.settings.exportScope === 'view' && state.locus.end - state.locus.start > 2_000_000) return;
-    const input = exportInput(source), { result } = await rpc<{ samtools: string; header: string }>('export-preview', { ...input, output: exportOutput() });
-    exportPreview.samtools = result.samtools; exportPreview.header = result.header;
-    const tagsKey = JSON.stringify([source.id, formatLocus(state.locus), state.settings.exportScope, (input as any).hashes, (input as any).names]);
+    if (state.panel !== 'export') return;
+    const blocked = exportBlocker(), source = exportSource();
+    if (blocked && blocked !== 'Pick at least one column' || !source) { Object.assign(exportPreview, { samtools: null, notes: blocked ? [`${blocked}.`] : [] }); return renderPanel(); }
+    if (state.settings.exportScope === 'selection' && state.settings.selectionGrabsMates) await loadSelectedNames();
+    const input = exportInput(source), { result } = await rpc<{ samtools: string | null; notes: string[]; header: string }>('export-preview', { ...input, output: exportOutput() });
+    Object.assign(exportPreview, result);
+    // What the reads are, whatever is written of them.
+    const tagsKey = JSON.stringify([source.id, state.locus, exportScope(), rules().filter, input.supplementary, input.secondary]);
     if (state.settings.exportFormat === 'tsv' && tagsKey !== exportPreview.tagsKey) { exportPreview.tagsKey = tagsKey; exportPreview.tags = null; renderPanel(); await findTags(); }
     if (state.panel === 'export') renderPanel();
   }), 120);
@@ -2719,10 +2774,12 @@ async function findTags() {
   exportPreview.tags = (await rpc<string[]>('export-tags', exportInput(source))).result; renderPanel();
 }
 async function runExport(replace = false) {
-  const source = exportSource(); if (!source) throw new Error('Open a BAM first');
+  const blocked = exportBlocker(), source = exportSource(); if (blocked || !source) throw new Error(blocked);
   exportPreview.writing = true; exportPreview.last = null; renderPanel();
   try {
-    const { result } = await rpc<{ records: number; output: string; index?: string | null }>('export', { ...exportInput(source), format: state.settings.exportFormat, output: exportOutput(), replace });
+    // The names for the list its samtools line reads, and where the mates of reads picked with them are.
+    if (state.settings.exportScope === 'selection' && state.settings.selectionGrabsMates) await loadSelectedNames();
+    const { result } = await rpc<Written>('export', { ...exportInput(source), format: state.settings.exportFormat, output: exportOutput(), replace });
     exportPreview.last = result; log('info', 'export', `wrote ${counted(result.records, 'record')}`);
     if (hostedServer()) { await downloadWritten(result.output); if (result.index) await downloadWritten(result.index); }
   } catch (error) {
@@ -3294,6 +3351,7 @@ function drawWelcome() {
   setHTML($('#open-ways'), ways.map(([id, what]) => `<div class="open-way"><kbd>${escape(keyOf(id))}</kbd><span>${escape(what)}</span></div>`).join(''));
 }
 function updateChrome() {
+  sayHolds();
   const mode = themeMode(state.settings);
   document.body.classList.toggle('dark', mode !== 'light'); document.body.classList.toggle('matrix', mode === 'matrix');
   // The wrapper draws its terminal pane in the page's theme.
@@ -3338,7 +3396,7 @@ function updateChrome() {
 async function openSource(spec: SourceSpec, at?: string) {
   const path = spec.path.trim(); if (!path) return;
   if (openingPaths.has(path) || state.sources.some(source => source.path === path)) { log('info', 'open', 'That BAM is already open'); return; }
-  openingPaths.add(path);
+  openingPaths.add(path); sayHolds();
   try {
     const started = performance.now();
     const { result } = await rpc('open', { path, ...(spec.index?.trim() ? { index: spec.index.trim() } : {}), ...(at ? { at, base: state.settings.coordinateBase } : {}) });
@@ -3355,7 +3413,7 @@ async function openSource(spec: SourceSpec, at?: string) {
     // Built unasked under 4 GB, as the desktop builds it; a bigger one waits for a yes in Settings.
     if (result.nameIndex === 'none' && (result.bytes ?? Infinity) < 4 * 1024 ** 3) attempt(() => buildNames(source));
     if (state.panel === 'coverage') attempt(surveyCoverage);
-  } finally { openingPaths.delete(path); }
+  } finally { openingPaths.delete(path); sayHolds(); }
 }
 /** Text from a locus box: a region as the engine parses it for this BAM, else a gene name. */
 async function resolveRegion(text: string): Promise<Locus> {
@@ -3846,7 +3904,7 @@ function chooseTrack() { chooseFile('#table-file', async file => openTable(await
 function showSlice() {
   const bams = state.sources.filter(source => source.kind === 'bam' && !source.demo);
   if (!bams.length) throw new Error('Open a BAM first');
-  $('#slice-bam').innerHTML = bams.map(source => `<option value="${source.id}">${escape(source.label)}</option>`).join('');
+  $('#slice-source').innerHTML = bams.map(source => `<option value="${source.id}">${escape(nameOf(source))}</option>`).join('');
   const view = state.locus;
   $('#slice-regions').value = displayLocus(view, baseOffset());
   $('#slice-output').value = `~/Downloads/${bams[0].label.replace(/\.(bam|cram)$/i, '')}.${view.contig}_${view.start + 1}-${view.end}.bam`;
@@ -3879,7 +3937,9 @@ async function buildNames(source: Source) {
 let followedKey = '';
 function panelFollowsView() {
   if ($('#inspector').hidden) return;
-  const key = `${state.panel}|${formatLocus(state.locus)}|${state.compare ? formatLocus(state.compare) : ''}|${[...trackViews.values()].map(view => view.held?.seq ?? -1).join(',')}`;
+  const key = `${state.panel}|${formatLocus(state.locus)}|${state.compare ? formatLocus(state.compare) : ''}|${[...trackViews.values()].map(view => view.held?.seq ?? -1).join(',')}`
+    // What is picked and pinned, which Export writes.
+    + (state.panel === 'export' ? `|${state.selected.size}|${state.settings.selectionGrabsMates}|${state.pinned.join()}` : '');
   if (key === followedKey) return;
   followedKey = key;
   if (state.panel === 'coverage') refreshCoveragePanel();
@@ -4209,15 +4269,6 @@ document.addEventListener('submit', event => {
     }
   }
   if (form.id === 'trace-form') { event.preventDefault(); attempt(() => traceName(String(new FormData(form).get('name')))); }
-  if (form.id === 'export-form') {
-    event.preventDefault(); attempt(async () => {
-      const source = activeSource(); if (!source || source.demo) throw new Error('Open a BAM first');
-      const data = Object.fromEntries(new FormData(form));
-      const response = await rpc(data.format === 'slice' ? 'slice' : 'export', { ...sourceInput(source), ...state.locus, ...data,
-        hashes: [...state.selected.values()].filter(read => read.source.id === source.id).map(read => read.hash), protecting: state.sources.map(s => s.path).filter(Boolean) });
-      $('#export-result').textContent = `Wrote ${counted(response.result.records, 'record')} to ${response.result.output}`;
-    });
-  }
 });
 $('#open').onclick = $('#welcome-open').onclick = () => showOpenDialog('local');
 $('#open-url').onclick = () => showOpenDialog('url');
@@ -4453,19 +4504,19 @@ $('#table-cancel').onclick = () => { state.stagedTable = null; };
 // Slicing.
 $('#slice-form').onsubmit = (event: SubmitEvent) => {
   event.preventDefault();
-  const source = state.sources.find(candidate => candidate.id === $('#slice-bam').value); if (!source) return;
+  const source = state.sources.find(candidate => candidate.id === $('#slice-source').value); if (!source) return;
   $('#slice-run').disabled = true; $('#slice-status').textContent = 'Slicing…';
   attempt(async () => {
-    const send = (replace: boolean) => rpc<{ records: number; reads: number; output: string; followedByNameIndex: boolean }>('slice', { ...sourceInput(source), ...state.locus, regions: $('#slice-regions').value, base: state.settings.coordinateBase,
+    const send = (replace: boolean) => rpc<{ records: number; reads: number; output: string; index: string | null; followedByNameIndex: boolean }>('slice', { ...sourceInput(source), ...state.locus, regions: $('#slice-regions').value, base: state.settings.coordinateBase,
       output: $('#slice-output').value.trim(), replace, protecting: protectedPaths(), protectingNames: protectedNames() });
     try {
       let reply;
       try { reply = await send(false); }
       catch (error) { if (!/already exists/.test(error.message) || !confirm(`${error.message}. Do you want to replace it?`)) throw error; reply = await send(true); }
       const done = reply.result;
-      $('#slice-status').textContent = `Wrote ${counted(done.records, 'record')} for ${counted(done.reads, 'read')}${done.followedByNameIndex ? ', mates found with the name index' : ', mates followed from the mate fields and SA tags'}.`;
+      $('#slice-status').textContent = `Wrote ${counted(done.records, 'record')} for ${counted(done.reads, 'read')}${done.followedByNameIndex ? ', mates found with the name index' : ', mates followed from the mate fields and SA tags'}.${done.index ? '' : ' Its index could not be written. REX needs one to open it: samtools index makes it.'}`;
       // On a shared server the slice and its index, written beside it as Slicer writes them, come down to this browser.
-      if (hostedServer()) { await downloadWritten(done.output); await downloadWritten(`${done.output}.bai`); }
+      if (hostedServer()) for (const file of [done.output, done.index]) if (file) await downloadWritten(file);
     } catch (error) { $('#slice-status').textContent = error.message; throw error; }
     finally { $('#slice-run').disabled = false; }
   });

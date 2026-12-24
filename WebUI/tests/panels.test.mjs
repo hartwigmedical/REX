@@ -102,7 +102,7 @@ test('names are read for records picked by hash, place and flag', { skip }, asyn
 test('export writes the columns and tags chosen, replaces a file only when told, and never a source', { skip }, async t => {
   const directory = await scratch(t), engine = engineFor(); t.after(() => engine.close());
   const output = pathModule.join(directory, 'reads.tsv');
-  const input = { method: 'export', path: fixture, contig: 'chr1', start: 1500, end: 1600, format: 'tsv', output, columns: ['read_name', 'position'], tags: ['NM'], duplicates: true, protecting: [fixture] };
+  const input = { method: 'export', path: fixture, contig: 'chr1', start: 1500, end: 1600, format: 'tsv', output, columns: ['read_name', 'position'], tags: ['NM'], rules: { filter: { hideDuplicates: false } }, protecting: [fixture] };
   const written = (await engine.request(input)).result;
   const lines = execFileSync('cat', [output], { encoding: 'utf8' }).trim().split('\n');
   assert.equal(lines[0], 'read_name\tposition\ttag_NM'); assert.equal(lines.length - 1, written.records); assert.ok(written.records > 0);
@@ -112,7 +112,7 @@ test('export writes the columns and tags chosen, replaces a file only when told,
   await assert.rejects(engine.request({ ...input, format: 'bam', output: fixture.replace(/\.bam$/, ''), replace: true }));
   // Nor a file named as the original of a copy chosen in the browser, whose folder the page never learns.
   await assert.rejects(engine.request({ ...input, replace: true, protectingNames: ['reads.tsv'] }), /name of a file open here/);
-  const preview = (await engine.request({ ...input, method: 'export-preview', duplicates: false, output: pathModule.join(directory, 'reads.bam') })).result;
+  const preview = (await engine.request({ ...input, method: 'export-preview', rules: { filter: { hideDuplicates: true } }, output: pathModule.join(directory, 'reads.bam') })).result;
   assert.match(preview.samtools, /-F 0x400/); assert.equal(preview.header, 'read_name\tposition\ttag_NM');
   assert.ok((await engine.request({ ...input, method: 'export-tags' })).result.includes('NM'));
 });

@@ -12,8 +12,12 @@ const root = path.dirname(fileURLToPath(import.meta.url));
 const methods = new Set(['capabilities', 'open', 'close', 'locus', 'unmapped-mates', 'coverage-view', 'structural-variants', 'fusions', 'fusion-support', 'counts', 'read-names', 'gene', 'gene-suggestions', 'gene-card', 'window', 'read', 'mate', 'trace', 'nameindex', 'coverage', 'reference',
   'track', 'close-track', 'table', 'feature-row', 'genes', 'align', 'build-index', 'tars', 'slice', 'export', 'export-preview', 'export-tags', 'realign', 'realign-read', 'tag-rules', 'realign-references', 'exon-depths', 'names', 'name-indexes', 'delete-name-indexes', 'configure', 'reveal', 'load-genome', 'multimap', 'homology', 'aggregate', 'credentials', 'in-view', 'pick-index', 'aligner-indexes', 'delete-aligner-index', 'view-picks', 'unaligned']);
 const jobs = new Set(['align', 'build-index', 'tars', 'slice', 'export', 'export-tags', 'nameindex', 'realign', 'realign-read', 'exon-depths', 'multimap', 'aggregate', 'unaligned']);
-/** Methods both engines take: the background one runs jobs under what they set. */
-const shared = new Set(['configure', 'load-genome', 'credentials']);
+/** Methods both engines take: the background one runs jobs under what they set, and reads a BAM through readers of its own. */
+const shared = new Set(['configure', 'load-genome', 'credentials', 'close']);
+/** What writes a file of the person's choosing, refused over any file a page has open. */
+const writers = new Set(['slice', 'export']);
+/** Pages whose open files are kept in mind at most, so one that never says it went cannot add to them for ever. */
+const keptPages = 500;
 /** Each request under way by the page's name for it, with its session and the step its engine last said it is on. */
 const waits = new Map();
 /** What a shared server never passes to an engine, which refuses them too. */
@@ -138,6 +142,28 @@ async function readJSON(req) {
   return JSON.parse(Buffer.concat(parts).toString('utf8'));
 }
 
+/**
+ * Keeps what a page has open in mind: its files, each with its index and, for a BAM, the id the page asks for it under, and
+ * the names of the originals of copies chosen in the browser. A page that has gone has its files let go in both engines,
+ * the readers of one another page has open kept. `turn` counts what a page says, so an older word that comes late, as its
+ * last one may pass others on the way, is not taken. Whether the word was taken.
+ */
+export function keepHolds(engines, { page, turn = 0, left = false, files = [], names = [] }) {
+  const { holds } = engines, known = holds.get(page), text = value => typeof value === 'string' && value ? value : undefined;
+  if (known && known.turn >= turn) return false;
+  const kept = left || !Array.isArray(files) ? [] : files.filter(file => text(file?.path)).map(file => ({ path: file.path, index: text(file.index), id: text(file.id) }));
+  holds.delete(page); holds.set(page, { turn, files: kept, names: left || !Array.isArray(names) ? [] : names.filter(text) });
+  if (left) for (const file of known?.files ?? []) {
+    const openElsewhere = [...holds.values()].some(hold => hold.files.some(other => other.path === file.path));
+    const letGo = file.id ? { method: 'close', path: file.path, ...(file.index ? { index: file.index } : {}), sourceID: file.id, openElsewhere } : openElsewhere ? null : { method: 'close-track', path: file.path };
+    // A BAM is read by both engines, each through readers of its own; a track by the first alone.
+    if (letGo) for (const engine of file.id ? [engines.interactive, engines.background] : [engines.interactive]) engine.requestRaw(letGo).catch(() => {});
+  }
+  // Pages that have gone, or have nothing open, are forgotten first: forgetting one that is open would leave its files unguarded.
+  while (holds.size > keptPages) holds.delete([...holds].find(([, hold]) => !hold.files.length)?.[0] ?? holds.keys().next().value);
+  return true;
+}
+
 /** Release numbers compared part by part, a pre-release before its release: 0.3.10 after 0.3.9, 1.0-beta.2 before 1.0. */
 export function compareVersions(a, b) {
   const split = value => { const [main, pre] = String(value).replace(/^v/i, '').split('-', 2); return { parts: main.split('.').map(part => Number.parseInt(part, 10) || 0), pre }; };
@@ -183,6 +209,9 @@ export async function createREXServer({ enginePath = process.env.REX_ENGINE ?? p
     REX_WEB_CUSTOM_GENOMES: customGenomes || hosted ? '1' : '0', ...extra });
   // On a shared server every session has engines of its own; these two serve only a server on one person's Mac.
   const interactive = hosted ? null : engineFactory(enginePath, engineEnvironment()), background = hosted ? null : engineFactory(enginePath, engineEnvironment());
+  // What each page has open, by the page's own name: here for the pages of one person's Mac, and in each session of a shared
+  // server for its own, so nothing one person opens is known to another.
+  const local = { interactive, background, holds: new Map() };
   const sessions = new Map(), scratchRoot = hosted ? await mkdtemp(path.join(tmpdir(), 'rex-hosted-')) : null;
   // A Google token a tunnel script shares: by the one-time code it opens REX with, for two minutes; then, once a page has
   // traded the code, as held for that browser, by its cookie's random id, for under an hour, which a token lasts. Every
@@ -197,7 +226,7 @@ export async function createREXServer({ enginePath = process.env.REX_ENGINE ?? p
     await mkdir(path.join(folder, 'tmp'), { mode: 0o700 });
     const env = { REX_WEB_HOSTED: '1', REX_WEB_SCRATCH: folder, TMPDIR: path.join(folder, 'tmp'), REX_WEB_ALLOW: allow.join(':'),
       REX_NATIVE_THREADS: String(engineThreads) };
-    const session = { token: randomBytes(32).toString('hex'), folder, seen: Date.now(), browser: null,
+    const session = { token: randomBytes(32).toString('hex'), folder, seen: Date.now(), browser: null, holds: new Map(),
       interactive: engineFactory(enginePath, engineEnvironment(env)), background: engineFactory(enginePath, engineEnvironment(env)) };
     sessions.set(session.token, session);
     return session;
@@ -275,7 +304,7 @@ export async function createREXServer({ enginePath = process.env.REX_ENGINE ?? p
         }
         if (req.method !== 'POST') return json(res, 405, { error: 'Use POST' });
         if (session) session.seen = Date.now();
-        const engines = session ?? { interactive, background };
+        const engines = session ?? local;
         // The token held for this browser, given to this session's engines: a claim's code traded for it first, when the
         // page brings one; or let go, with its cookie, when the person forgets their token.
         if (session && url.pathname === '/api/browser-token') {
@@ -352,10 +381,22 @@ export async function createREXServer({ enginePath = process.env.REX_ENGINE ?? p
           }
           return json(res, 200, lines);
         }
+        // The files a page has open, said each time they change, and that it has gone, when it is closed: no page knows another's.
+        if (url.pathname === '/api/holds') {
+          const asked = await readJSON(req);
+          if (typeof asked?.page !== 'string' || !/^[A-Za-z0-9-]{1,64}$/.test(asked.page)) return json(res, 400, { error: 'Say which page has them open' });
+          return json(res, 200, { held: keepHolds(engines, asked) });
+        }
         if (url.pathname !== '/api/rpc') return json(res, 404, { error: 'Unknown endpoint' });
         const input = await readJSON(req);
         if (!input || !methods.has(input.method)) return json(res, 400, { error: 'Unknown engine method' });
         if (hosted && hostedRefused.has(input.method)) return json(res, 403, { error: 'A shared REX server does not do that' });
+        // A page knows its own files alone, so what the others have open is added here.
+        if (writers.has(input.method)) {
+          const open = [...engines.holds.values()], given = list => Array.isArray(list) ? list : [];
+          input.protecting = [...new Set([...given(input.protecting), ...open.flatMap(hold => hold.files.flatMap(file => [file.path, file.index]))])].filter(path => typeof path === 'string');
+          input.protectingNames = [...new Set([...given(input.protectingNames), ...open.flatMap(hold => hold.names)])];
+        }
         const started = performance.now();
         // The page's name for the request, under which its steps wait to be asked for: its session's alone.
         const wait = typeof input.wait === 'string' && /^[A-Za-z0-9-]{1,64}$/.test(input.wait) ? input.wait : null; delete input.wait;

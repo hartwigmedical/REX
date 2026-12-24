@@ -416,11 +416,13 @@ final class WebEngine {
         windows[key] = window
         views.removeAll { $0 == key }
         views.append(key)
-        while views.count > Self.keptViews {
-            let dropped = views.removeFirst()
-            windows[dropped] = nil
-            layouts[dropped] = nil
-        }
+        while views.count > Self.keptViews { forget(view: views.removeFirst()) }
+    }
+
+    private func forget(view key: String) {
+        windows[key] = nil
+        layouts[key] = nil
+        coverageExtras[key] = nil
     }
 
     private func detail(_ input: [String: Any], reader: BamReader) throws -> ReadDetail {
@@ -575,11 +577,14 @@ final class WebEngine {
             return .json(try withReader(input) { reader in parse(try required(input, "text"), contigs(of: reader), input) as Any? ?? NSNull() })
         case "close":
             let path = try required(input, "path")
-            ReaderPool.shared.evict(path: path)
-            readerReferences[path] = nil
-            withoutReference.remove(path)
+            // Its readers stay while another tab has it open, as the server says when a tab goes.
+            if input["openElsewhere"] as? Bool != true {
+                ReaderPool.shared.evict(path: path)
+                readerReferences[path] = nil
+                withoutReference.remove(path)
+            }
             let prefix = (input["sourceID"] as? String ?? path) + ":"
-            for key in views where key.hasPrefix(prefix) { windows[key] = nil; layouts[key] = nil }
+            for key in views where key.hasPrefix(prefix) { forget(view: key) }
             views.removeAll { $0.hasPrefix(prefix) }
             return .json(["closed": true])
         case "window":
@@ -930,14 +935,11 @@ final class WebEngine {
                 }
             })
         case "export-preview":
-            // What Export would run, as its samtools command, and the table's header, without writing anything.
-            let path = try required(input, "path"), selection = try exportSelection(input)
-            let output = NSString(string: optional(input, "output") ?? "out.bam").expandingTildeInPath
-            let command: String
-            do { command = try Exporter.samtoolsCommand(sourcePath: path, selection: selection, outputPath: output,
-                                                        namesFile: selection.names.isEmpty ? nil : "names.txt") } catch { command = "\(error)" }
-            return .json(["samtools": command,
-                          "header": Exporter.header(columns: exportColumns(input), tags: input["tags"] as? [String] ?? [])])
+            // What Export would run, as the samtools line that writes the same reads, or why there is none, with what to
+            // know of it, and the table's header, without writing anything.
+            var reply: [String: Any] = ["header": Exporter.header(columns: exportColumns(input), tags: input["tags"] as? [String] ?? [])]
+            (reply["samtools"], reply["notes"]) = try samtools(input)
+            return .json(reply)
         case "export-tags":
             let path = try required(input, "path")
             return .json(try Exporter.availableTags(sourcePath: path, indexPath: optional(input, "index"), referenceFasta: cramReference(path),
@@ -1274,28 +1276,67 @@ final class WebEngine {
         return sidecar.flatMap { try? NameIndexReader(path: $0) }.flatMap { $0.isCurrent(forBam: path) ? $0 : nil }
     }
 
-    /// What Export takes, as its panel says: the view, the reads command clicked (each record alone, or every
-    /// record of their names), or a list of names; supplementary and secondary as ticked, and duplicates and MAPQ as
-    /// the Filter panel has them.
+    /// What Export takes, as desktop REX's: the view, by every rule of the Filter panel and with the reads pinned to its
+    /// top; or the reads command clicked, each record alone or every record of their names, or a list of names, which go
+    /// by the panel's duplicates and MAPQ alone, whatever else of it hides them, wherever they were seen. Reads asked for
+    /// that come to none are refused: with no name to go by, an export takes everything in view.
     private func exportSelection(_ input: [String: Any]) throws -> Exporter.Selection {
-        let names = (input["names"] as? [String] ?? []).map(NameHash.of)
-        let hashes = (input["hashes"] as? [String] ?? []).compactMap { UInt64($0, radix: 16) }
-        let records = (input["records"] as? [[Any]]).map { picked in
-            Set(picked.compactMap { record -> AlignmentWindow.RecordKey? in
-                guard record.count == 3, let hash = (record[0] as? String).flatMap({ UInt64($0, radix: 16) }),
-                      let position = (record[1] as? NSNumber)?.intValue, let flag = (record[2] as? NSNumber)?.intValue else { return nil }
-                return AlignmentWindow.RecordKey(nameHash: hash, position: Int32(clamping: position), flag: UInt16(truncatingIfNeeded: flag))
-            })
+        let records = (input["records"] as? [[Any]]).map { Set($0.compactMap(Self.recordKey)) }
+        let names = Set((input["names"] as? [String] ?? []).map(NameHash.of) + (records ?? []).map(\.nameHash)
+                        + (input["hashes"] as? [String] ?? []).compactMap { UInt64($0, radix: 16) })
+        let named = ["names", "hashes", "records"].contains { input[$0] != nil }
+        guard !named || !names.isEmpty else { throw Problem("No reads were given to export") }
+        let shown = try rules(input).filter
+        var filter = named ? ReadRules.Filter() : shown
+        filter.hideDuplicates = shown.hideDuplicates
+        filter.minimumMappingQuality = shown.minimumMappingQuality
+        let places = (input["places"] as? [[Any]] ?? []).compactMap { place -> Locus? in
+            guard place.count == 3, let contig = place[0] as? String, let start = (place[1] as? NSNumber)?.intValue,
+                  let end = (place[2] as? NSNumber)?.intValue, start >= 0, end > start else { return nil }
+            return Locus(contig: contig, start: start, end: end)
         }
-        let scoped = !names.isEmpty || input["hashes"] != nil
-        let regions = scoped ? ((try? locus(input)).map { [$0] } ?? []) : [try locus(input)]
-        var filter = ReadRules.Filter()
-        filter.hideDuplicates = !(input["duplicates"] as? Bool ?? false)
-        filter.minimumMappingQuality = number(input, "minimumMappingQuality")
-        return Exporter.Selection(names: Set(names + hashes), regions: regions,
+        // Named reads are looked for in the view, or the whole file with a name index, however wide the view is.
+        let view = [try named ? span(input) : locus(input)]
+        return Exporter.Selection(names: names, regions: view + places,
                                   includeSupplementary: input["supplementary"] as? Bool ?? true,
-                                  includeSecondary: input["secondary"] as? Bool ?? true, filter: filter, records: records)
+                                  includeSecondary: input["secondary"] as? Bool ?? true,
+                                  includeUnmapped: named || input["unmapped"] as? Bool ?? true, filter: filter,
+                                  pinned: named ? [] : Set((input["pinned"] as? [String] ?? []).compactMap { UInt64($0, radix: 16) }),
+                                  records: records)
     }
+
+    /// The samtools line that writes the reads Export does, nil when there is none, and what to know of it, as desktop
+    /// REX's Export panel says them.
+    private func samtools(_ input: [String: Any]) throws -> (command: Any, notes: [String]) {
+        let path = try required(input, "path"), selection = try exportSelection(input)
+        // Without a signed URL's query, which is a credential: the line is there to be copied.
+        let address = BamReader.isRemote(path) ? String(path.prefix { $0 != "?" }) : path
+        // A shared server writes to a folder of its own, for the browser to download, so the line has the names alone.
+        let asked = NSString(string: optional(input, "output") ?? "out.bam").expandingTildeInPath
+        let output = Self.bamOutput(WebHosting.isHosted ? (asked as NSString).lastPathComponent : asked)
+        do {
+            let command = try Exporter.samtoolsCommand(sourcePath: address, selection: selection, outputPath: output,
+                                                       namesFile: selection.names.isEmpty ? nil : Self.namesFile(for: output),
+                                                       hasNameIndex: nameIndex(path) != nil)
+            var notes = ["Copy this to apply the same selection to other BAMs."]
+            if !selection.names.isEmpty, WebHosting.isHosted {
+                notes.append("\(Self.namesFile(for: output)) is a file of the reads' names, one on each line.")
+            }
+            if address != path {
+                notes.append("The address is without its signature, which lets anyone read the file: put a signed one in its place.")
+            }
+            if !selection.pinned.isEmpty {
+                notes.append("The reads pinned to the top are exported whatever Filter hides. This line goes by Filter alone.")
+            }
+            return (command, notes)
+        } catch {
+            return (NSNull(), ["No samtools line writes the same reads: \(error)."])
+        }
+    }
+
+    /// The BAM an export writes, given its name with or without `.bam`, and the list of names its samtools line reads.
+    private static func bamOutput(_ asked: String) -> String { asked.hasSuffix(".bam") ? asked : asked + ".bam" }
+    private static func namesFile(for bam: String) -> String { bam.dropLast(4) + ".readnames.txt" }
 
     private func exportColumns(_ input: [String: Any]) -> [Exporter.Column] {
         let chosen = (input["columns"] as? [String] ?? []).compactMap(Exporter.Column.init(rawValue:))
@@ -1307,8 +1348,11 @@ final class WebEngine {
         let slice = input["method"] as? String == "slice", table = input["format"] as? String == "tsv"
         // The names actually written: one already there is replaced only when the person said so. The sources are
         // guarded by ReadOnly whatever is said.
-        let bam = output.hasSuffix(".bam") ? output : output + ".bam"
-        let written = slice ? [output, output + ".bai"] : table ? [output] : [bam, bam + ".bai"]
+        let bam = Self.bamOutput(output)
+        // The names the samtools line looks for go beside the BAM, as desktop REX writes them, so the line runs as it is
+        // copied. A shared server has nowhere to keep them for it.
+        let listed = slice || table || WebHosting.isHosted ? [] : input["nameList"] as? [String] ?? input["names"] as? [String] ?? []
+        let written = slice ? [output, output + ".bai"] : table ? [output] : [bam, bam + ".bai"] + (listed.isEmpty ? [] : [Self.namesFile(for: bam)])
         if input["replace"] as? Bool != true, let there = written.first(where: FileManager.default.fileExists(atPath:)) {
             throw Problem("“\((there as NSString).lastPathComponent)” already exists")
         }
@@ -1331,7 +1375,8 @@ final class WebEngine {
             let result = try Slicer.slice(sourcePath: path, indexPath: optional(input, "index"),
                 referenceFasta: cramReference(path), nameIndex: index, regions: regions.isEmpty ? [try locus(input)] : regions,
                 outputPath: output, protecting: protecting)
-            return ["records": result.recordsWritten, "reads": result.reads, "output": result.outputPath, "followedByNameIndex": result.followedByNameIndex]
+            return ["records": result.recordsWritten, "reads": result.reads, "output": result.outputPath,
+                    "index": result.indexPath as Any? ?? NSNull(), "followedByNameIndex": result.followedByNameIndex]
         }
         let selection = try exportSelection(input)
         if table {
@@ -1342,7 +1387,15 @@ final class WebEngine {
         }
         let result = try Exporter.exportBam(sourcePath: path, indexPath: optional(input, "index"),
             index: index, selection: selection, outputPrefix: output, referenceFasta: cramReference(path), protecting: protecting)
-        return ["records": result.recordsWritten, "output": result.outputPath, "index": result.indexPath as Any? ?? NSNull()]
+        var reply: [String: Any] = ["records": result.recordsWritten, "output": result.outputPath, "index": result.indexPath as Any? ?? NSNull()]
+        if !listed.isEmpty {
+            // The BAM is written by now, so a list that cannot be is told beside it.
+            do {
+                try ReadOnly.write(Data((listed.joined(separator: "\n") + "\n").utf8), to: Self.namesFile(for: bam),
+                                   against: [path, optional(input, "index")] + protecting)
+            } catch { reply["namesProblem"] = "\(error)" }
+        }
+        return reply
     }
 
     /// The most reads the Realign panel's batch sends, as desktop REX's. Each is read again by its place, which on a remote

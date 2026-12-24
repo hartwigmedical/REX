@@ -455,7 +455,7 @@ struct ReadInspector: View {
             }
 
             if let point {
-                panelCard(pointTitle(point), copyValue: pointTable(point)) {
+                panelCard(pointTitle(point), copyValue: pointTable(point).map { table in { table } }) {
                     SelectableFields(rows: pointRows(point))
                         .tourTarget("readPoint")
                 }
@@ -579,7 +579,7 @@ struct ReadInspector: View {
 
             RealignBlock(read: read, sourceId: sourceId, mate: mateLookup, realignment: realignment, model: model)
 
-            panelCard("SAM record", copyValue: read.samLine) {
+            panelCard("SAM record", copyValue: { read.samLine }) {
                 // Its RG among its fields: covered whole in a screenshot.
                 SidewaysText(fields: read.samLine, size: 10, sam: true)
                     .frame(height: 30 * Theme.uiScale)
@@ -1028,7 +1028,7 @@ struct SettingsPanel: View {
 
     @ViewBuilder private var tracked: some View {
         PanelFrame(title: "Settings") {
-            panelCard("Paths", info: "Remembered between launches in Application Support/REX/settings.json. Each can also be set with an environment variable.", copyValue: model.referencePathInUse) {
+            panelCard("Paths", info: "Remembered between launches in Application Support/REX/settings.json. Each can also be set with an environment variable.", copyValue: { model.referencePathInUse }) {
                 pathRow(label: "Resource root",
                         value: model.preferences.resourceRoot,
                         missing: "none, set it to the folder your resources live under",
@@ -2816,7 +2816,7 @@ struct ExportPanel: View {
                 }
             }
 
-            panelCard("Header preview", copyValue: model.exportHeaderPreview) {
+            panelCard("Header preview", copyValue: { model.exportHeaderPreview }) {
                 SidewaysText(fields: model.exportHeaderPreview, size: 9)
                     .frame(height: 24 * Theme.uiScale)
                 Text("\(model.exportColumns.count) columns and \(model.exportTags.count) tags, one row per alignment.")

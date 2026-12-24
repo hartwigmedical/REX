@@ -28,7 +28,7 @@ struct TrackGeneratorPanel: View {
                 let values = track.values(of: selected.feature)
                 let feature = selected.feature
                 panelCard(feature.label.isEmpty ? feature.place : "\(feature.place) · \(feature.label)",
-                          copyValue: values.map { "\($0.column)\t\($0.value)" }.joined(separator: "\n")) {
+                          copyValue: { values.map { "\($0.column)\t\($0.value)" }.joined(separator: "\n") }) {
                     SelectableFields(rows: values.map { .init(label: $0.column, value: $0.value) })
                 }
             }

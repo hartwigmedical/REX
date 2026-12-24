@@ -78,7 +78,7 @@ struct SashimiCard: View {
                     + "an arc from one exon to the next, thicker for more reads and labelled with how many cross it, "
                     + "from the reads the Filter panel shows. A read's strand is its pair's first read's, the strand "
                     + "a stranded library's transcript is on. A click on a junction in the list goes to it.",
-                  copyValue: tsv) {
+                  copyValue: { tsv }) {
             HStack(spacing: 6) {
                 Stepper("At least \(max(1, minimum)) read\(max(1, minimum) == 1 ? "" : "s")",
                         value: $minimum, in: 1...100_000)

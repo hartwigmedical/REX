@@ -78,10 +78,10 @@ final class RealignmentResults {
 
     /// Tab separated, for pasting into a sheet.
     var copyableTable: String {
-        var lines = ["read\tpiece\treference\tcontig\tposition\tmapq\tcigar\tnm\tmatched\tquery\tverdict"]
+        var lines = ["read\tmate\tpiece\treference\tcontig\tposition\tmapq\tcigar\tnm\tmatched\tquery\tverdict"]
         for outcome in outcomes {
             lines.append([
-                outcome.readName, outcome.source.short, outcome.targetLabel,
+                outcome.readName, outcome.mate, outcome.source.short, outcome.targetLabel,
                 outcome.contig, "\(outcome.position)", "\(outcome.mappingQuality)",
                 outcome.cigar, outcome.editDistance.map(String.init) ?? "",
                 "\(outcome.matchedBases)", "\(outcome.queryLength)",

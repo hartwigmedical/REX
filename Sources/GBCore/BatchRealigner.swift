@@ -1,3 +1,4 @@
+import CHTSlib
 import Foundation
 
 /// Realigns pieces of many reads against a library of references.
@@ -11,16 +12,19 @@ public enum BatchRealigner {
     public struct Query: Sendable, Hashable {
         public let readName: String
         public let nameHash: UInt64
+        /// Which of its pair the read is, R1 or R2, or nothing.
+        public let mate: String
         public let source: Realigner.SequenceSource
         public let sequence: String
         /// Where the read sat in the BAM, for comparison against the result.
         public let originContig: String
         public let originPosition: Int
 
-        public init(readName: String, nameHash: UInt64, source: Realigner.SequenceSource,
+        public init(readName: String, nameHash: UInt64, mate: String = "", source: Realigner.SequenceSource,
                     sequence: String, originContig: String, originPosition: Int) {
             self.readName = readName
             self.nameHash = nameHash
+            self.mate = mate
             self.source = source
             self.sequence = sequence
             self.originContig = originContig
@@ -30,10 +34,16 @@ public enum BatchRealigner {
 
     /// Where a piece landed on one reference.
     public struct Outcome: Sendable, Hashable, Identifiable {
-        public var id: String { "\(nameHash)-\(source.rawValue)-\(targetId)-\(contig)-\(position)" }
+        /// By how far it landed from its read too: another BAM can hold the
+        /// read elsewhere.
+        public var id: String {
+            "\(nameHash)-\(mate)-\(source.rawValue)-\(targetId)-\(contig)-\(position)-\(distanceFromOrigin ?? -1)"
+        }
 
         public let nameHash: UInt64
         public let readName: String
+        /// Which of its pair the read is, R1 or R2, or nothing.
+        public let mate: String
         public let source: Realigner.SequenceSource
         public let targetId: UUID
         public let targetLabel: String
@@ -109,6 +119,21 @@ public enum BatchRealigner {
     public static let nearbyWithin = 1_000
     public static let farWithin = 1_000_000
 
+    /// One record for each end of each read, its primary where that is among
+    /// them: the others hold the same bases, or some of them.
+    public static func oneForEachEnd<Record>(_ records: [Record],
+                                             _ read: (Record) -> (hash: UInt64, flag: UInt16)) -> [Record] {
+        var seen = Set<AlignmentWindow.RecordKey>()
+        func ends(primary: Bool) -> [Record] {
+            records.filter { record in
+                let (hash, flag) = read(record)
+                return (flag & UInt16(BAM_FSECONDARY | BAM_FSUPPLEMENTARY) == 0) == primary
+                    && seen.insert(.init(nameHash: hash, position: 0, flag: flag & UInt16(BAM_FREAD1 | BAM_FREAD2))).inserted
+            }
+        }
+        return ends(primary: true) + ends(primary: false)
+    }
+
     /// Builds the queries for a set of reads: the reads the view shows, so
     /// duplicates come in only when the Filter panel shows them.
     public static func queries(for reads: [ReadDetail],
@@ -120,6 +145,7 @@ public enum BatchRealigner {
                       sequence.count >= library.minimumLength else { continue }
                 out.append(Query(readName: read.name,
                                  nameHash: NameHash.of(read.name),
+                                 mate: read.pairEnd,
                                  source: source,
                                  sequence: sequence,
                                  originContig: read.contig,
@@ -237,6 +263,7 @@ public enum BatchRealigner {
                 out.append(Outcome(
                     nameHash: query.nameHash,
                     readName: query.readName,
+                    mate: query.mate,
                     source: query.source,
                     targetId: target.id,
                     targetLabel: target.label,

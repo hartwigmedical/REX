@@ -5090,27 +5090,75 @@ final class BrowserModel {
         }
     }
 
-    /// The reads the batch will cover, picked from those in view: their
-    /// records are read off the main actor, as a click reads one, since on a
-    /// remote BAM each is a round trip.
-    private func batchPicks() -> (key: ReaderPool.Key, contig: String, picks: [(position: Int, hash: UInt64, flag: UInt16)])? {
-        guard let source = sources.first, let window = source.window else { return nil }
-        let wanted: Set<UInt64> = batchScope == .selection ? settings.selected : []
-        // Picked one by one, a selection realigns those records alone, each.
-        let records = batchScope == .selection && !settings.selectionGrabsMates ? settings.selectedRecords : nil
-        var picks: [(position: Int, hash: UInt64, flag: UInt16)] = []
-        var seen = Set<AlignmentWindow.RecordKey>()
-        for i in 0..<window.count {
-            let hash = window.nameHash[i]
-            if batchScope == .selection && !wanted.contains(hash) { continue }
-            if let records, !records.contains(window.recordKey(i)) { continue }
-            // One a name, unless picked one by one.
-            let key = records == nil ? AlignmentWindow.RecordKey(nameHash: hash, position: 0, flag: 0) : window.recordKey(i)
-            guard seen.insert(key).inserted else { continue }
-            picks.append((Int(window.start[i]), hash, window.flag[i]))
-            if picks.count >= 2000 { break }
+    /// A read for the batch to send, by where it starts: the one record, or
+    /// those its name has there.
+    struct BatchPick: Sendable {
+        let place: Locus
+        let hash: UInt64
+        let record: AlignmentWindow.RecordKey?
+    }
+
+    /// The reads a batch sends of one BAM.
+    struct BatchRequest: Sendable {
+        let key: ReaderPool.Key
+        let picks: [BatchPick]
+    }
+
+    /// The most reads a batch sends. Each is read again by its place, which on
+    /// a remote BAM is a round trip.
+    nonisolated static let batchLimit = 2_000
+
+    /// The reads the batch will cover in every BAM, the first `batchLimit` of
+    /// `total`: each end of each read in view, or those picked, wherever.
+    func batchPicks() -> (requests: [BatchRequest], total: Int) {
+        var total = 0
+        let requests = sources.map { source -> BatchRequest in
+            let picks: [BatchPick]
+            switch batchScope {
+            case .selection:
+                picks = selectedNames(in: source).flatMap { entry in
+                    entry.places.map { BatchPick(place: $0, hash: entry.hash, record: entry.record) }
+                }
+            case .view:
+                guard let window = source.window, window.locus.contig == renderedLocus.contig else { picks = []; break }
+                let shown = (0..<window.count).filter {
+                    Int(window.start[$0]) < renderedLocus.end && Int(window.end[$0]) > renderedLocus.start
+                }
+                picks = BatchRealigner.oneForEachEnd(shown) { (window.nameHash[$0], window.flag[$0]) }.map {
+                    let start = Int(window.start[$0])
+                    return BatchPick(place: Locus(contig: window.locus.contig, start: start, end: start + 1),
+                                     hash: window.nameHash[$0], record: window.recordKey($0))
+                }
+            }
+            defer { total += picks.count }
+            return BatchRequest(key: readerKey(for: source), picks: Array(picks.prefix(max(0, Self.batchLimit - total))))
         }
-        return (readerKey(for: source), renderedLocus.contig, picks)
+        return (requests, total)
+    }
+
+    /// The records a batch sends, read off the main actor, as a click reads
+    /// one. A read two BAMs hold in one place goes once.
+    nonisolated static func batchReads(_ requests: [BatchRequest]) throws -> [ReadDetail] {
+        var sent = Set<[String]>()
+        return try requests.filter { !$0.picks.isEmpty }.flatMap { request in
+            try ReaderPool.shared.withReader(request.key) { reader in
+                let single = try request.picks.compactMap { pick in
+                    try pick.record.flatMap { try reader.detail(contig: pick.place.contig, record: $0) }
+                }
+                // Picked with its mates, a read's records there are any of its.
+                let named = try request.picks.filter { $0.record == nil }.flatMap {
+                    try reader.details(contig: $0.place.contig, position: $0.place.start, nameHash: $0.hash)
+                }
+                return single + BatchRealigner.oneForEachEnd(named) { (NameHash.of($0.name), $0.flag) }
+            }
+        }.filter { sent.insert([$0.name, $0.pairEnd, $0.contig, "\($0.position)", $0.cigar]).inserted }
+    }
+
+    /// The reads picked in a BAM. One a session brought back knows its BAM by name.
+    func selectedNames(in source: BamSource) -> [SelectedRead] {
+        selectedNames.filter { entry in
+            entry.sourceID.map { $0 == source.id } ?? (entry.source.isEmpty || entry.source == source.name)
+        }
     }
 
     /// What the batch is doing, ticked with the seconds it has taken.
@@ -5123,7 +5171,8 @@ final class BrowserModel {
             libraryStatus = "Register at least one ready reference and one piece to send."
             return
         }
-        guard let batch = batchPicks(), !batch.picks.isEmpty else {
+        let batch = batchPicks()
+        guard batch.total > 0 else {
             libraryStatus = batchScope == .selection
                 ? "Nothing selected. Command click some reads first."
                 : "No reads in view."
@@ -5134,11 +5183,13 @@ final class BrowserModel {
         let tool = realignTool
         let extra = preferences.aligners.extra(for: tool)
         let reporting = realignReporting
+        let reading = batch.total > Self.batchLimit
+            ? "the first \(Coordinates.grouped(Self.batchLimit)) of \(Coordinates.grouped(batch.total)) reads" : counted(batch.total, "read")
         isRealigningBatch = true
-        batchSaid = "Reading \(batch.picks.count) reads"
+        batchSaid = "Reading \(reading)"
         libraryStatus = batchSaid
         let job = activity.begin("Realigning reads",
-                                 detail: "\(batch.picks.count) reads over \(currentLibrary.enabled(for: tool).count) references")
+                                 detail: "\(reading) over \(counted(currentLibrary.enabled(for: tool).count, "reference"))")
         let started = Date()
         // An aligner reading its index says nothing for a while, so the
         // status counts the seconds to show the run is going.
@@ -5153,11 +5204,7 @@ final class BrowserModel {
         Task {
             let outcome = await Task.detached(priority: .userInitiated) {
                 Result { () -> (run: BatchRealigner.Run, reads: Int, queries: Int) in
-                    let reads = try ReaderPool.shared.withReader(batch.key) { reader in
-                        batch.picks.compactMap {
-                            try? reader.detail(contig: batch.contig, position: $0.position, nameHash: $0.hash, flag: $0.flag)
-                        }
-                    }
+                    let reads = try Self.batchReads(batch.requests)
                     let queries = BatchRealigner.queries(for: reads, library: currentLibrary)
                     guard !queries.isEmpty else {
                         return (BatchRealigner.Run(outcomes: [], failures: []), reads.count, 0)
@@ -5183,8 +5230,8 @@ final class BrowserModel {
 
             switch outcome {
             case .success(let done) where done.queries == 0:
-                self.libraryStatus = "None of those \(done.reads) reads has a piece longer than "
-                    + "\(currentLibrary.minimumLength) bp."
+                self.libraryStatus = done.reads == 0 ? "None of those reads was found again."
+                    : "None of those \(done.reads) reads has a piece of \(currentLibrary.minimumLength) bp or more."
             case .success(let done):
                 let results = done.run.outcomes
                 self.log.info("library",
@@ -5196,6 +5243,7 @@ final class BrowserModel {
                 self.libraryStatus =
                     "\(results.count) alignments over \(self.realignments.readCount) reads, "
                     + "\(self.realignments.interestingCount) worth a look"
+                    + (batch.total > Self.batchLimit ? ". Only \(reading) went" : "")
                 // A reference that gave nothing says why, rather than
                 // dropping out of the tallies unnoticed.
                 for failure in done.run.failures {
@@ -5205,8 +5253,7 @@ final class BrowserModel {
                 }
             case .failure(let error):
                 self.libraryStatus = "Failed"
-                self.diagnostics.record(error, what: "Realigning reads failed",
-                                        remedy: "Check each registered reference has a valid index.")
+                self.diagnostics.record(error, what: "Realigning reads failed")
             }
         }
     }

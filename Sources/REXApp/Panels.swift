@@ -3334,8 +3334,8 @@ struct LibraryPanel: View {
             }
 
             panelCard("Run") {
-                ScopeBanner(model: model,
-                            scope: model.batchScope == .selection ? .selection : .view,
+                ScopeBanner(model: model, scope: model.batchScope == .selection ? .selection : .view,
+                            choices: [.view, .selection],
                             onChange: { model.batchScope = $0 == .selection ? .selection : .view })
 
                 HStack(spacing: 6) {
@@ -3401,9 +3401,9 @@ struct LibraryPanel: View {
                             ForEach(group.outcomes.prefix(6)) { outcome in
                                 Button { model.go(toOutcome: outcome) } label: {
                                     HStack(spacing: 6) {
-                                        Text(outcome.source.short)
-                                            .font(.ui(size: 8, weight: .bold))
-                                            .frame(width: 24 * Theme.uiScale, alignment: .leading)
+                                        Text([outcome.mate, outcome.source.short].filter { !$0.isEmpty }.joined(separator: " "))
+                                            .font(.ui(size: 8, weight: .bold)).fixedSize()
+                                            .frame(minWidth: 24 * Theme.uiScale, alignment: .leading)
                                             .foregroundStyle(Theme.swiftUIDim)
                                         Text("\(outcome.contig):\(coordinate(outcome.position - 1))")
                                             .font(.ui(size: 9, design: .monospaced))
@@ -3417,6 +3417,9 @@ struct LibraryPanel: View {
                                     .contentShape(Rectangle())
                                 }
                                 .buttonStyle(.plain)
+                            }
+                            if group.outcomes.count > 6 {
+                                Text("\(group.outcomes.count - 6) more. Copy for the rest.").panelNote(size: 8)
                             }
                         }
                         .padding(.vertical, 3)
@@ -3967,6 +3970,7 @@ struct ScopeBanner: View {
     let scope: BrowserModel.ExportScope
     /// The BAM it acts on, when it is one of several.
     var source: BamSource?
+    var choices = BrowserModel.ExportScope.allCases
     var onChange: ((BrowserModel.ExportScope) -> Void)?
 
     var body: some View { WithPerceptionTracking { tracked } }
@@ -3979,7 +3983,7 @@ struct ScopeBanner: View {
                 Image(systemName: "scope").font(.ui(size: 9))
                 if let onChange {
                     Picker("", selection: Binding(get: { scope }, set: { onChange($0) })) {
-                        ForEach(BrowserModel.ExportScope.allCases) { Text($0.rawValue).tag($0) }
+                        ForEach(choices) { Text($0.rawValue).tag($0) }
                     }
                     .pickerStyle(.menu).uiControlSize(.mini).fixedSize()
                 } else {

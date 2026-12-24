@@ -220,7 +220,7 @@ extension BamReader {
 
     /// Every alignment of a read that starts at a position: both of a pair
     /// whose reads start together, and each of a read spliced several ways.
-    func details(contig: String, position: Int, nameHash wanted: UInt64) throws -> [ReadDetail] {
+    public func details(contig: String, position: Int, nameHash wanted: UInt64) throws -> [ReadDetail] {
         var found: [ReadDetail] = []
         try forEachRecord(of: wanted, contig: contig, position: position) { record in
             if !record.isUnmapped { found.append(self.makeDetail(record)) }

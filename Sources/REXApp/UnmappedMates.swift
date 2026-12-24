@@ -67,13 +67,10 @@ final class UnmappedMateStack {
 
     func collect(from model: BrowserModel) {
         guard !isLoading else { return }
-        let selection = model.selectedNames.filter { !$0.isNaming && !$0.name.isEmpty }
-        guard !selection.isEmpty else { status = "Select mapped reads first."; return }
+        guard model.selectedNames.contains(where: { !$0.name.isEmpty }) else { status = "Select mapped reads first."; return }
         // Capture source identity and reader settings before leaving the UI.
         let requests = model.sources.compactMap { source -> Request? in
-            let picks = selection.filter { entry in
-                entry.sourceID.map { $0 == source.id } ?? (entry.source.isEmpty || entry.source == source.name)
-            }.compactMap { entry in
+            let picks = model.selectedNames(in: source).filter { !$0.name.isEmpty }.compactMap { entry in
                 entry.places.first.map {
                     Pick(contig: $0.contig, position: $0.start, hash: entry.hash, flag: entry.record?.flag)
                 }

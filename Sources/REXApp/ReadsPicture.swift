@@ -136,10 +136,7 @@ struct ReadsPicture: @unchecked Sendable {
                 let bar = scale.pixelRect(from: scale.x(Int(data.start[i])), to: scale.right(Int(data.end[i]) - 1),
                                           y: y, height: barHeight)
                 unmappedPath.appendRect(bar)
-                if settings.selectionGrabsMates ? settings.selected.contains(data.nameHash[i])
-                    : settings.selectedRecords.contains(data.recordKey(i)) {
-                    selectionPath.appendRect(bar)
-                }
+                if settings.picks(i, of: data) { selectionPath.appendRect(bar) }
                 continue
             }
 
@@ -163,8 +160,7 @@ struct ReadsPicture: @unchecked Sendable {
                 readColours.colour(kind << 3 | (dimmed ? 2 : 0) | (highlighted ? 1 : 0), workedOut)
             } ?? workedOut()
 
-            let selected = settings.selectionGrabsMates ? settings.selected.contains(data.nameHash[i])
-                : settings.selectedRecords.contains(data.recordKey(i))
+            let selected = settings.picks(i, of: data)
             // A read's bases fade with it when reads are shaded by MAPQ.
             let fade = settings.shadesByMappingQuality ? 256 | mappingQualityLevel(data.mapq[i]) : 0
             data.segments(i, includeSoftClips: settings.showSoftClips, into: &segments)

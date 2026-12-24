@@ -51,9 +51,10 @@ rex, the Read EXaminer command line harness
   rex locus <text> [more...]
         Parse locus strings against a fixed contig list and print the result.
 
-  rex aligners
-        List the aligners installed and which references each can use, with
-        the reason for any it cannot.
+  rex aligners [folder...]
+        List the aligners installed and which references in those folders each
+        can use, with the reason for any it cannot. With no folder given, the
+        one $REX_REFERENCE is in.
 
   rex selftest <bam>
         Framework-free invariant checks. XCTest and swift-testing both ship
@@ -86,6 +87,9 @@ guard let command = arguments.first else { fail(usage) }
 
 do {
     switch command {
+
+    case "web-engine":
+        await WebEngine().run()
 
     case "refs":
         guard arguments.count >= 2 else { fail(usage) }
@@ -373,7 +377,7 @@ do {
             guard let probeRegion else { return "nothing to decode" }
             var described = "region had no records"
             _ = try reader.forEachRecord(region: probeRegion) { record in
-                described = "\(record.queryName), \(gbQueryLength(record)) bases, "
+                described = "\(gbQueryLength(record)) bases, "
                     + "\(record.isReverse ? "reverse" : "forward")"
                 return false
             }
@@ -394,12 +398,14 @@ do {
     case "aligners":
         print("installed  " + (Realigner.availableTools.map(\.rawValue).joined(separator: ", ")))
         print("")
-        let searchRoots = [
-            "~/Documents/hartwig/data/rna/ref_genome/38",
-            "~/Documents/hartwig/data/rna/ref_genome/37",
-            "~/Documents/hartwig/pipeline-resources/reference_genome/38",
-            "~/Documents/hartwig/pipeline-resources/reference_genome_rna/38",
-        ].map { NSString(string: $0).expandingTildeInPath }
+        var searchRoots = arguments.dropFirst().map { NSString(string: $0).expandingTildeInPath }
+        if searchRoots.isEmpty, let chosen = ProcessInfo.processInfo.environment["REX_REFERENCE"], !chosen.isEmpty {
+            searchRoots = [(NSString(string: chosen).expandingTildeInPath as NSString).deletingLastPathComponent]
+        }
+        guard !searchRoots.isEmpty else {
+            print("Give the folders your references are in to see which of them each can use.")
+            break
+        }
 
         for tool in Realigner.Tool.allCases {
             let installed = Realigner.resolveExecutable(tool.executableName) != nil
@@ -455,19 +461,26 @@ func runSelfTest(bamPath: String) throws {
     print("rex selftest, \(URL(fileURLWithPath: bamPath).lastPathComponent)")
 
     check("index record is 16 bytes", MemoryLayout<NameIndexRecord>.stride == 16)
-    check("hash is stable", NameHash.of("READ00000001") == NameHash.of("READ00000001"))
+    check("hash is stable", NameHash.of("READ00000001") == 0x6b6b_fea6_91cf_3032)
     check("hash separates names", NameHash.of("READ00000001") != NameHash.of("READ00000002"))
     check("empty name hashes to FNV offset basis", NameHash.of("") == 0xcbf2_9ce4_8422_2325)
 
     let bam = try BamReader(path: bamPath)
-    let total = try bam.countRecords()
+    // Counted for each contig on the way, to hold the region query to.
+    var placed: [Int32: Int] = [:]
+    let total = try bam.forEachRecord { record in
+        placed[record.tid, default: 0] += 1
+        return true
+    }
     check("whole-file scan returns records", total > 0, "\(total) records")
 
-    guard let contig = bam.referenceNames.first else {
-        print("no references in header"); exit(1)
+    guard let first = placed.keys.filter({ $0 >= 0 }).min(), let held = placed[first],
+          let contig = bam.referenceName(first) else {
+        print("no record is placed on a contig"); exit(1)
     }
     let regionCount = try bam.countRecords(region: contig)
-    check("region query works", regionCount >= 0, "\(contig) -> \(regionCount)")
+    check("region query returns every record on its contig", regionCount == held,
+          "\(contig) -> \(regionCount) of \(held)")
 
     var sampleName: String? = nil
     _ = try bam.forEachRecord { record in
@@ -487,7 +500,7 @@ func runSelfTest(bamPath: String) throws {
     check("sidecar is current for its BAM", index.isCurrent(forBam: bamPath))
 
     let hits = index.candidates(for: name)
-    check("known read resolves through the index", !hits.isEmpty, "\(name) -> \(hits.count) candidate(s)")
+    check("known read resolves through the index", !hits.isEmpty, "\(hits.count) candidate(s)")
     check("missing read resolves to nothing", index.candidates(for: "READ_DOES_NOT_EXIST").isEmpty)
 
     var sorted = true

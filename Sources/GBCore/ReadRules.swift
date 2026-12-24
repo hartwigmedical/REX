@@ -237,6 +237,16 @@ public struct ReadRules: Sendable, Equatable, Codable {
             return (when, tint.isEmpty ? nil : try? Expression.compile(tint))
         }
 
+        /// The colour a written colour stands for, a name or #rrggbb, the same
+        /// for every read: what its swatch shows. One worked out from each
+        /// read, as heat(scale(NM, 0, 8)), has none.
+        public var fixedColour: (red: Double, green: Double, blue: Double)? {
+            let tint = colourExpression.trimmingCharacters(in: .whitespaces)
+            guard tint.range(of: "^([A-Za-z]+|#[0-9A-Fa-f]{6})$", options: .regularExpression) != nil,
+                  let program = try? Expression.compile(tint) else { return nil }
+            return program.colour(Expression.Context())
+        }
+
         /// What is wrong with the expressions, for the editor to show.
         public var expressionProblem: String? {
             guard usesExpressions else { return nil }
@@ -251,8 +261,10 @@ public struct ReadRules: Sendable, Equatable, Codable {
                 let program: Expression.Program
                 do { program = try Expression.compile(tint) }
                 catch { return "colour: \(error)" }
+                // A word alone was meant to name a colour: it is told how one
+                // is named, below, and not that it is no field.
                 let unknown = Expression.unknownNames(in: program)
-                if !unknown.isEmpty { return "colour: " + Expression.unknownWords(unknown) }
+                if !unknown.isEmpty, unknown != [tint] { return "colour: " + Expression.unknownWords(unknown) }
                 // A word that is no colour, or a number such as mapq, gave no
                 // colour, and the rule's own colour stood in unsaid.
                 if !program.givesColour {
@@ -295,12 +307,17 @@ public struct ReadRules: Sendable, Equatable, Codable {
             guard let tag = requiredTag?.trimmingCharacters(in: .whitespaces) else { return nil }
             // As samtools writes a tag, [NM]: alone, true when the read has it.
             let named = "[\(tag)]"
-            func literal(_ text: String) -> String { Double(text) != nil ? text : "\"\(text)\"" }
+            // The tag and sign went by how a value is written alone, and so
+            // took 1 for a number's and a text's, which an expression tells apart.
+            func written(_ sign: String, _ either: String) -> String {
+                let text = "\(named) \(sign) \"\(value)\""
+                return Double(value) == nil ? text : "\(named) \(sign) \(value) \(either) \(text)"
+            }
             switch condition {
             case .present: return named
             case .absent: return "!" + named
-            case .equals: return "\(named) == \(literal(value))"
-            case .notEquals: return "\(named) != \(literal(value))"
+            case .equals: return written("==", "||")
+            case .notEquals: return written("!=", "&&")
             case .greaterThan: return "\(named) > \(value)"
             case .atLeast: return "\(named) >= \(value)"
             case .lessThan: return "\(named) < \(value)"

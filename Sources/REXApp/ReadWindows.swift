@@ -18,7 +18,7 @@ enum ReadWindows {
     }
 
     static func open(_ read: ReadDetail, sourceName: String?, sourceId: UUID?, point: ReadPoint? = nil,
-                     model: BrowserModel) {
+                     realignment: ReadRealignment, model: BrowserModel) {
         let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 380, height: 760),
                               styleMask: [.titled, .closable, .miniaturizable, .resizable],
                               backing: .buffered, defer: false)
@@ -26,7 +26,8 @@ enum ReadWindows {
         window.isReleasedWhenClosed = false
         window.contentView = NSHostingView(rootView: ReadInspector(
             read: read, sourceName: sourceName, sourceId: sourceId,
-            onClose: { [weak window] in window?.close() }, onPopOut: nil, point: point, model: model))
+            onClose: { [weak window] in window?.close() }, onPopOut: nil, point: point,
+            realignment: realignment, model: model))
         // Each one a step down and across from the last, so none hides another.
         if let last = windows.last {
             window.setFrameTopLeftPoint(NSPoint(x: last.frame.minX + 24, y: last.frame.maxY - 24))

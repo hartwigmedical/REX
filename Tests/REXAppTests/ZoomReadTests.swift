@@ -22,7 +22,8 @@ struct ZoomReadTests {
                 #expect(!source.isLoading, "nothing is read while the pinch goes on")
             }
             #expect(!held.contains(model.locus))
-            try await settle(model)
+            // Not for a set time: on a busy Mac the rest itself comes late.
+            try await waitUntil { source.window?.locus.contains(model.locus) == true }
             #expect(source.window?.locus.contains(model.locus) == true)
             #expect(model.renderedLocus == model.locus)
         }

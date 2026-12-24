@@ -66,8 +66,8 @@ public struct IsofoxFusion: Sendable, Identifiable, Equatable {
 
     /// Whether the fusion answers a search: a chromosome, as chr2 or 2; a
     /// place on one, as chr:position, a breakend within a kilobase of it, or
-    /// chr:start-end; or else part of either gene's name.
-    public func matches(_ query: String) -> Bool {
+    /// chr:start-end, counted from `base`; or else part of either gene's name.
+    public func matches(_ query: String, base: CoordinateBase = .one) -> Bool {
         let text = query.trimmingCharacters(in: .whitespaces).replacingOccurrences(of: ",", with: "")
         guard !text.isEmpty else { return true }
         func bare(_ name: String) -> String {
@@ -75,13 +75,15 @@ public struct IsofoxFusion: Sendable, Identifiable, Equatable {
             return lower.hasPrefix("chr") ? String(lower.dropFirst(3)) : lower
         }
         let parts = text.split(separator: ":", maxSplits: 1).map(String.init)
-        let chromosome = bare(parts[0])
+        // A lone colon, on the way to a place, names nothing yet.
+        guard let named = parts.first else { return true }
+        let chromosome = bare(named)
         let onChromosome = [up, down].filter { bare($0.chromosome) == chromosome }
         if parts.count == 2 {
             let bounds = parts[1].split(separator: "-").compactMap { Int($0) }
             guard let first = bounds.first else { return false }
-            let (low, high) = bounds.count == 2 ? (first, bounds[1]) : (first - 1_000, first + 1_000)
-            return onChromosome.contains { low <= $0.position && $0.position <= high }
+            let (low, high) = bounds.count == 2 ? (first, bounds[1]) : (first &- 1_000, first &+ 1_000)
+            return onChromosome.map { $0.position - 1 + base.offset }.contains { low <= $0 && $0 <= high }
         }
         // A chromosome's name alone: digits, X, Y or M, with or without chr.
         if chromosome.allSatisfy(\.isNumber) || ["x", "y", "m", "mt"].contains(chromosome) {

@@ -48,9 +48,9 @@ struct SashimiCard: View {
 
     private func measure() async {
         let view = model.renderedLocus
-        let windows = model.sources.compactMap { source in source.window.map { (source.id, source.name, $0) } }
+        let windows = model.sources.compactMap { source in source.window.map { (source.id, model.shownName(of: source), $0) } }
         let columns = 360
-        plots = await Task.detached(priority: .userInitiated) {
+        let measured = await Task.detached(priority: .userInitiated) {
             windows.compactMap { id, name, window -> SashimiPlot? in
                 let junctions = window.junctions(over: view)
                 guard !junctions.isEmpty else { return nil }
@@ -58,6 +58,9 @@ struct SashimiCard: View {
                                    junctions: junctions)
             }
         }.value
+        // The view has moved on, and its own are being counted.
+        guard !Task.isCancelled else { return }
+        plots = measured
     }
 
     /// A plot's junctions with as many reads as asked for on the strand asked
@@ -75,7 +78,7 @@ struct SashimiCard: View {
                     + "an arc from one exon to the next, thicker for more reads and labelled with how many cross it, "
                     + "from the reads the Filter panel shows. A read's strand is its pair's first read's, the strand "
                     + "a stranded library's transcript is on. A click on a junction in the list goes to it.",
-                  copyValue: tsv) {
+                  copyValue: { tsv }) {
             HStack(spacing: 6) {
                 Stepper("At least \(max(1, minimum)) read\(max(1, minimum) == 1 ? "" : "s")",
                         value: $minimum, in: 1...100_000)

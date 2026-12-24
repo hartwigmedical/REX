@@ -1,6 +1,10 @@
 import Foundation
-import GBCore
+#if canImport(FoundationNetworking)
+import FoundationNetworking
+#endif
+#if canImport(os)
 import os
+#endif
 
 /// Opens gs:// sources with the person's own Google login.
 ///
@@ -22,18 +26,24 @@ import os
 /// they are. It names a private endpoint too, where one is set, so reads go
 /// where the aws CLI's do. With no login it holds no keys, and a public
 /// bucket is read unsigned. Its keys are never logged either.
-actor CloudStorage {
-    static let shared = CloudStorage()
+public actor CloudStorage {
+    public static let shared = CloudStorage()
 
-    enum Failure: Error, CustomStringConvertible {
+    public enum Failure: Error, CustomStringConvertible {
         case noGcloud
         case gcloud(String)
         case notBucket(String)
         case noAws
         case aws(String)
+        case noToken
+        case noListing(String)
 
-        var description: String {
+        public var description: String {
             switch self {
+            case .noListing(let why):
+                why
+            case .noToken:
+                "No Google access token for this session: paste one in Settings, Google Cloud. In Terminal: gcloud auth print-access-token"
             case .noGcloud:
                 "REX could not find gcloud. Choose it in Settings, Google Cloud, or install it with: brew install gcloud-cli"
             case .gcloud(let message):
@@ -59,13 +69,13 @@ actor CloudStorage {
     /// Private to this user, and to this run of the app: a PROD and a
     /// development REX open at once must not share token files, since
     /// htslib gives up on a host for good if its file disappears.
-    nonisolated static let tokenDirectory = FileManager.default.temporaryDirectory
+    public nonisolated static let tokenDirectory = FileManager.default.temporaryDirectory
         .appendingPathComponent("REX-gcs-\(ProcessInfo.processInfo.processIdentifier)")
 
     /// Points htslib at the token files. Must run at launch, before htslib
     /// opens anything, because it reads the setting once, when its network
     /// support starts.
-    nonisolated static func install() {
+    public nonisolated static func install() {
         let manager = FileManager.default
         // Directories left by runs that did not quit cleanly.
         let parent = tokenDirectory.deletingLastPathComponent()
@@ -100,40 +110,36 @@ actor CloudStorage {
     }
 
     /// Kept empty, so htslib takes its keys from `s3Config` alone.
-    nonisolated static let awsCredentials = tokenDirectory.appendingPathComponent("aws-credentials")
+    public nonisolated static let awsCredentials = tokenDirectory.appendingPathComponent("aws-credentials")
 
     /// The file htslib signs s3:// requests from, and finds a private
     /// endpoint in.
-    nonisolated static let s3Config = tokenDirectory.appendingPathComponent("s3cfg")
+    public nonisolated static let s3Config = tokenDirectory.appendingPathComponent("s3cfg")
 
     /// The AWS profile REX was started with, from a Terminal that set one.
-    nonisolated static let launchProfile = ProcessInfo.processInfo.environment["AWS_PROFILE"] ?? ""
+    public nonisolated static let launchProfile = ProcessInfo.processInfo.environment["AWS_PROFILE"] ?? ""
 
     /// The AWS profile chosen in Settings, empty for the one REX was started
     /// with or the aws CLI's default.
-    static let awsProfile = OSAllocatedUnfairLock<String>(initialState: "")
+    public static let awsProfile = OSAllocatedUnfairLock<String>(initialState: "")
 
     /// The S3 endpoint chosen in Settings, empty for the profile's own or
     /// AWS's.
-    static let awsEndpoint = OSAllocatedUnfairLock<String>(initialState: "")
-
-    /// The project chosen in Settings that requester-pays buckets' reads are
-    /// billed to, empty for gcloud's own.
-    static let chosenBillingProject = OSAllocatedUnfairLock<String>(initialState: "")
+    public static let awsEndpoint = OSAllocatedUnfairLock<String>(initialState: "")
 
     /// The host s3:// reads go to while a private endpoint is in use.
-    static let s3Host = OSAllocatedUnfairLock<String?>(initialState: nil)
+    public static let s3Host = OSAllocatedUnfairLock<String?>(initialState: nil)
 
-    nonisolated static func removeTokens() {
+    public nonisolated static func removeTokens() {
         try? FileManager.default.removeItem(at: tokenDirectory)
     }
 
-    nonisolated static func isCloud(_ path: String) -> Bool { path.hasPrefix("gs://") || isS3(path) }
-    nonisolated static func isS3(_ path: String) -> Bool { path.hasPrefix("s3://") }
+    public nonisolated static func isCloud(_ path: String) -> Bool { path.hasPrefix("gs://") || isS3(path) }
+    public nonisolated static func isS3(_ path: String) -> Bool { path.hasPrefix("s3://") }
 
     /// The host htslib sends a bucket's reads to, which names a gs://
     /// bucket's token file.
-    nonisolated static func host(of path: String) -> String? {
+    public nonisolated static func host(of path: String) -> String? {
         guard isCloud(path) else { return nil }
         let bucket = path.dropFirst("gs://".count).prefix { $0 != "/" && $0 != "?" && $0 != "#" }
         guard !bucket.isEmpty else { return nil }
@@ -141,19 +147,51 @@ actor CloudStorage {
         return "\(bucket).storage-download.googleapis.com"
     }
 
+    /// Where tokens come from: the gcloud login, as on a person's own Mac, or
+    /// only a token the person gives, as on a shared server, where gcloud
+    /// would answer with the server's own account. Set once, at launch.
+    public enum TokenSource: Sendable { case gcloud, given }
+    nonisolated(unsafe) public static var tokenSource: TokenSource = .gcloud
+
+    /// The project chosen in Settings, Google Cloud, Billing, that requester-
+    /// pays buckets' reads are billed to: empty for gcloud's own, or for none
+    /// where tokens are given.
+    public static let chosenBillingProject = OSAllocatedUnfairLock<String>(initialState: "")
+
     /// Hosts with a token file, all rewritten on every renewal.
     private var hosts: Set<String> = []
     private var renewedAt: Date?
-    private(set) var account: String?
+    public private(set) var account: String?
+    /// The token given, when tokens are given: kept in memory and in the
+    /// token files htslib reads, never logged.
+    private var given: String?
+
+    /// Takes the token a person gave, or clears it, and writes it for every
+    /// bucket in use at once.
+    public func give(_ token: String?) async throws {
+        let trimmed = token?.trimmingCharacters(in: .whitespacesAndNewlines)
+        given = trimmed?.isEmpty == false ? trimmed : nil
+        renewedAt = nil
+        // A bucket asked of before a token was given is asked again with it.
+        billingAsked = [:]
+        guard given != nil else {
+            for host in hosts { try? FileManager.default.removeItem(at: Self.tokenDirectory.appendingPathComponent(host)) }
+            return
+        }
+        try await renew(ifOlderThan: 0)
+    }
+
+    /// Whether a token has been given, for the page to say so.
+    public var hasGivenToken: Bool { given != nil }
 
     /// A fresh token of the gcloud login, for a file REX downloads itself.
-    func accessToken() async throws -> String {
+    public func accessToken() async throws -> String {
         try await gcloud(["auth", "print-access-token"])
     }
 
     /// Puts a token in place for a path's bucket before htslib first asks
     /// for one. Returns the account in use, for the log.
-    func authorise(_ path: String) async throws -> String {
+    public func authorise(_ path: String) async throws -> String {
         if Self.isS3(path) {
             usesAWS = true
             try await renewAWS(ifOlderThan: awsAccount == nil ? 0 : 150)
@@ -176,14 +214,15 @@ actor CloudStorage {
         }
         await billing
         if account == nil {
-            account = (try? await gcloud(["config", "get-value", "account"])) ?? "unknown account"
+            account = Self.tokenSource == .given ? "the token given"
+                : (try? await gcloud(["config", "get-value", "account"])) ?? "unknown account"
         }
         return account ?? "unknown account"
     }
 
     /// What a bucket's folder holds, by gs:// or s3:// path, as gcloud or
     /// the aws CLI lists it.
-    func list(_ folder: String) async throws -> [String] {
+    public func list(_ folder: String) async throws -> [String] {
         let folder = folder.hasSuffix("/") ? folder : folder + "/"
         if Self.isS3(folder) {
             guard let aws = Self.awsPath else { throw Failure.noAws }
@@ -194,9 +233,32 @@ actor CloudStorage {
             return Self.s3Listing(try await run(aws, arguments, failure: Failure.aws), in: folder)
         }
         await setBilling(for: folder)
+        guard Self.tokenSource == .gcloud else { return try await listWithToken(folder) }
         let listed = try await gcloud(["storage", "ls", folder]
                                       + (RequesterPays.project(for: folder).map { ["--billing-project=\($0)"] } ?? []))
         return listed.split(separator: "\n").map(String.init)
+    }
+
+    /// A folder's objects and subfolders, by gs:// path, asked of Google's
+    /// storage API with the token given, and nothing else.
+    private func listWithToken(_ folder: String) async throws -> [String] {
+        guard let given else { throw Failure.noToken }
+        let path = folder.dropFirst("gs://".count), bucket = String(path.prefix { $0 != "/" })
+        guard !bucket.isEmpty, var components = URLComponents(string: "https://storage.googleapis.com/storage/v1/b/\(bucket)/o") else {
+            throw Failure.notBucket(folder)
+        }
+        components.queryItems = [URLQueryItem(name: "prefix", value: String(path.dropFirst(bucket.count + 1))),
+                                 URLQueryItem(name: "delimiter", value: "/"), URLQueryItem(name: "fields", value: "items/name,prefixes")]
+            + (RequesterPays.project(for: folder).map { [URLQueryItem(name: "userProject", value: $0)] } ?? [])
+        guard let url = components.url else { throw Failure.notBucket(folder) }
+        var request = URLRequest(url: url, timeoutInterval: 30)
+        request.setValue("Bearer \(given)", forHTTPHeaderField: "Authorization")
+        let (data, response) = try await URLSession.shared.data(for: request)
+        let status = (response as? HTTPURLResponse)?.statusCode ?? 0
+        guard status == 200 else { throw Failure.noListing("\(folder) could not be listed with the token given (HTTP \(status))") }
+        let listed = try JSONSerialization.jsonObject(with: data) as? [String: Any] ?? [:]
+        let objects = (listed["items"] as? [[String: Any]] ?? []).compactMap { $0["name"] as? String }
+        return (objects + (listed["prefixes"] as? [String] ?? [])).map { "gs://\(bucket)/\($0)" }
     }
 
     /// Each bucket's asking whether it bills its readers, once a run, which
@@ -215,6 +277,7 @@ actor CloudStorage {
     }
 
     private func askBilling(_ bucket: String) async {
+        guard Self.tokenSource == .gcloud else { return await askBillingWithToken(bucket) }
         do {
             // A bucket that bills no one is described without a project.
             _ = try await gcloud(["storage", "buckets", "describe", "gs://\(bucket)", "--format=value(name)"])
@@ -223,19 +286,49 @@ actor CloudStorage {
         } catch {
             return
         }
-        if let project = await billingProject(choosing: Self.chosenBillingProject.withLock { $0 }) {
-            RequesterPays.bill(bucket, to: project)
-        } else {
-            // Nothing to bill yet: the next open asks again, by when a project
-            // may be chosen in Settings or set in gcloud.
-            billingAsked[bucket] = nil
-        }
+        await billRequesterPays(bucket)
+    }
+
+    /// As `askBilling`, of Google's storage API with the token given, as a
+    /// shared server has no gcloud of the person's, nor a project of theirs
+    /// but the one they choose.
+    private func askBillingWithToken(_ bucket: String) async {
+        guard let answer = await describeWithToken(bucket),
+              Self.billsReaders(status: answer.status, body: answer.body) else { return }
+        await billRequesterPays(bucket)
+    }
+
+    /// Bills a requester-pays bucket to the project now chosen. With none to
+    /// bill yet its reads go unbilled, and its next open asks again, by when a
+    /// project may be chosen in Settings or set in gcloud.
+    private func billRequesterPays(_ bucket: String) async {
+        let project = await billingProject(choosing: Self.chosenBillingProject.withLock { $0 })
+        RequesterPays.bill(bucket, to: project)
+        if project == nil { billingAsked[bucket] = nil }
+    }
+
+    /// A bucket's name as Google's storage API answers the token given, asked
+    /// with no project to bill.
+    private func describeWithToken(_ bucket: String) async -> (status: Int, body: Data)? {
+        guard let given, var components = URLComponents(string: "https://storage.googleapis.com/storage/v1/b/\(bucket)") else { return nil }
+        components.queryItems = [URLQueryItem(name: "fields", value: "name")]
+        guard let url = components.url else { return nil }
+        var request = URLRequest(url: url, timeoutInterval: 30)
+        request.setValue("Bearer \(given)", forHTTPHeaderField: "Authorization")
+        guard let (body, response) = try? await URLSession.shared.data(for: request) else { return nil }
+        return ((response as? HTTPURLResponse)?.statusCode ?? 0, body)
+    }
+
+    /// Whether Cloud Storage's answer to a request that names no project to
+    /// bill says the bucket bills its readers.
+    nonisolated static func billsReaders(status: Int, body: Data) -> Bool {
+        status == 400 && String(decoding: body, as: UTF8.self).lowercased().contains("requester pays")
     }
 
     /// Bills the requester-pays buckets in use to the project now chosen in
-    /// Settings, so a change there needs no restart. Files already open keep
-    /// the project they opened with.
-    func rebill(choosing chosen: String) async {
+    /// Settings, so a change there needs no restart: one met with no project
+    /// to bill too. Files already open keep the project they opened with.
+    public func rebill(choosing chosen: String) async {
         let buckets = RequesterPays.buckets
         guard !buckets.isEmpty, let project = await billingProject(choosing: chosen) else { return }
         for bucket in buckets { RequesterPays.bill(bucket, to: project) }
@@ -244,13 +337,13 @@ actor CloudStorage {
     /// The project chosen, else gcloud's own, else none.
     private func billingProject(choosing chosen: String) async -> String? {
         var project = chosen.trimmingCharacters(in: .whitespacesAndNewlines)
-        if project.isEmpty { project = (try? await gcloud(["config", "get-value", "project"])) ?? "" }
+        if project.isEmpty, Self.tokenSource == .gcloud { project = (try? await gcloud(["config", "get-value", "project"])) ?? "" }
         return project.isEmpty ? nil : project
     }
 
     /// `aws s3 ls`'s lines as paths: a folder by its PRE line, a file by the
     /// name after its date, time and size.
-    nonisolated static func s3Listing(_ output: String, in folder: String) -> [String] {
+    public nonisolated static func s3Listing(_ output: String, in folder: String) -> [String] {
         output.split(separator: "\n").compactMap { line in
             let text = line.trimmingCharacters(in: .whitespaces)
             if text.hasPrefix("PRE ") { return folder + text.dropFirst(4) }
@@ -263,11 +356,17 @@ actor CloudStorage {
     /// Fetches a token and writes it for every bucket in use, unless the
     /// current one was fetched more recently than `seconds` ago; and the
     /// AWS keys, once an s3:// path has been read.
-    func renew(ifOlderThan seconds: TimeInterval = 60) async throws {
+    public func renew(ifOlderThan seconds: TimeInterval = 60) async throws {
         if usesAWS { try await renewAWS(ifOlderThan: seconds) }
         guard !hosts.isEmpty else { return }
         if let renewedAt, Date().timeIntervalSince(renewedAt) < seconds { return }
-        let token = try await gcloud(["auth", "print-access-token"])
+        let token: String
+        switch Self.tokenSource {
+        case .gcloud: token = try await gcloud(["auth", "print-access-token"])
+        case .given:
+            guard let given else { throw Failure.noToken }
+            token = given
+        }
         // htslib reads the file again before a request once its expiry is
         // within a minute, so 60 here has it read on every request: the file
         // is the one place the current token lives.
@@ -275,26 +374,26 @@ actor CloudStorage {
             "access_token": token, "token_type": "Bearer", "expires_in": 60,
         ])
         for host in hosts {
-            try body.write(to: Self.tokenDirectory.appendingPathComponent(host), options: .atomic)
+            try ReadOnly.write(body, to: Self.tokenDirectory.appendingPathComponent(host).path, against: [])
         }
         renewedAt = Date()
     }
 
     // MARK: AWS
 
-    nonisolated static let unsigned = "no AWS login, so public buckets alone, unsigned"
+    public nonisolated static let unsigned = "no AWS login, so public buckets alone, unsigned"
     private var usesAWS = false
     private var awsRenewedAt: Date?
     private var awsProfileUsed: String?
     private var awsEndpointChosen: String?
-    private(set) var awsAccount: String?
-    private(set) var s3Endpoint: S3Endpoint?
+    public private(set) var awsAccount: String?
+    public private(set) var s3Endpoint: S3Endpoint?
     /// Why the profile gave no keys, in the aws CLI's words.
     private var awsProblem: String?
 
     /// The profiles in ~/.aws/config and ~/.aws/credentials, for Settings to
     /// offer; none without the aws CLI.
-    func profiles() async -> [String] {
+    public func profiles() async -> [String] {
         guard let aws = Self.awsPath,
               let listed = try? await run(aws, ["configure", "list-profiles"], failure: Failure.aws) else { return [] }
         return listed.split(separator: "\n").map { $0.trimmingCharacters(in: .whitespaces) }.filter { !$0.isEmpty }
@@ -302,7 +401,7 @@ actor CloudStorage {
 
     /// What Settings says of s3:// as things are: the login reads are signed
     /// with, or why there is none, and where they go.
-    func status() async -> String {
+    public func status() async -> String {
         guard Self.awsPath != nil else {
             return "No aws CLI, so s3:// is read unsigned: public buckets alone. Install it with brew install awscli."
         }
@@ -317,11 +416,11 @@ actor CloudStorage {
 
     /// Settings' Check: what listing `folder` finds, the way an s3:// folder
     /// is listed when opened, or why it could not be.
-    func check(_ folder: String) async -> String {
+    public func check(_ folder: String) async -> String {
         guard Self.isS3(folder) else { return "Give an s3:// folder, such as s3://bucket/folder/" }
         do {
             let entries = try await list(folder)
-            return "Listed \(counted(entries.count, "item")) in \(folder.hasSuffix("/") ? folder : folder + "/")"
+            return "Listed \(entries.count) item\(entries.count == 1 ? "" : "s") in \(folder.hasSuffix("/") ? folder : folder + "/")"
         } catch Failure.aws("exit 1") {
             // What aws s3 ls says of a folder with nothing in it, or none.
             return "Nothing there: \(folder) is empty or does not exist"
@@ -342,7 +441,7 @@ actor CloudStorage {
     /// SSO's too, and the endpoint, unless that was done more recently than
     /// `seconds` ago for the same profile and endpoint; with no login, it
     /// holds no keys.
-    func renewAWS(ifOlderThan seconds: TimeInterval) async throws {
+    public func renewAWS(ifOlderThan seconds: TimeInterval) async throws {
         let profile = self.profile
         let chosen = Self.awsEndpoint.withLock { $0 }
         if let awsRenewedAt, awsProfileUsed == profile, awsEndpointChosen == chosen,
@@ -366,8 +465,8 @@ actor CloudStorage {
         }
         let signed = Self.keys(exported: exported) != nil
         awsAccount = !signed ? Self.unsigned : profile.isEmpty ? "the default AWS profile" : "AWS profile \(profile)"
-        try Data(Self.configFile(exported: exported, region: region, endpoint: endpoint).utf8)
-            .write(to: Self.s3Config, options: .atomic)
+        try ReadOnly.write(Data(Self.configFile(exported: exported, region: region, endpoint: endpoint).utf8),
+                           to: Self.s3Config.path, against: [])
         try FileManager.default.setAttributes([.posixPermissions: 0o600], ofItemAtPath: Self.s3Config.path)
         s3Endpoint = endpoint
         let host = endpoint?.host
@@ -378,7 +477,7 @@ actor CloudStorage {
     }
 
     /// The keys in `aws configure export-credentials`'s lines, nil without them.
-    nonisolated static func keys(exported: String) -> (id: String, secret: String, token: String?)? {
+    public nonisolated static func keys(exported: String) -> (id: String, secret: String, token: String?)? {
         var values: [String: String] = [:]
         for line in exported.split(separator: "\n") {
             let parts = line.split(separator: "=", maxSplits: 1)
@@ -392,7 +491,7 @@ actor CloudStorage {
     /// there is one, the region, and a private endpoint's host, which reads
     /// put the bucket after, in the path, as the aws CLI does with one.
     /// Empty with neither keys nor an endpoint.
-    nonisolated static func configFile(exported: String, region: String, endpoint: S3Endpoint?) -> String {
+    public nonisolated static func configFile(exported: String, region: String, endpoint: S3Endpoint?) -> String {
         let keys = Self.keys(exported: exported)
         guard keys != nil || endpoint != nil else { return "" }
         var lines = ["[default]"]
@@ -412,14 +511,15 @@ actor CloudStorage {
     /// A private S3 endpoint: the host reads go to, with its port where it
     /// has one, and the region an AWS endpoint's name holds, which requests
     /// must be signed for.
-    struct S3Endpoint: Equatable, Sendable {
-        var host: String
-        var region: String?
+    public struct S3Endpoint: Equatable, Sendable {
+        public var host: String
+        public var region: String?
+        public init(host: String, region: String? = nil) { (self.host, self.region) = (host, region) }
     }
 
     /// The endpoint a URL or bare host names, such as an interface endpoint's
     /// https://bucket.vpce-….s3.<region>.vpce.amazonaws.com; nil when empty.
-    nonisolated static func endpoint(_ text: String) -> S3Endpoint? {
+    public nonisolated static func endpoint(_ text: String) -> S3Endpoint? {
         var host = text.trimmingCharacters(in: .whitespacesAndNewlines)
         if let scheme = host.range(of: "://") { host = String(host[scheme.upperBound...]) }
         host = String(host.prefix { $0 != "/" && $0 != "?" && $0 != "#" })
@@ -435,13 +535,13 @@ actor CloudStorage {
     }
 
     /// What the aws CLI is told so that it lists where htslib reads.
-    nonisolated static func endpointArguments(_ endpoint: S3Endpoint?) -> [String] {
+    public nonisolated static func endpointArguments(_ endpoint: S3Endpoint?) -> [String] {
         guard let endpoint else { return [] }
         return ["--endpoint-url", "https://\(endpoint.host)"] + (endpoint.region.map { ["--region", $0] } ?? [])
     }
 
     /// Rechecked on every use, as gcloud is.
-    nonisolated static var awsPath: URL? {
+    public nonisolated static var awsPath: URL? {
         Realigner.resolveExecutable("aws").map { URL(fileURLWithPath: $0) }
     }
 
@@ -466,7 +566,7 @@ actor CloudStorage {
 
     /// The aws CLI's words without the prefixes it puts before them, as in
     /// aws: [ERROR]: An error occurred (Configuration): Unable to retrieve credentials.
-    nonisolated static func plain(_ message: String) -> String {
+    public nonisolated static func plain(_ message: String) -> String {
         var text = message
         for prefix in ["aws: [ERROR]: ", "aws: error: "] where text.hasPrefix(prefix) { text.removeFirst(prefix.count) }
         if text.hasPrefix("An error occurred ("), let closed = text.range(of: "): ") {
@@ -500,13 +600,13 @@ actor CloudStorage {
 
     /// Recheck on every use so installing gcloud or choosing another copy
     /// takes effect without restarting REX.
-    nonisolated static var gcloudPath: URL? {
+    public nonisolated static var gcloudPath: URL? {
         findGcloud(chosen: Realigner.chosenExecutables.withLock { $0["gcloud"] })
     }
 
     /// Finder launches miss the shell's PATH. Check known SDK locations as
     /// well as inherited PATH, without searching home or protected folders.
-    nonisolated static func findGcloud(chosen: String? = nil,
+    public nonisolated static func findGcloud(chosen: String? = nil,
                                       environment: [String: String] = ProcessInfo.processInfo.environment,
                                       home: String = NSHomeDirectory()) -> URL? {
         var candidates: [String] = []
@@ -535,7 +635,7 @@ actor CloudStorage {
 
     /// Keep custom Python paths and CLOUDSDK settings, then supplement the
     /// small PATH a Finder launch supplies with SDK and Homebrew programs.
-    nonisolated static func gcloudEnvironment(for executable: URL,
+    public nonisolated static func gcloudEnvironment(for executable: URL,
                                              base: [String: String] = ProcessInfo.processInfo.environment) -> [String: String] {
         var environment = base
         let paths = [executable.deletingLastPathComponent().path]

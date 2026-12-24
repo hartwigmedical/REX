@@ -1,0 +1,143 @@
+<!doctype html>
+<html lang="en">
+<head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>REX</title><link rel="icon" type="image/png" href="/rex-icon.png"><link rel="apple-touch-icon" href="/rex-icon.png"><link rel="stylesheet" href="/style.css"></head>
+<body>
+  <header class="toolbar">
+    <details class="file-menu"><summary class="push" title="Sessions, tracks, export and more" aria-label="Menu"><svg class="icon"><use href="/icons.svg#menu"/></svg></summary><div role="menu"><button id="new-tab">New Tab<kbd>⌘T</kbd></button><button id="reload-view" title="The view read again through readers opened afresh, for when it is stuck">Reload<kbd>⌘R</kbd></button><hr><button id="add-track">Open Track…<kbd>⌥⌘O</kbd></button><button id="open-terminal" hidden>Open Terminal</button><hr><button id="load-session">Open Session…</button><div class="menu-recent" id="recent-sessions"></div><button id="save-session">Save Session<kbd>⌘S</kbd></button><button id="save-session-as">Save Session As…<kbd>⇧⌘S</kbd></button><button id="reopen-session">Reopen Last Session</button><hr><button id="load-genome">Load Genome…<kbd>⇧⌘G</kbd></button><button id="saved-locations">Saved Locations…</button><hr><button id="export-reads">Export Reads…<kbd>⇧⌘E</kbd></button><button id="slice-bam">Slice a BAM…</button><button id="take-screenshot">Take Screenshot</button><button id="unmapped">Unmapped Mates…</button><hr><button id="keybindings">Keybindings…</button><button id="about">About REX</button><button id="check-updates" disabled title="This copy names no update feed">Check for Updates…</button><button id="demo-menu">Synthetic Demo</button></div></details>
+    <button id="open" class="push" title="Open a BAM or CRAM (⌘O)" aria-label="Open"><svg class="icon"><use href="/icons.svg#folder"/></svg></button>
+    <button id="open-url" class="push" title="Open a BAM or CRAM by URL" aria-label="Open a URL"><svg class="icon"><use href="/icons.svg#link"/></svg></button>
+    <span class="file-name" id="workspace-name" data-sensitive>No file</span>
+    <span class="divider"></span>
+    <button id="back" class="push" title="Back" aria-label="Back"><svg class="icon"><use href="/icons.svg#left"/></svg></button>
+    <button id="forward" class="push" title="Forward" aria-label="Forward"><svg class="icon"><use href="/icons.svg#right"/></svg></button>
+    <span class="divider"></span>
+    <button id="copy-region" class="copy" title="Copy the region in view, as samtools takes it" aria-label="Copy region"><svg class="icon"><use href="/icons.svg#copy"/></svg></button>
+    <form id="locus-form" class="search locus-search" title="Gene or region (⌘L)"><svg class="icon"><use href="/icons.svg#search"/></svg><input id="locus" aria-label="Gene or region" placeholder="TP53 or chr17:7,675,000-7,676,000" autocomplete="off" spellcheck="false"><button type="button" id="locus-clear" class="clear" aria-label="Clear" hidden><svg class="icon"><use href="/icons.svg#clear"/></svg></button></form>
+    <form id="toolbar-read-form" class="search read-search" title="Read name"><svg class="icon"><use href="/icons.svg#barcode"/></svg><input id="toolbar-read" aria-label="Read" placeholder="read name" autocomplete="off" spellcheck="false" data-sensitive></form>
+    <button id="split" class="chip" title="Split: a second view beside this one, that moves on its own"><svg class="icon"><use href="/icons.svg#split"/></svg><span>Split</span></button>
+    <button id="hover" class="chip" title="Hover: a card beside the pointer for the read it rests on, its MAPQ, strand, CIGAR, flags, mate, other alignments, tags, sequence and qualities, as IGV's popup. Right-click for what else the pointer does"><svg class="icon"><use href="/icons.svg#hover"/></svg><span>Hover</span></button><button id="hover-menu" class="chevron" title="What the pointer does: the Read pane following it, depth counts and a line at it, and a mark on the selected read's base" aria-label="What the pointer does"><svg class="icon"><use href="/icons.svg#down"/></svg></button>
+    <span class="width-label" title="Width of the region in view"><span id="span"></span></span>
+    <span class="divider"></span>
+    <button id="clear-focus" class="small" title="Clear Focus: unpin the read searched for" hidden>Clear Focus</button>
+    <span class="spacer"></span>
+    <span class="zoom-control" id="zoom-control"><button id="zoom-out" class="push" title="Zoom out" aria-label="Zoom out"><svg class="icon"><use href="/icons.svg#zoom-out"/></svg></button><span id="zoom-track" class="zoom-track" role="slider" tabindex="0" aria-label="Zoom" aria-valuemin="0" aria-valuemax="1000"></span><button id="zoom-in" class="push" title="Zoom in" aria-label="Zoom in"><svg class="icon"><use href="/icons.svg#zoom-in"/></svg></button></span>
+    <button id="screenshot" class="push" title="Take Screenshot: the view saved and copied, with names that could name a sample covered" aria-label="Screenshot"><svg class="icon"><use href="/icons.svg#camera"/></svg></button>
+    <span id="fps">– fps</span>
+    <button id="health" class="health" title="Problems" aria-label="Problems"></button>
+  </header>
+  <main>
+    <section class="browser">
+      <div id="welcome" class="welcome">
+        <svg class="rex-mark" viewBox="0 0 120 58" aria-label="REX"><text x="0" y="49.5" class="rex-letters">RE</text><g transform="translate(84 4)"><path class="helix-strand" d="M2 0C2 14 32 22 32 50M32 0C32 14 2 22 2 50"/><g class="helix-rungs"><path d="M8 7h18" stroke="#14b840"/><path d="M11 13h12" stroke="#1f8cff"/><path d="M11 37h12" stroke="#ffa11f"/><path d="M8 43h18" stroke="#ff3d4d"/></g></g></svg>
+        <p class="rex-expansion" aria-label="Read EXaminer"><b>R</b>ead <b>EX</b>aminer</p>
+        <div class="drop-place"><svg class="icon drop-icon" aria-hidden="true"><use href="/icons.svg#doc"/></svg><h2 id="welcome-heading">Drop a file here</h2><div class="open-ways" id="open-ways"></div></div>
+        <div class="welcome-actions"><button id="welcome-open" class="chip">Open Alignments…</button><button id="demo" class="chip">Synthetic Demo</button></div>
+        <p class="welcome-maker">Hartwig Medical Foundation</p>
+      </div>
+      <div class="panes" id="panes"></div>
+    </section>
+    <aside class="side-panel" id="inspector" hidden><div class="panel-divider" id="panel-divider" role="separator" aria-orientation="vertical" aria-label="Drag to make the panel wider or narrower"></div><div class="panel-title"><strong id="panel-title">READ</strong><span class="spacer"></span><span id="panel-trailing" class="panel-trailing"></span><button id="panel-reset" class="small" hidden>Reset</button><button class="panel-close" id="close-panel" aria-label="Close panel"><svg class="icon"><use href="/icons.svg#xmark"/></svg></button></div><div id="panel-pinned" class="panel-pinned" hidden></div><div id="panel" class="panel-content"></div></aside>
+    <nav class="rail" aria-label="Panels">
+      <button data-panel="read" aria-label="Read"><span class="rail-icon"><svg class="icon"><use href="/icons.svg#read"/></svg></span><span class="rail-name">Read</span></button>
+      <button data-panel="filter" aria-label="Filter"><span class="rail-icon">FIL</span><span class="rail-name">Filter</span></button>
+      <button data-panel="display" aria-label="Display"><span class="rail-icon">DIS</span><span class="rail-name">Display</span></button>
+      <button data-panel="trace" aria-label="Trace" data-parked hidden><span class="rail-icon">TRC</span><span class="rail-name">Trace</span></button>
+      <button data-panel="multimap" aria-label="Multimap" data-parked hidden><span class="rail-icon">MMP</span><span class="rail-name">Multimap</span></button>
+      <button data-panel="homology" aria-label="Homology" data-parked hidden><span class="rail-icon">µH</span><span class="rail-name">Homology</span></button>
+      <button data-panel="fusions" aria-label="Fusions"><span class="rail-icon">FUS</span><span class="rail-name">Fusions</span></button>
+      <button data-panel="structural" aria-label="Structural variants"><span class="rail-icon">SVs</span><span class="rail-name">Structural variants</span></button>
+      <button data-panel="tracks" aria-label="Tracks"><span class="rail-icon">BED</span><span class="rail-name">Tracks</span></button>
+      <button data-panel="coverage" aria-label="Coverage"><span class="rail-icon">COV</span><span class="rail-name">Coverage</span></button>
+      <button data-panel="selection" aria-label="Selection"><span class="rail-icon">SEL</span><span class="rail-name">Selection</span><span class="badge selection-badge" id="selection-badge" hidden></span></button>
+      <button data-panel="realign" aria-label="Realign"><span class="rail-icon">RAL</span><span class="rail-name">Realign</span></button>
+      <button data-panel="aggregate" aria-label="Aggregate" data-parked hidden><span class="rail-icon">AGG</span><span class="rail-name">Aggregate</span></button>
+      <button data-panel="export" aria-label="Export"><span class="rail-icon">EXP</span><span class="rail-name">Export</span></button>
+      <button data-panel="problems" aria-label="Problems"><span class="rail-icon"><svg class="icon"><use href="/icons.svg#warning"/></svg></span><span class="rail-name">Problems</span><span class="badge problem-badge" id="problem-badge" hidden></span></button>
+      <button data-panel="settings" aria-label="Settings"><span class="rail-icon"><svg class="icon"><use href="/icons.svg#gear"/></svg></span><span class="rail-name">Settings</span></button>
+      <button id="rail-toggle" class="rail-toggle" title="Show panel names" aria-label="Show panel names">&lt;</button>
+    </nav>
+  </main>
+  <section id="log" hidden aria-label="Log"></section>
+  <div class="log-bar"><button id="log-toggle" aria-label="Show log"><svg class="icon"><use href="/icons.svg#up"/></svg><strong>Log</strong><span id="log-errors" class="log-errors" hidden></span></button><span id="log-latest"></span><span class="spacer"></span><span id="log-controls" class="log-controls" hidden><select id="log-level" aria-label="Least level shown"><option value="detail">Detail</option><option value="info" selected>Info</option><option value="warning">Warning</option><option value="error">Error</option></select><button id="log-copy" class="copy" title="Copy the log" aria-label="Copy the log"><svg class="icon"><use href="/icons.svg#copy"/></svg></button><button id="log-clear" class="small">Clear</button></span></div>
+  <footer class="status-bar">
+    <span id="runner" class="runner" title="Idle" role="img" aria-label="Idle"><canvas id="runner-canvas" aria-hidden="true"></canvas><span id="elapsed"></span></span>
+    <button id="wheel-mode" class="chip" title="What scrolling up and down does over the tracks"><svg class="icon"><use href="/icons.svg#updown"/></svg><span>Wheel scrolls</span></button>
+    <span id="thread-count" class="chip static" title="The threads REX's engine reads with"><svg class="icon"><use href="/icons.svg#bolt"/></svg><span>Native engine</span></span>
+    <span id="compare-locus" class="compare-locus" hidden><svg class="icon"><use href="/icons.svg#sidebar"/></svg><span></span></span>
+    <span id="build" class="build" hidden></span>
+    <span class="spacer"></span>
+    <span id="ghost-chip" class="ghost-chip" hidden></span>
+    <span id="selected-chip" class="selected-chip" hidden></span>
+    <span id="reference-state" class="reference-state"></span>
+    <span id="summary"></span>
+  </footer>
+  <div id="toast" role="status" hidden></div>
+  <dialog id="open-dialog" aria-labelledby="open-title"><form id="open-form" class="native-sheet">
+    <h2 id="open-title">Open a BAM or CRAM</h2>
+    <div class="sheet-field" id="saved-location-field" hidden><label for="saved-location">SAVED LOCATION</label><select id="saved-location"></select><input id="saved-location-path" class="mono" placeholder="path/within/the/location.bam" spellcheck="false" hidden data-sensitive></div>
+    <div class="sheet-field"><label id="open-path-label" for="open-path">BAM OR CRAM</label><div class="path-picker"><input id="open-path" name="path" placeholder="/path/to/sample.bam" required autocomplete="off" spellcheck="false" data-sensitive><button type="button" id="choose-alignment">Choose…</button></div></div>
+    <p class="sheet-note" id="cloud-open-note" hidden><span aria-hidden="true">♙</span><span>Opens with your gcloud login, and finds the index beside the BAM or CRAM.</span></p>
+    <div class="sheet-field" id="open-token" hidden><label for="open-google-token">GOOGLE ACCESS TOKEN</label><input id="open-google-token" type="password" autocomplete="off" spellcheck="false" placeholder="Paste the token the command below prints">
+      <p class="sheet-note"><span aria-hidden="true">♙</span><span>This server reads buckets only with the token you give, for this session alone. In Terminal, run:</span></p><div class="command-copy"><code>gcloud auth print-access-token</code><button type="button" class="copy" data-copy-command="gcloud auth print-access-token" title="Copy the command, to run in Terminal" aria-label="Copy the command"><svg class="icon"><use href="/icons.svg#copy"/></svg></button></div></div>
+    <div class="sheet-field" id="url-index-field" hidden><div class="sheet-label-row"><label for="open-index">INDEX URL</label><button type="button" id="suggest-index">Suggest</button></div><input id="open-index" name="index" placeholder="https:// URL of its .bai, .csi or .crai" spellcheck="false" autocomplete="off" data-sensitive><p class="sheet-note" id="signed-index-note" hidden>A signed URL needs a separate signed URL for its index.</p></div>
+    <div class="sheet-field"><label for="open-at">OPEN AT</label><input id="open-at" placeholder="chr17:7,668,000-7,688,000, or empty for the first read" autocomplete="off" spellcheck="false"></div>
+    <details id="local-open-options"><summary>Index</summary><div class="sheet-field"><label for="local-index">INDEX PATH</label><input id="local-index" placeholder="Found beside the BAM" spellcheck="false"></div></details>
+    <div id="local-file-options"><button type="button" id="choose-folder">Choose Folder…</button><p class="sheet-note">Choose the BAM and its index together. Browser-selected files are copied temporarily.</p><div id="folder-files"></div></div>
+    <div class="sheet-notes" id="remote-open-notes" hidden><p class="sheet-note"><span aria-hidden="true">ⓘ</span><span>Region queries work over the network. Use a local copy for read name search, export and the realignment library.</span></p><p class="sheet-note"><span aria-hidden="true">♧</span><span>Addresses are not saved automatically. A signed URL is a credential.</span></p></div>
+    <p id="upload-status" class="sheet-note" role="status" hidden></p>
+    <div class="sheet-actions"><button type="button" class="dismiss">Cancel</button><button id="open-submit" type="submit" disabled>Open</button></div>
+    <input type="file" id="file-upload" multiple accept=".bam,.bai,.csi,.cram,.crai" hidden><input type="file" id="folder-upload" webkitdirectory multiple hidden>
+  </form></dialog>
+  <dialog id="align-dialog"><form id="align-form" class="dialog-layout"><div class="dialog-header"><div><span class="eyebrow">REALIGN</span><h2>Align a sequence</h2></div><button type="button" class="panel-close dismiss" aria-label="Close"><svg class="icon"><use href="/icons.svg#xmark"/></svg></button></div><div class="two-fields"><label>Aligner<select name="tool" id="align-tool"><option>bwa-mem2</option><option>bwa</option><option>minimap2</option></select></label><label>Indexed reference FASTA<input name="reference" id="align-reference" required placeholder="/path/to/reference.fa"></label></div><label>Name <small>optional</small><input name="name" placeholder="Entered sequence"></label><label>Sequence<textarea name="sequence" id="align-sequence" rows="5" required placeholder="Paste A, C, G, T and N bases"></textarea></label><details><summary>Parameters, BWA and BWA + TARS</summary><label>Additional aligner arguments<input name="arguments" placeholder="Uses tool defaults"></label><label>TARS JAR path<input name="jar" placeholder="/path/to/tars.jar"></label><label>TARS sidecar paths, one per line<textarea name="sidecars" rows="2"></textarea></label><div class="button-row"><button type="button" id="bwa-run" title="Align the read, and its mate, with bwa-mem2 -Y against the genome, as the DNA pipeline does">Run BWA</button><button type="button" id="tars-run" title="Align the read, and its mate, with bwa-mem2 -Y -T 19 -h 75 against the genome with transcripts, then lift it to the genome with TARS, as the RNA pipeline does">Run BWA + TARS</button></div></details><div class="analysis-results" id="align-results"><p class="muted">Alignment results will appear here.</p></div><div class="dialog-footer"><button type="button" id="build-index">Build Index</button><button type="button" id="clear-align">Clear</button><button type="button" id="copy-align">Copy</button><span id="align-status"></span><button class="default" type="submit">Align Sequence</button></div></form></dialog>
+  <dialog id="mates-dialog"><div class="dialog-layout"><div class="dialog-header"><div><span class="eyebrow">UNMAPPED MATES</span><h2>Arrange sequences</h2></div><button class="panel-close dismiss" aria-label="Close"><svg class="icon"><use href="/icons.svg#xmark"/></svg></button></div><p class="muted">Drag a row sideways to line up junctions. Drag its handle to reorder. Right-click a row to reverse-complement it.</p><div id="mate-workspace"></div><div class="dialog-footer"><button id="collect-mates">Collect Selected Mates</button><button id="copy-mates">Copy FASTA</button><button id="clear-mates">Clear</button><span id="mates-status"></span></div></div></dialog>
+  <dialog id="table-dialog"><form id="table-form" class="native-sheet" method="dialog">
+    <h2 id="table-title">Make a track</h2><p class="sheet-note" id="table-about"></p>
+    <div class="two-fields"><label id="table-contig-label">CHROMOSOME<select id="table-contig"></select></label><label id="table-start-label">POSITION<select id="table-start"></select></label>
+      <label>END<select id="table-end"></select></label><label>LABEL<select id="table-label"></select></label></div>
+    <label>COORDINATES<select id="table-base"><option value="1">From 1, as SAM and VCF</option><option value="0">From 0, as BED</option></select></label>
+    <div id="table-preview" class="table-preview"></div>
+    <label>Track name<input id="table-name" spellcheck="false" data-sensitive></label>
+    <div class="sheet-actions"><button type="button" class="dismiss" id="table-cancel">Cancel</button><button type="submit" id="table-add" class="default">Add Track</button></div>
+  </form></dialog>
+  <dialog id="slice-dialog"><form id="slice-form" class="native-sheet">
+    <h2>Slice a BAM</h2>
+    <div class="sheet-field"><label for="slice-bam">BAM</label><select id="slice-bam"></select></div>
+    <div class="sheet-field"><label for="slice-regions">REGIONS</label><textarea id="slice-regions" rows="3" spellcheck="false" placeholder="chr2:29,415,640-29,446,394; chr2 42396490 42559688"></textarea></div>
+    <div class="sheet-field"><label for="slice-output">SAVE TO</label><input id="slice-output" spellcheck="false" data-sensitive></div>
+    <p class="sheet-note">Every read over the regions, with its mate, supplementaries and secondaries wherever they align.</p>
+    <p id="slice-status" class="sheet-note" role="status"></p>
+    <div class="sheet-actions"><button type="button" class="dismiss">Close</button><button type="submit" id="slice-run" class="default" title="Every read over the regions, with its mate, supplementaries and secondaries wherever they align">Slice</button></div>
+  </form></dialog>
+  <dialog id="keys-dialog"><div class="dialog-layout"><div class="dialog-header"><div><span class="eyebrow">REX</span><h2>Keybindings</h2></div><button class="panel-close dismiss" aria-label="Close"><svg class="icon"><use href="/icons.svg#xmark"/></svg></button></div>
+    <p class="muted">Click a shortcut, then press the keys to use instead. Escape leaves it as it was; Delete clears it. Some keys belong to the browser, which a page cannot take.</p><div id="keys-list"></div>
+    <div class="dialog-footer"><button id="keys-reset">Restore Defaults</button></div></div></dialog>
+  <dialog id="about-dialog"><div class="dialog-layout about"><svg class="rex-mark" viewBox="0 0 120 58" aria-label="REX"><text x="0" y="49.5" class="rex-letters">RE</text><g transform="translate(84 4)"><path class="helix-strand" d="M2 0C2 14 32 22 32 50M32 0C32 14 2 22 2 50"/><g class="helix-rungs"><path d="M8 7h18" stroke="#14b840"/><path d="M11 13h12" stroke="#1f8cff"/><path d="M11 37h12" stroke="#ffa11f"/><path d="M8 43h18" stroke="#ff3d4d"/></g></g></svg><h2>REX</h2><p class="muted">Read EXaminer, in the browser. Hartwig Medical Foundation.</p><div id="about-fields"></div><div class="dialog-footer"><span></span><button class="dismiss default">OK</button></div></div></dialog>
+  <dialog id="updates-dialog"><div class="dialog-layout about"><div id="updates-body"></div><div class="dialog-footer"><span></span><button class="dismiss default">OK</button></div></div></dialog>
+  <dialog id="locations-dialog"><div class="dialog-layout"><div class="dialog-header"><div><span class="eyebrow">REX</span><h2>Saved Locations</h2></div><button class="panel-close dismiss" aria-label="Close"><svg class="icon"><use href="/icons.svg#xmark"/></svg></button></div>
+    <p class="muted">A base address, so it is typed once. Only the base is kept, never a signed URL.</p><div id="locations-list"></div><form id="location-form" class="line start"><input id="location-label" placeholder="Label" spellcheck="false"><input id="location-base" class="mono" placeholder="gs://bucket/folder or https://base/address" spellcheck="false"><button class="small" id="location-add" disabled>Add</button></form><div class="dialog-footer"><span class="spacer"></span><button class="dismiss default">Done</button></div></div></dialog>
+  <dialog id="genome-dialog" aria-labelledby="genome-title"><form id="genome-form" class="native-sheet">
+    <h2 id="genome-title">Load a Genome</h2>
+    <div class="sheet-field"><label for="genome-url">FASTA OR FOLDER</label><input id="genome-url" placeholder="gs://bucket/ref_genome/ or gs://bucket/genome.fasta, a signed https:// URL, or a path" spellcheck="false" autocomplete="off" data-sensitive></div>
+    <p class="sheet-note" id="genome-cloud-note" hidden><span aria-hidden="true">♙</span><span id="genome-cloud-text">Opens with your gcloud login. A folder is looked in for a FASTA with its .fai beside it.</span></p>
+    <div class="sheet-field" id="genome-token" hidden><label for="genome-google-token">GOOGLE ACCESS TOKEN</label><input id="genome-google-token" type="password" autocomplete="off" spellcheck="false" placeholder="Paste the token the command below prints">
+      <p class="sheet-note"><span aria-hidden="true">♙</span><span>This server reads buckets only with the token you give, for this session alone. In Terminal, run:</span></p><div class="command-copy"><code>gcloud auth print-access-token</code><button type="button" class="copy" data-copy-command="gcloud auth print-access-token" title="Copy the command, to run in Terminal" aria-label="Copy the command"><svg class="icon"><use href="/icons.svg#copy"/></svg></button></div></div>
+    <div class="sheet-field" id="genome-index-field" hidden><label for="genome-index">INDEX URL</label><input id="genome-index" placeholder="https:// URL of its .fai, for a signed URL" spellcheck="false" autocomplete="off" data-sensitive>
+      <p class="sheet-note">A signed URL's signature is good for that one object alone, so its .fai needs a signed URL of its own.</p></div>
+    <div class="sheet-notes"><p class="sheet-note"><span aria-hidden="true">ⓘ</span><span>Bases are read over the network a view at a time, as IGV reads a remote genome. Realigning a read needs a local copy and its aligner index.</span></p>
+      <p class="sheet-note"><span aria-hidden="true">♧</span><span>A gs:// reference is remembered for its genome build. A signed URL is a credential, and is not saved.</span></p></div>
+    <p id="genome-status" class="sheet-note" role="status" hidden></p>
+    <div class="sheet-actions"><button type="button" class="dismiss">Cancel</button><button id="genome-load" type="submit" class="default" disabled>Load</button></div>
+  </form></dialog>
+  <dialog id="link-dialog" aria-labelledby="link-title"><form id="link-form" class="native-sheet">
+    <h2 id="link-title">Open from a link</h2>
+    <div class="sheet-field"><label>BAMS</label><div id="link-files" class="link-files"></div></div>
+    <p class="sheet-note" id="link-where"></p>
+    <div class="sheet-field" id="link-token" hidden><label for="link-google-token">GOOGLE ACCESS TOKEN</label><input id="link-google-token" type="password" autocomplete="off" spellcheck="false" placeholder="Paste the token the command below prints">
+      <p class="sheet-note"><span aria-hidden="true">♙</span><span>This server reads buckets only with the token you give, for this session alone. In Terminal, run:</span></p><div class="command-copy"><code>gcloud auth print-access-token</code><button type="button" class="copy" data-copy-command="gcloud auth print-access-token" title="Copy the command, to run in Terminal" aria-label="Copy the command"><svg class="icon"><use href="/icons.svg#copy"/></svg></button></div></div>
+    <div class="sheet-actions"><button type="button" class="dismiss">Cancel</button><button id="link-open" type="submit">Open</button></div>
+  </form></dialog>
+  <input type="file" id="session-file" accept=".json,.rexwebsession,.rexsession" hidden>
+  <input type="file" id="variants-file" accept=".vcf,.gz,.bcf" hidden><input type="file" id="fusions-file" accept=".tsv,.csv" hidden>
+  <input type="file" id="table-file" accept=".tsv,.csv,.bed,.txt,.vcf,.gz,.bcf" hidden><input type="file" id="texture-file" accept="image/*" hidden>
+  <script type="module" src="/app.js"></script>
+</body></html>

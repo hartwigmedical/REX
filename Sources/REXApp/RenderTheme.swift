@@ -326,7 +326,7 @@ enum Theme {
         case .duplication: pick(rgb(30, 110, 200), rgb(88, 162, 240), rgb(80, 180, 255))
         case .inversion: pick(rgb(20, 140, 120), rgb(52, 196, 172), rgb(0, 220, 190))
         case .breakend: pick(rgb(220, 120, 0), rgb(246, 168, 60), rgb(255, 180, 60))
-        case .other: pick(rgb(130, 130, 130), rgb(140, 148, 160), rgb(120, 140, 120))
+        case .copyNumber, .other: pick(rgb(130, 130, 130), rgb(140, 148, 160), rgb(120, 140, 120))
         }
     }
 
@@ -713,6 +713,11 @@ struct ViewSettings: Equatable {
     /// Command click takes a read with its mate and its other alignments,
     /// rather than the one record clicked. Off to start with.
     var selectionGrabsMates = false
+    /// Whether a window's record is picked: with its name's others, or alone.
+    func picks(_ i: Int, of data: AlignmentWindow) -> Bool {
+        selectionGrabsMates ? selected.contains(data.nameHash[i])
+            : !selectedRecords.isEmpty && selectedRecords.holds(data.recordKey(i))
+    }
     var themeMode: ThemeMode = .light
     /// Whether positions are printed counting from zero or from one.
     var coordinateBase: CoordinateBase = .one

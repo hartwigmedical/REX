@@ -407,13 +407,14 @@ struct BrowserView: View {
         case .read:
             if let read = model.selectedRead {
                 let sourceId = model.selectedReadSource
-                let sourceName = sourceId.flatMap { model.source($0)?.fileName }
+                let sourceName = sourceId.flatMap(model.source).map(model.shownName)
                 let point = model.selectedReadPoint
                 ReadInspector(read: read, sourceName: sourceName, sourceId: sourceId,
                               onClose: { model.selectedRead = nil },
                               onPopOut: { ReadWindows.open(read, sourceName: sourceName, sourceId: sourceId,
-                                                           point: point, model: model) },
+                                                           point: point, realignment: model.realignment, model: model) },
                               point: point,
+                              realignment: model.realignment,
                               model: model)
             }
         case .trace:
@@ -743,7 +744,7 @@ struct BrowserView: View {
             VariantTrackRepresentable(locus: shownLocus,
                                       variants: model.variantTrack(id)?.variants(in: shownLocus) ?? [],
                                       onSelect: { model.selectVariant($0) },
-                                      selected: model.selectedVariant?.id,
+                                      selected: model.selectedVariant,
                                       onOpen: { model.openVariant($0) },
                                       onShowInPanel: { variant in
                                           model.selectVariant(variant)
@@ -1753,8 +1754,8 @@ private struct Toolbar: View {
         // starts, grouped as every other position: 17p13.1 · 7,661,779.
         let genes = model.geneSuggestions(locusQuery).prefix(6).map {
             Suggestion(id: $0.id, label: $0.name,
-                       detail: $0.band.isEmpty ? "\($0.contig):\(Coordinates.grouped($0.start))"
-                                               : "\($0.contig)\($0.band) · \(Coordinates.grouped($0.start))")
+                       detail: $0.band.isEmpty ? Coordinates.place($0.contig, $0.start)
+                                               : "\($0.contig)\($0.band) · \(Coordinates.format($0.start - 1))")
         }
         return Array(genes) + Array(contigSuggestions.prefix(6))
     }

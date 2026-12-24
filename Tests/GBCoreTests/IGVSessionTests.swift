@@ -215,6 +215,25 @@ private let saved = """
     #expect(session.viewRequest.build == 37)
 }
 
+/// A damaged session, or one edited by hand, can hold any number: a region
+/// whose numbers are no position is left out, where it crashed REX.
+@Test func aRegionPastAnyGenomeIsLeftOut() throws {
+    for number in ["1e30", "-1e30", "9223372036854775807", "-9223372036854775808", "\"9223372036854775807\"", "\"many\""] {
+        let json = """
+        {"locus": "TP53", "tracks": [], "roi": [{"features": [{"chr": "chr17", "start": \(number), "end": \(number)},
+                                                             {"chr": "chr17", "start": 0, "end": \(number)},
+                                                             {"chr": "chr17", "start": 99, "end": 100.0}]}]}
+        """
+        #expect(try IGVSession.parse(Data(json.utf8), folder: "/").viewRequest.lines == ["chr17:100"])
+        let value = number.replacingOccurrences(of: "\"", with: "")
+        let xml = """
+        <Session genome="hg38"><Regions><Region chromosome="chr17" start="\(value)" end="\(value)"/>\
+        <Region chromosome="chr17" start="99" end="100"/></Regions></Session>
+        """
+        #expect(try IGVSession.parse(Data(xml.utf8), folder: "/").viewRequest.lines == ["chr17:100"])
+    }
+}
+
 /// IGV-Web's session: its reference, loci, tracks by URL with their look,
 /// and its regions in a set; REX's own JSON is not taken for one.
 @Test func anIGVWebSessionOpensAsIGVDesktopsDoes() throws {

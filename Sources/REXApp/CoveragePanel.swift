@@ -10,7 +10,7 @@ struct CoveragePanel: View {
     /// The base last under the pointer over the reads, which the counts are of.
     @State private var pointed: (contig: String, position: Int)?
     /// Each BAM's exons of the gene the exon card is of, once measured.
-    @State private var exonDepths: [(source: String, exons: [BrowserModel.ExonDepth])] = []
+    @State private var exonDepths: [BrowserModel.MeasuredExons] = []
     @State private var measuring = false
     @State private var depthsText = ""
     /// The gene its card is of, by id, while it is in view.
@@ -34,13 +34,18 @@ struct CoveragePanel: View {
             exonsCard
             contigs
         }
-        .onAppear { if model.contigCoverage.isEmpty { model.surveyContigCoverage() } }
+        // A BAM opened while the panel was closed is counted too.
+        .onAppear { if model.contigCoverage.map(\.id) != model.sources.map(\.id) { model.surveyContigCoverage() } }
         .onReceive(NotificationCenter.default.publisher(for: .rexPointedBase)) { _ in pointed = PointedBase.current }
         // Measured again for another gene, transcript, BAM or filter.
         .task(id: exonKey) {
-            guard let shown = exonGene else { exonDepths = []; return }
+            guard let shown = exonGene else { exonDepths = []; measuring = false; return }
             measuring = true
-            exonDepths = await model.measureExons(of: shown.transcript, on: model.renderedLocus.contig)
+            let measured = await model.measureExons(of: shown.transcript, on: model.renderedLocus.contig)
+            // Another gene, BAM or filter is being measured by now, and
+            // landing after it, these were shown as its exons.
+            guard !Task.isCancelled else { return }
+            exonDepths = measured
             measuring = false
         }
         .onChangeOf(model.sources.count) { _, count in
@@ -55,14 +60,16 @@ struct CoveragePanel: View {
         let view = model.renderedLocus
         let thresholds = model.coverageDepths
         let depths = model.sources.compactMap { source in
-            source.window?.depth(over: view, thresholds: thresholds).map { (source.name, $0) }
+            source.window?.depth(over: view, thresholds: thresholds).map { (source, $0) }
         }
         if !depths.isEmpty {
             panelCard("This view", info: "Depth over the bases in view, as the coverage track counts it: the reads "
                       + "the Filter panel shows, duplicates left out unless they show. A view too wide for reads has none.") {
-                ForEach(depths, id: \.0) { name, depth in
-                    if depths.count > 1 { heading(name) }
-                    SelectableFields(rows: Self.depthRows(depth, at: thresholds))
+                ForEach(depths, id: \.0.id) { source, depth in
+                    WithPerceptionTracking {
+                        if depths.count > 1 { heading(source) }
+                        SelectableFields(rows: Self.depthRows(depth, at: thresholds))
+                    }
                 }
                 HStack(spacing: 6) {
                     Text("Depths").panelNote()
@@ -101,7 +108,7 @@ struct CoveragePanel: View {
             let span = Self.span(of: gene, in: view)
             let thresholds = model.coverageDepths
             let depths = model.sources.compactMap { source in
-                source.window?.depth(over: span, thresholds: thresholds).map { (source.name, $0) }
+                source.window?.depth(over: span, thresholds: thresholds).map { (source, $0) }
             }
             if !depths.isEmpty {
                 panelCard("Gene in view", info: "Depth over the gene's whole span in view, introns and all, as the "
@@ -119,9 +126,11 @@ struct CoveragePanel: View {
                     }
                     Text("\(Coordinates.grouped(span.length)) of its \(Coordinates.grouped(gene.end - gene.start + 1)) bp in view")
                         .panelNote()
-                    ForEach(depths, id: \.0) { name, depth in
-                        if depths.count > 1 { heading(name) }
-                        SelectableFields(rows: Self.depthRows(depth, at: thresholds))
+                    ForEach(depths, id: \.0.id) { source, depth in
+                        WithPerceptionTracking {
+                            if depths.count > 1 { heading(source) }
+                            SelectableFields(rows: Self.depthRows(depth, at: thresholds))
+                        }
                     }
                 }
             }
@@ -170,10 +179,10 @@ struct CoveragePanel: View {
     @ViewBuilder
     private var atPosition: some View {
         let at = countedAt
-        let counted = model.sources.compactMap { source -> (name: String, counts: AlignmentWindow.BaseCounts)? in
+        let counted = model.sources.compactMap { source -> (source: BamSource, counts: AlignmentWindow.BaseCounts)? in
             guard let window = at.compare ? source.compareWindow : source.window,
                   let counts = window.baseCounts(at: at.position) else { return nil }
-            return (source.name, counts)
+            return (source, counts)
         }
         if !counted.isEmpty {
             panelCard("At \(at.contig):\(coordinate(at.position))",
@@ -181,9 +190,11 @@ struct CoveragePanel: View {
                       + "each base, forward and reverse apart, a deletion over it and an insertion just after it, "
                       + "from the reads the Filter panel shows. The depth counts the bases and the deletions.") {
                 let reference = at.compare ? nil : referenceBase(at: at.position)
-                ForEach(counted, id: \.name) { name, counts in
-                    if counted.count > 1 { heading(name) }
-                    SelectableFields(rows: Self.rows(counts, reference: reference))
+                ForEach(counted, id: \.source.id) { source, counts in
+                    WithPerceptionTracking {
+                        if counted.count > 1 { heading(source) }
+                        SelectableFields(rows: Self.rows(counts, reference: reference))
+                    }
                 }
             }
         }
@@ -230,7 +241,7 @@ struct CoveragePanel: View {
     private var exonKey: String {
         guard let shown = exonGene else { return "" }
         return [shown.transcript.name, model.renderedLocus.contig, "\(model.rules.filter)", "\(model.exonDepth)"]
-            .joined(separator: "|") + model.sources.map(\.path).joined(separator: "|")
+            .joined(separator: "|") + model.sources.map { "|\($0.id)" }.joined()
     }
 
     /// Each exon's depth, so one covered thinly stands out, a click going to it.
@@ -249,19 +260,29 @@ struct CoveragePanel: View {
                         .panelNote()
                 } else {
                     let contig = model.renderedLocus.contig
-                    ForEach(Array(exonDepths.enumerated()), id: \.offset) { _, measured in
-                        if exonDepths.count > 1 { heading(measured.source) }
-                        SelectableText(Self.exonText(measured.exons, of: shown.transcript.exons.count, at: model.exonDepth),
-                                       onLink: { link in
-                            guard let rank = Int(link), let exon = measured.exons.first(where: { $0.rank == rank })
-                            else { return }
-                            let pad = max(20, (exon.end - exon.start) / 10)
-                            model.jump(to: Locus(contig: contig, start: max(0, exon.start - 1 - pad), end: exon.end + pad))
-                        })
+                    ForEach(exonDepths) { measured in
+                        WithPerceptionTracking {
+                            if exonDepths.count > 1, let source = model.source(measured.id) { heading(source) }
+                            if let problem = measured.problem {
+                                Text("Could not measure this BAM: \(problem)")
+                                    .panelWarning().fixedSize(horizontal: false, vertical: true)
+                            } else {
+                                exonList(measured.exons, of: shown.transcript.exons.count, on: contig)
+                            }
+                        }
                     }
                 }
             }
         }
+    }
+
+    /// One BAM's exons, a click on one going to it.
+    private func exonList(_ exons: [BrowserModel.ExonDepth], of total: Int, on contig: String) -> some View {
+        SelectableText(Self.exonText(exons, of: total, at: model.exonDepth), onLink: { link in
+            guard let rank = Int(link), let exon = exons.first(where: { $0.rank == rank }) else { return }
+            let pad = max(20, (exon.end - exon.start) / 10)
+            model.jump(to: Locus(contig: contig, start: max(0, exon.start - 1 - pad), end: exon.end + pad))
+        })
     }
 
     static func exonText(_ exons: [BrowserModel.ExonDepth], of total: Int, at depth: Int) -> TextBuilder {
@@ -293,19 +314,21 @@ struct CoveragePanel: View {
             } else {
                 // One chart per BAM, as the rows are: each is its own sample.
                 ForEach(model.contigCoverage) { bam in
-                    if model.contigCoverage.count > 1 { heading(bam.name) }
-                    ChromosomeChart(
-                        bars: CoverageSurvey.chromosomeBars(bam.contigs, unplaced: bam.unplaced),
-                        onSelect: { bar in
-                            model.jump(to: Locus(contig: bar.name, start: 0, end: bar.length))
-                        })
+                    WithPerceptionTracking {
+                        if model.contigCoverage.count > 1, let source = model.source(bam.id) { heading(source) }
+                        ChromosomeChart(
+                            bars: CoverageSurvey.chromosomeBars(bam.contigs, unplaced: bam.unplaced),
+                            onSelect: { bar in
+                                model.jump(to: Locus(contig: bar.name, start: 0, end: bar.length))
+                            })
+                    }
                 }
             }
         }
     }
 
-    private func heading(_ name: String) -> some View {
-        Text(name)
+    private func heading(_ source: BamSource) -> some View {
+        Text(model.shownName(of: source))
             .panelHeading()
             .cutShort(.middle)
             .namesASample()
@@ -398,23 +421,24 @@ private struct ChromosomeChart: View {
     }
 
     private func axisLabels(_ axis: CountAxis) -> some View {
-        GeometryReader { geometry in
+        let width = 40 * Theme.uiScale, height = 12 * Theme.uiScale
+        return GeometryReader { geometry in
             ZStack(alignment: .topLeading) {
                 ForEach(axis.ticks, id: \.self) { tick in
                     let last = tick == axis.ticks.last
                     Text(axis.label(tick))
                         .panelNote(size: 9, design: .monospaced)
                         .fixedSize()
-                        .frame(width: 40 * Theme.uiScale, alignment: last ? .trailing : .leading)
-                        .offset(x: axis.fraction(ofTick: tick) * geometry.size.width - (last ? 40 : 0))
+                        .frame(width: width, alignment: last ? .trailing : .leading)
+                        .offset(x: axis.fraction(ofTick: tick) * geometry.size.width - (last ? width : 0))
                 }
             }
         }
-        .frame(height: 12 * Theme.uiScale)
+        .frame(height: height)
         .overlay(alignment: .bottomTrailing) {
-            Text(axis.title).panelNote(size: 9).offset(y: 12)
+            Text(axis.title).panelNote(size: 9).offset(y: height)
         }
-        .padding(.bottom, 12)
+        .padding(.bottom, height)
     }
 
     /// What the hovered bar means, in words, or the whole file's totals.

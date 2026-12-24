@@ -1,5 +1,7 @@
 import Foundation
+#if canImport(os)
 import os
+#endif
 import CHTSlib
 
 /// Thin, owning wrapper over an htslib SAM/BAM/CRAM handle.
@@ -16,7 +18,7 @@ public final class BamReader {
     private var index: OpaquePointer?
     private let threads: Int32
     /// Reference handed to htslib, which CRAM needs in order to decode records.
-    private var referenceFasta: String?
+    private let referenceFasta: String?
 
     /// Offset of the first record, captured once the header has been consumed,
     /// so that a whole-file scan can be repeated. Negative for formats that are
@@ -46,6 +48,8 @@ public final class BamReader {
         self.indexPath = indexPath
         self.threads = threads
         self.referenceFasta = referenceFasta
+        // Before the file is opened: let go of meanwhile, it is the old one's.
+        opening = Self.openings.withLock { $0[path]?.count ?? 0 }
 
         let opened = try Self.openFile(path: path, threads: threads,
                                        referenceFasta: referenceFasta)
@@ -60,6 +64,31 @@ public final class BamReader {
 
     /// REX's own reader of this file, when it reads it rather than htslib.
     private(set) var native: NativeBam?
+
+    /// Which opening of its file this reader is of: how many times the file
+    /// had been let go of by then. Another can be at its place the next time,
+    /// a file written over or a URL that now serves a rerun, so what is worked
+    /// out once for every reader of a file, a remote one's index or its depths,
+    /// is kept for one opening alone.
+    let opening: Int
+    /// The pool's count of its file's readers dropped, when it opened this one.
+    var evictionsWhenOpened = 0
+
+    private struct Openings {
+        var count = 0
+        var indexCopies: Set<String> = []
+    }
+    private static let openings = OSAllocatedUnfairLock(initialState: [String: Openings]())
+
+    /// Lets go of what is kept of a file, once it is closed or read afresh.
+    static func letGo(of path: String) {
+        let copies = openings.withLock { openings -> Set<String> in
+            let old = openings[path] ?? Openings()
+            openings[path] = Openings(count: old.count + 1)
+            return old.indexCopies
+        }
+        for copy in copies { try? FileManager.default.removeItem(atPath: copy) }
+    }
 
     /// Who is reading this file's records.
     public var engine: ReadEngine { native == nil ? .htslib : .native }
@@ -106,22 +135,6 @@ public final class BamReader {
 
     /// True for a CRAM, which cannot be read without a reference.
     public var isCram: Bool { gb_is_cram(file) != 0 }
-
-    /// Points htslib at a reference and reopens, since the reference has to be
-    /// in place before the first record is read.
-    public func useReference(_ fastaPath: String) throws {
-        guard referenceFasta != fastaPath else { return }
-        let reopened = try Self.openFile(path: path, threads: threads,
-                                         referenceFasta: fastaPath)
-        if let index { hts_idx_destroy(index) }
-        index = nil
-        sam_hdr_destroy(header)
-        hts_close(file)
-        file = reopened.file
-        header = reopened.header
-        referenceFasta = fastaPath
-        dataStart = gb_bgzf(file).map { gb_bgzf_tell($0) } ?? -1
-    }
 
     deinit {
         if let index { hts_idx_destroy(index) }
@@ -230,9 +243,9 @@ public final class BamReader {
 
     /// A folder of the app's own where a remote BAM's index is kept once read,
     /// so every reader of that BAM after the first loads it from there rather
-    /// than over the network. An index runs to megabytes, and REX opens a
-    /// reader per worker. Nil, as in tests and the command line, keeps none.
-    /// Set once at launch, before any reader opens.
+    /// than over the network, until the BAM is let go of. An index runs to
+    /// megabytes, and REX opens a reader per worker. Nil, as in tests and the
+    /// command line, keeps none. Set once at launch, before any reader opens.
     nonisolated(unsafe) public static var remoteIndexCopies: URL?
 
     /// One lock per kept copy: a reader waits while another fetches the same
@@ -240,7 +253,10 @@ public final class BamReader {
     private static let copyLocks = OSAllocatedUnfairLock(uncheckedState: [String: NSLock]())
 
     private func remoteIndex(keepingCopyIn folder: URL) throws -> OpaquePointer {
-        let stem = folder.appendingPathComponent(String(NameHash.of(path + "|" + (indexPath ?? "")), radix: 16)).path
+        // One for each opening: a rerun at the same URL was read by the index
+        // of the file before it, and gave the wrong reads, or none, until REX
+        // was opened again.
+        let stem = folder.appendingPathComponent(String(NameHash.of("\(path)|\(indexPath ?? "")|\(opening)"), radix: 16)).path
         let lock = Self.copyLocks.withLockUnchecked { locks in
             if let held = locks[stem] { return held }
             let made = NSLock()
@@ -254,8 +270,10 @@ public final class BamReader {
         }
         let loaded = try index(at: indexPath)
         // Without a copy the next reader fetches the index again, and that is all.
-        try? Self.saveIndexCopy(loaded, of: path, indexPath: indexPath,
-                                to: stem + (hts_idx_fmt(loaded) == HTS_FMT_CSI ? ".csi" : ".bai"))
+        let copy = stem + (hts_idx_fmt(loaded) == HTS_FMT_CSI ? ".csi" : ".bai")
+        if (try? Self.saveIndexCopy(loaded, of: path, indexPath: indexPath, to: copy)) != nil {
+            _ = Self.openings.withLock { [path] in $0[path, default: Openings()].indexCopies.insert(copy) }
+        }
         return loaded
     }
 

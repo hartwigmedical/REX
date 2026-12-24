@@ -1,5 +1,7 @@
 import Foundation
+#if canImport(os)
 import os
+#endif
 
 /// Re-aligns a single read with an external aligner, to answer "where would
 /// this tool have put this read?".
@@ -123,10 +125,11 @@ public enum Realigner {
         }
 
         /// NM counts mismatched, inserted and deleted bases together, so the
-        /// gap bases come back out to leave substitutions alone.
+        /// last two come back out to leave substitutions alone. The bases an
+        /// intron skips are not in it.
         public var mismatchCount: Int {
             guard let editDistance else { return 0 }
-            return max(0, editDistance - queryGapBases - targetGapBases)
+            return max(0, editDistance - runs.filter { "ID".contains($0.operation) }.reduce(0) { $0 + $1.length })
         }
 
         /// Aligned bases that actually agree with the reference.
@@ -644,7 +647,7 @@ public enum Realigner {
         if pairing, let mateSequence {
             fastq += fastqRecord(name: read.name, sequence: mateSequence)
         }
-        try fastq.write(to: readsURL, atomically: true, encoding: .utf8)
+        try ReadOnly.write(Data(fastq.utf8), to: readsURL.path, against: [configuration.referencePath])
 
         var arguments = configuration.tool.leadingArguments
         // Two records of one name are a pair only under -p, and bwa pairs

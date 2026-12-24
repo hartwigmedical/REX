@@ -1,0 +1,16 @@
+# Everything is left out but what the image is built from: no build output, no
+# test data and nothing of anyone's, whatever lands in the folder later.
+*
+!Package.swift
+!Package.resolved
+!Sources/CHTSlib
+!Sources/CDeflate
+!Sources/GBCore
+!Sources/rex
+!Tests/GBCoreTests
+!WebUI/package.json
+!WebUI/package-lock.json
+!WebUI/tsconfig.json
+!WebUI/server.mjs
+!WebUI/src
+!WebUI/public

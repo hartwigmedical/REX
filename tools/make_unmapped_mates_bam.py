@@ -82,8 +82,8 @@ SAMPLE = "CLAUDETESTSAMPLE1"
 READ_GROUP = "synthetic"
 PROGRAM = "make_unmapped_mates_bam"
 
-DEFAULT_REFERENCE = os.environ.get("REX_REFERENCE") or os.path.expanduser(
-    "~/Documents/hartwig/data/rna/ref_genome/38/GRCh38_masked_exclusions_alts_hlas.fasta")
+# No built in path, as in synthbam.py: the reference comes from --reference or REX_REFERENCE.
+DEFAULT_REFERENCE = os.environ.get("REX_REFERENCE", "")
 DEFAULT_OUT = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "test_data", "synthetic")
 
 BAM = "unmapped_mates.bam"
@@ -408,7 +408,7 @@ def written_here(path, samtools):
 def main():
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("--reference", default=DEFAULT_REFERENCE,
-                        help="V38 reference FASTA with its .fai (default: $REX_REFERENCE, else %(default)s)")
+                        help="V38 reference FASTA with its .fai, or set REX_REFERENCE")
     parser.add_argument("--out", default=DEFAULT_OUT, help="folder to write into (default: test_data/synthetic)")
     parser.add_argument("--seed", type=int, default=7, help="random seed (default: 7)")
     args = parser.parse_args()
@@ -416,6 +416,8 @@ def main():
     samtools = shutil.which("samtools") or "/opt/homebrew/bin/samtools"
     if not os.access(samtools, os.X_OK):
         sys.exit("samtools is neither on PATH nor at /opt/homebrew/bin/samtools")
+    if not args.reference:
+        sys.exit("no reference: give --reference, or set REX_REFERENCE")
     if not os.path.exists(args.reference + ".fai"):
         sys.exit(f"no .fai beside {args.reference}, run: samtools faidx {args.reference}")
 

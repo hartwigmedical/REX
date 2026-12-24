@@ -32,6 +32,8 @@ struct ReadInspector: View {
     /// Opens the read in a window of its own; nil once it is in one.
     var onPopOut: (() -> Void)?
     var point: ReadPoint? = nil
+    /// What bwa made of this read.
+    let realignment: ReadRealignment
     @State private var showTars = false
     @State private var readReference: ReadReference?
     /// The mate of a read popped out into a window of its own, looked for
@@ -249,16 +251,17 @@ struct ReadInspector: View {
         return rows
     }
 
-    @ViewBuilder private func otherBam(_ source: String, in trace: ReadTrace) -> some View {
-        let entries = trace.entries(from: source)
-        let hidden = model.traceHiddenBySource[source] ?? 0
-        panelCard("Also in \(source)", titleIsAName: true) {
+    @ViewBuilder private func otherBam(_ source: BamSource, in trace: ReadTrace) -> some View {
+        let entries = trace.entries(from: source.id)
+        let hidden = model.traceHiddenBySource[source.id] ?? 0
+        let unread = trace.unreadSources[source.id]
+        panelCard("Also in \(model.shownName(of: source))", titleIsAName: true) {
             if !entries.isEmpty {
                 SelectableText(traceText(entries), onLink: { link in
                     if let index = Int(link), entries.indices.contains(index) { model.go(to: entries[index]) }
                 }) { index in
                     if entries.indices.contains(index) {
-                        CopyButton(value: entries[index].locusString, label: "Copy locus")
+                        CopyButton(value: entries[index].locusString, label: "Copy locus, as samtools takes it")
                     }
                 }
                 .tourTarget("alsoIn")
@@ -267,11 +270,18 @@ struct ReadInspector: View {
                     ThinkingOrb(state: .searching, size: 10)
                     Text("Looking").panelNote()
                 }
-            } else if hidden == 0 {
-                Text(trace.partialSources.contains(source)
+            } else if hidden == 0, unread == nil {
+                Text(source.changedOnDisk != nil
+                     ? "Not in view, and its file changed on disk, so the rest of it was not searched"
+                     : trace.partialSources.contains(source.id)
                      ? "Not in view, and without its read name index the rest of it was not searched"
                      : "Not in this BAM")
                     .panelNote()
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+            if let unread {
+                Text("Could not search this BAM: \(unread)")
+                    .panelWarning()
                     .fixedSize(horizontal: false, vertical: true)
             }
             if hidden > 0 {
@@ -286,6 +296,9 @@ struct ReadInspector: View {
     var body: some View { WithPerceptionTracking { tracked } }
 
     @ViewBuilder private var tracked: some View {
+        // In a window of its own nothing around it is drawn again when Count
+        // from changes, so it asks itself.
+        let _ = model.settings.coordinateBase
         PanelFrame(title: "Read",
                    trailing: { HStack(spacing: 6) {
                        CopyButton(value: read.name, label: "Copy read name")
@@ -304,7 +317,10 @@ struct ReadInspector: View {
                 .fixedSize(horizontal: false, vertical: true)
                 .namesASample()
                 .task(id: read.samLine) {
-                    readReference = await model.loadReadReference(for: read)
+                    let reference = await model.loadReadReference(for: read)
+                    // The pane shows another read by now, and has its bases.
+                    guard !Task.isCancelled else { return }
+                    readReference = reference
                     // In a window of its own, the read's mate is looked for here.
                     if onPopOut == nil, read.flag & 1 != 0 {
                         windowMate = .looking
@@ -442,7 +458,7 @@ struct ReadInspector: View {
             }
 
             if let point {
-                panelCard(pointTitle(point), copyValue: pointTable(point)) {
+                panelCard(pointTitle(point), copyValue: pointTable(point).map { table in { table } }) {
                     SelectableFields(rows: pointRows(point))
                         .tourTarget("readPoint")
                 }
@@ -503,8 +519,7 @@ struct ReadInspector: View {
             }
 
             if model.sources.count > 1, let trace = model.trace, trace.name == read.name {
-                let own = sourceId.flatMap { model.source($0)?.name }
-                ForEach(model.sources.map(\.name).filter { $0 != own }, id: \.self) { other in
+                ForEach(model.sources.filter { $0.id != sourceId }) { other in
                     WithPerceptionTracking { otherBam(other, in: trace) }
                 }
             }
@@ -565,9 +580,9 @@ struct ReadInspector: View {
                 }
             }
 
-            RealignBlock(read: read, model: model)
+            RealignBlock(read: read, sourceId: sourceId, mate: mateLookup, realignment: realignment, model: model)
 
-            panelCard("SAM record", copyValue: read.samLine) {
+            panelCard("SAM record", copyValue: { read.samLine }) {
                 // Its RG among its fields: covered whole in a screenshot.
                 SidewaysText(fields: read.samLine, size: 10, sam: true)
                     .frame(height: 30 * Theme.uiScale)
@@ -604,18 +619,20 @@ struct TracePanel: View {
                         .panelNote()
                 }
 
-                ForEach(trace.sources, id: \.self) { source in
-                    let entries = trace.entries(from: source)
-                    panelCard(source, titleIsAName: true) {
-                        // A click on a place goes there; the rest selects as text.
-                        SelectableText(traceText(entries), onLink: { link in
-                            if let index = Int(link), entries.indices.contains(index) { model.go(to: entries[index]) }
-                        }) { index in
-                            if entries.indices.contains(index) {
-                                CopyButton(value: entries[index].locusString, label: "Copy locus")
+                ForEach(model.sources.filter { trace.sources.contains($0.id) }) { source in
+                    WithPerceptionTracking {
+                        let entries = trace.entries(from: source.id)
+                        panelCard(model.shownName(of: source), titleIsAName: true) {
+                            // A click on a place goes there; the rest selects as text.
+                            SelectableText(traceText(entries), onLink: { link in
+                                if let index = Int(link), entries.indices.contains(index) { model.go(to: entries[index]) }
+                            }) { index in
+                                if entries.indices.contains(index) {
+                                    CopyButton(value: entries[index].locusString, label: "Copy locus, as samtools takes it")
+                                }
                             }
+                            .tourTarget("traceText")
                         }
-                        .tourTarget("traceText")
                     }
                 }
 
@@ -659,7 +676,7 @@ func traceText(_ entries: [ReadTraceEntry]) -> TextBuilder {
         if index > 0 { built.newline() }
         built.paragraph = TextBuilder.paragraph(before: index > 0 ? 5 : 0, after: 1, reserve: 24)
         // Grouped as every place is; Copy keeps it plain, for a tool.
-        built.pin(built.add("\(entry.contig):\(Coordinates.grouped(entry.position + 1))", Fonts.monospaced(11),
+        built.pin(built.add("\(entry.contig):\(coordinate(entry.position))", Fonts.monospaced(11),
                             value: true, link: "\(index)"))
         built.newline()
         built.paragraph = TextBuilder.paragraph(after: 1, reserve: 24)
@@ -704,7 +721,8 @@ struct SelectionPanel: View {
                 .uiControlSize(.small)
                 .tourTarget("grabMates")
                 .help("Off, a command click takes the one record clicked; on, the read with its mate and its "
-                      + "other alignments, as they share its name. Switching clears the selection.")
+                      + "other alignments, as they share its name. Switched, what is picked is kept: on, each record "
+                      + "becomes its read, and off, each read its records in view.")
             Button("Open Unmapped Mates Window…") {
                 UnmappedMatesWindow.open(model: model)
                 if !model.selectedNames.isEmpty { model.unmappedStack.collect(from: model) }
@@ -1013,7 +1031,7 @@ struct SettingsPanel: View {
 
     @ViewBuilder private var tracked: some View {
         PanelFrame(title: "Settings") {
-            panelCard("Paths", info: "Remembered between launches in Application Support/REX/settings.json. Each can also be set with an environment variable.", copyValue: model.referencePathInUse) {
+            panelCard("Paths", info: "Remembered between launches in Application Support/REX/settings.json. Each can also be set with an environment variable.", copyValue: { model.referencePathInUse }) {
                 pathRow(label: "Resource root",
                         value: model.preferences.resourceRoot,
                         missing: "none, set it to the folder your resources live under",
@@ -1221,17 +1239,19 @@ struct SettingsPanel: View {
                         + "under 4 GB; a bigger one, as for a whole genome, waits for a yes here. Kept in REX's own "
                         + "folder, never beside a BAM, and built again when a BAM changes.") {
                 ForEach(model.sources.filter { if case .waiting = $0.indexState { true } else { false } }) { source in
-                    if case .waiting(let bytes) = source.indexState {
-                        HStack(spacing: 6) {
-                            Text(source.name).font(.ui(size: 10)).cutShort(.middle)
-                                .namesASample()
-                            Spacer()
-                            Button("Build, about \(ByteCountFormatter.string(fromByteCount: bytes, countStyle: .file))") {
-                                source.buildNameIndexIfNeeded(activity: model.activity, diagnostics: model.diagnostics,
-                                                              log: model.log, asked: true)
+                    WithPerceptionTracking {
+                        if case .waiting(let bytes) = source.indexState {
+                            HStack(spacing: 6) {
+                                Text(model.shownName(of: source)).font(.ui(size: 10)).cutShort(.middle)
+                                    .namesASample()
+                                Spacer()
+                                Button("Build, about \(ByteCountFormatter.string(fromByteCount: bytes, countStyle: .file))") {
+                                    source.buildNameIndexIfNeeded(activity: model.activity, diagnostics: model.diagnostics,
+                                                                  log: model.log, asked: true)
+                                }
+                                .uiControlSize(.small)
+                                .help("Reads the whole BAM once, in the background, to find any read in it by name")
                             }
-                            .uiControlSize(.small)
-                            .help("Reads the whole BAM once, in the background, to find any read in it by name")
                         }
                     }
                 }
@@ -2332,10 +2352,7 @@ private struct TagRuleRow: View {
     /// A colour expression that is one colour for every read, a name or a
     /// hex; one worked out from each read has no single swatch.
     private var fixedColour: Color? {
-        let tint = rule.colourExpression.trimmingCharacters(in: .whitespaces)
-        guard tint.range(of: "^([A-Za-z]+|#[0-9A-Fa-f]{6})$", options: .regularExpression) != nil,
-              let colour = (try? Expression.compile(tint))?.colour(Expression.Context()) else { return nil }
-        return Color(red: colour.red, green: colour.green, blue: colour.blue)
+        rule.fixedColour.map { Color(red: $0.red, green: $0.green, blue: $0.blue) }
     }
 
     /// What the rule picks: its expression, or for a rule saved with a tag
@@ -2660,14 +2677,19 @@ struct ExportPanel: View {
     /// The command line that writes the same reads, put away until asked
     /// for: most exports want the file, not the command.
     private var samtools: some View {
-        DisclosureGroup(isExpanded: $showsSamtools) {
+        let (command, notes) = model.exportSamtools
+        return DisclosureGroup(isExpanded: $showsSamtools) {
             VStack(alignment: .leading, spacing: 4) {
-                Text(model.exportSamtoolsCommand)
-                    .font(.ui(size: 9, design: .monospaced))
-                    .textSelection(.enabled)
-                    .fixedSize(horizontal: false, vertical: true)
-                Text("Copy this to apply the same selection to other BAMs.")
-                    .panelNote(size: 9)
+                if let command {
+                    Text(command)
+                        .font(.ui(size: 9, design: .monospaced))
+                        .textSelection(.enabled)
+                        .fixedSize(horizontal: false, vertical: true)
+                        .namesASample()
+                }
+                ForEach(notes, id: \.self) { note in
+                    Text(note).panelNote(size: 9).fixedSize(horizontal: false, vertical: true)
+                }
             }
             .padding(9)
             .frame(maxWidth: .infinity, alignment: .leading)
@@ -2677,7 +2699,7 @@ struct ExportPanel: View {
                 Text("EQUIVALENT SAMTOOLS")
                     .panelHeading()
                 Spacer()
-                CopyButton(value: model.exportSamtoolsCommand, label: "Copy the samtools command")
+                if let command { CopyButton(value: command, label: "Copy the samtools command") }
             }
         }
     }
@@ -2687,17 +2709,18 @@ struct ExportPanel: View {
     private var source: some View {
         panelCard("What to export") {
             if model.sources.count > 1 {
+                let bams = model.sources.map { (id: $0.id, name: model.shownName(of: $0)) }
                 Picker("From", selection: Binding(
                     get: { model.exportSource?.id },
                     set: { model.exportSourceId = $0 })) {
-                    ForEach(model.sources) { Text($0.fileName).tag(Optional($0.id)) }
+                    ForEach(bams, id: \.id) { Text($0.name).tag(Optional($0.id)) }
                 }
                 .uiControlSize(.small)
                 .help("The BAM the reads are exported from")
                 .namesASample()
                 .pickerLabel("From")
             }
-            ScopeBanner(model: model, scope: model.exportScope,
+            ScopeBanner(model: model, scope: model.exportScope, source: model.exportSource,
                         onChange: { model.exportScope = $0 })
 
             if model.exportScope == .selection, !model.selectedNames.isEmpty {
@@ -2723,9 +2746,10 @@ struct ExportPanel: View {
     }
 
     private var include: some View {
-        panelCard("Include", info: "Records picked one by one go alone; a read picked with its mates and "
-                  + "supplementaries brings those of its records these let through. Duplicates and MAPQ "
-                  + "follow the Filter panel, as the pileup does.") {
+        panelCard("Include", info: "Everything in view goes by the Filter panel, as the pileup does, but for "
+                  + "Downsample: the reads it leaves out are written too. Command clicked and named reads go by its "
+                  + "duplicates and MAPQ alone. Records picked one by one go alone; a read picked with its mates "
+                  + "and supplementaries brings those of its records these let through.") {
             Toggle("Supplementary", isOn: $model.exportIncludeSupplementary)
             Toggle("Secondary", isOn: $model.exportIncludeSecondary)
         }
@@ -2792,7 +2816,7 @@ struct ExportPanel: View {
                 }
             }
 
-            panelCard("Header preview", copyValue: model.exportHeaderPreview) {
+            panelCard("Header preview", copyValue: { model.exportHeaderPreview }) {
                 SidewaysText(fields: model.exportHeaderPreview, size: 9)
                     .frame(height: 24 * Theme.uiScale)
                 Text("\(model.exportColumns.count) columns and \(model.exportTags.count) tags, one row per alignment.")
@@ -2876,6 +2900,9 @@ struct AggregatePanel: View {
 /// always about the read currently open.
 struct RealignBlock: View {
     let read: ReadDetail
+    let sourceId: UUID?
+    let mate: BrowserModel.MateLookup?
+    let realignment: ReadRealignment
     @Perception.Bindable var model: BrowserModel
 
     var body: some View { WithPerceptionTracking { tracked } }
@@ -2915,19 +2942,19 @@ struct RealignBlock: View {
                       + "its clip is placed alone.")
 
             HStack(spacing: 6) {
-                Button { model.realignSelectedRead() } label: {
+                Button { model.realign(read, from: sourceId, mate: mate, into: realignment) } label: {
                     Label("Run bwa", systemImage: "play.fill")
                 }
                 .tourTarget("runRealign")
                 .uiControlSize(.small)
-                .disabled(model.isRealigning
+                .disabled(realignment.isRunning
                           || model.realignBlocker != nil
                           || Realigner.sequence(for: model.realignSource, of: read) == nil)
 
-                if model.isRealigning { ThinkingOrb(state: .solving, size: 12) }
+                if realignment.isRunning { ThinkingOrb(state: .solving, size: 12) }
                 Spacer()
-                if model.realignment != nil {
-                    Button("Clear") { model.clearRealignment() }.uiControlSize(.small)
+                if realignment.result != nil {
+                    Button("Clear") { realignment.clear() }.uiControlSize(.small)
                 }
             }
 
@@ -2935,13 +2962,13 @@ struct RealignBlock: View {
                 Text(blocker)
                     .panelWarning(size: 9)
                     .fixedSize(horizontal: false, vertical: true)
-            } else if let error = model.realignError {
+            } else if let error = realignment.error {
                 Text(error)
                     .panelWarning(size: 9)
                     .fixedSize(horizontal: false, vertical: true)
             }
 
-            if let result = model.realignment {
+            if let result = realignment.result {
                 HStack(spacing: 6) {
                     Text("\(counted(result.hits.count, "hit")) in \(String(format: "%.2f", result.elapsedSeconds))s")
                     Spacer()
@@ -2954,9 +2981,7 @@ struct RealignBlock: View {
                 .panelNote(size: 9)
 
                 if model.realignTableStyle == .blat {
-                    BlatStyleTable(hits: result.hits,
-                                   query: Realigner.sequence(for: model.realignSource, of: read) ?? "",
-                                   onSelect: { model.go(to: $0) })
+                    BlatStyleTable(hits: result.hits, query: realignment.query, onSelect: { model.go(to: $0) })
                 } else {
                     ForEach(result.hits) { hit in hitRow(hit) }
                 }
@@ -2986,7 +3011,7 @@ struct RealignBlock: View {
         let small = Fonts.system(9), code = Fonts.monospaced(9)
         var built = TextBuilder()
         built.paragraph = TextBuilder.paragraph(tabs: [196], after: 2)
-        built.add("\(hit.contig):\(grouped(hit.position))", Fonts.monospaced(11, .medium), value: true, link: "go")
+        built.add(Coordinates.place(hit.contig, hit.position), Fonts.monospaced(11, .medium), value: true, link: "go")
         if hit.contig == read.contig, abs(hit.position - (read.position + 1)) < 50 {
             built.add("  ", small)
             built.add(" same place ", Fonts.system(8), background: Theme.healthy.withAlphaComponent(0.25))
@@ -3025,7 +3050,7 @@ struct ProblemsPanel: View {
         PanelFrame(title: "Problems",
                    trailing: { HStack(spacing: 6) {
                        if model.diagnostics.hasProblems {
-                           CopyButton(value: model.diagnostics.copyableLog, label: "Copy the whole log")
+                           CopyButton(value: model.diagnostics.copyable, label: "Copy every problem")
                            Button("Clear") { model.diagnostics.clear() }.uiControlSize(.small)
                        }
                    } }) {
@@ -3309,8 +3334,8 @@ struct LibraryPanel: View {
             }
 
             panelCard("Run") {
-                ScopeBanner(model: model,
-                            scope: model.batchScope == .selection ? .selection : .view,
+                ScopeBanner(model: model, scope: model.batchScope == .selection ? .selection : .view,
+                            choices: [.view, .selection],
                             onChange: { model.batchScope = $0 == .selection ? .selection : .view })
 
                 HStack(spacing: 6) {
@@ -3376,9 +3401,9 @@ struct LibraryPanel: View {
                             ForEach(group.outcomes.prefix(6)) { outcome in
                                 Button { model.go(toOutcome: outcome) } label: {
                                     HStack(spacing: 6) {
-                                        Text(outcome.source.short)
-                                            .font(.ui(size: 8, weight: .bold))
-                                            .frame(width: 24 * Theme.uiScale, alignment: .leading)
+                                        Text([outcome.mate, outcome.source.short].filter { !$0.isEmpty }.joined(separator: " "))
+                                            .font(.ui(size: 8, weight: .bold)).fixedSize()
+                                            .frame(minWidth: 24 * Theme.uiScale, alignment: .leading)
                                             .foregroundStyle(Theme.swiftUIDim)
                                         Text("\(outcome.contig):\(coordinate(outcome.position - 1))")
                                             .font(.ui(size: 9, design: .monospaced))
@@ -3392,6 +3417,9 @@ struct LibraryPanel: View {
                                     .contentShape(Rectangle())
                                 }
                                 .buttonStyle(.plain)
+                            }
+                            if group.outcomes.count > 6 {
+                                Text("\(group.outcomes.count - 6) more. Copy for the rest.").panelNote(size: 8)
                             }
                         }
                         .padding(.vertical, 3)
@@ -3940,6 +3968,9 @@ struct SelectableLog: NSViewRepresentable {
 struct ScopeBanner: View {
     @Perception.Bindable var model: BrowserModel
     let scope: BrowserModel.ExportScope
+    /// The BAM it acts on, when it is one of several.
+    var source: BamSource?
+    var choices = BrowserModel.ExportScope.allCases
     var onChange: ((BrowserModel.ExportScope) -> Void)?
 
     var body: some View { WithPerceptionTracking { tracked } }
@@ -3952,7 +3983,7 @@ struct ScopeBanner: View {
                 Image(systemName: "scope").font(.ui(size: 9))
                 if let onChange {
                     Picker("", selection: Binding(get: { scope }, set: { onChange($0) })) {
-                        ForEach(BrowserModel.ExportScope.allCases) { Text($0.rawValue).tag($0) }
+                        ForEach(choices) { Text($0.rawValue).tag($0) }
                     }
                     .pickerStyle(.menu).uiControlSize(.mini).fixedSize()
                 } else {
@@ -3960,7 +3991,7 @@ struct ScopeBanner: View {
                 }
                 Spacer(minLength: 0)
             }
-            Text(model.scopeSentence(scope))
+            Text(model.scopeSentence(scope, of: source))
                 .panelNote(size: 10, design: .monospaced)
                 .fixedSize(horizontal: false, vertical: true)
         }

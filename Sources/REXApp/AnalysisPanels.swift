@@ -705,9 +705,7 @@ struct HomologyContent: View {
     }
 }
 
-/// The multimap view as an analysis window, for when it should float free of
-
-/// The same view docked on the right, where it sits beside the pileup it is
+/// The multimap view docked on the right, where it sits beside the pileup it is
 /// describing. Clicking a placement there can then ghost it into the canvas.
 struct MultimapPanel: View {
     @Perception.Bindable var model: BrowserModel

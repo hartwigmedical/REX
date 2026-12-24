@@ -1,5 +1,7 @@
 import Foundation
+#if canImport(os)
 import os
+#endif
 
 /// Runs blocking work, as a read of a BAM is, on a thread of GCD's rather
 /// than one of Swift's cooperative pool, and gives what it returns.

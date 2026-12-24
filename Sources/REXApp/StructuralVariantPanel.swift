@@ -42,7 +42,7 @@ struct StructuralVariantPanel: View {
     }
 
     private var shown: [StructuralVariant] {
-        model.structuralVariants.filter { (!passingOnly || $0.isPass) && $0.matches(search) && passes($0) }
+        model.structuralVariants.filter { (!passingOnly || $0.isPass) && $0.matches(search, base: Coordinates.base) && passes($0) }
     }
 
     /// The rows, filtered and sorted when what they hang on changes rather
@@ -119,7 +119,9 @@ struct StructuralVariantPanel: View {
                             let built = built
                             VStack(spacing: 0) {
                                 Color.clear.frame(height: CGFloat(built.lowerBound) * Self.rowHeight)
-                                ForEach(built.map { (index: $0, variant: rows[$0]) }, id: \.variant.id) { index, variant in
+                                // Each by its place in the table: an ID need not be
+                                // an event's alone, nor be there at all.
+                                ForEach(built.map { (index: $0, variant: rows[$0]) }, id: \.index) { index, variant in
                                     row(variant, shaded: index % 2 == 1)
                                 }
                                 Color.clear.frame(height: CGFloat(rows.count - built.upperBound) * Self.rowHeight)
@@ -266,7 +268,8 @@ struct StructuralVariantPanel: View {
         case .chrEnd: (0, variant.end?.contig ?? "")
         case .posEnd: (variant.end?.position ?? 0, "")
         case .length: (variant.length ?? 0, "")
-        case .quality: (Int(variant.quality), "")
+        // None below every other, and one no whole number holds as the largest.
+        case .quality: (variant.quality.map { Int(exactly: $0.rounded(.towardZero)) ?? .max } ?? .min, "")
         case .support: (variant.support ?? 0, "")
         case .filter: (0, variant.filter)
         }
@@ -285,7 +288,7 @@ struct StructuralVariantPanel: View {
         return variants.map { (variant: $0, key: key($0, column)) }
             .sorted { left, right in
                 let (a, b) = (left.key, right.key)
-                guard a != b else { return left.variant.quality > right.variant.quality }
+                guard a != b else { return left.variant.quality ?? -.infinity > right.variant.quality ?? -.infinity }
                 let before = a.0 != b.0 ? a.0 < b.0 : a.1.localizedStandardCompare(b.1) == .orderedAscending
                 return descending ? !before : before
             }
@@ -408,11 +411,13 @@ struct StructuralVariantPanel: View {
             Text(key(variant, column).1).font(.ui(size: 10, design: .monospaced)).lineLimit(1)
         case .posStart, .posEnd:
             let position = key(variant, column).0
-            Text(position > 0 ? Coordinates.grouped(position) : "").font(.ui(size: 10, design: .monospaced)).lineLimit(1)
+            Text(position > 0 ? Coordinates.format(position - 1) : "").font(.ui(size: 10, design: .monospaced)).lineLimit(1)
         case .length:
             Text(variant.length.map(Coordinates.grouped) ?? "").font(.ui(size: 10, design: .monospaced)).lineLimit(1)
-        case .quality, .support:
-            Text("\(key(variant, column).0)").font(.ui(size: 10, design: .monospaced)).lineLimit(1)
+        case .quality:
+            Text(variant.quality.map(Variant.whole) ?? "").font(.ui(size: 10, design: .monospaced)).lineLimit(1)
+        case .support:
+            Text(variant.support.map(String.init) ?? "").font(.ui(size: 10, design: .monospaced)).lineLimit(1)
         case .filter:
             Text(variant.filter).panelNote(size: 9).lineLimit(1).truncationMode(.tail)
         }
@@ -429,6 +434,7 @@ struct StructuralVariantPanel: View {
         case .duplication: .duplication
         case .inversion: .inversion
         case .insertion: .insertion
+        case .copyNumber: .copyNumber
         case .translocation, .single: .breakend
         }
         return Color(nsColor: Theme.variant(drawn))
@@ -440,7 +446,7 @@ struct StructuralVariantPanel: View {
     private func active(_ variant: StructuralVariant) -> some View {
         panelCard(variant.label) {
             StructuralVariantDetails(variant: variant)
-            Text("QUAL \(Int(variant.quality)) · \(variant.filter)")
+            Text("\(Variant.label(quality: variant.quality)) · \(variant.filter)")
                 .panelNote(size: 9)
         }
     }

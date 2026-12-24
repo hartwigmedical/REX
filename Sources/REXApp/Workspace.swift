@@ -35,6 +35,9 @@ final class Workspace {
         tabs = [BrowserModel()]
     }
 
+    /// Every BAM and CRAM open in any tab, and the indexes named for them.
+    var openFiles: [String] { tabs.flatMap(\.ownFiles) }
+
     /// Adds an empty tab.
     ///
     /// View settings carry over so the theme and display choices stay
@@ -49,6 +52,10 @@ final class Workspace {
             tab.settings.selected = []
             tab.settings.selectedRecords = []
             tab.settings.trackOrder = [.sequence, .genes]
+            // Verdicts are of the reads they were run on: with Only show those
+            // that moved kept and none of its own, the tab drew no read.
+            tab.settings.onlyInterestingRealignments = false
+            tab.settings.realignmentVerdicts = [:]
             // Its own Group or Realignment verdict stays in the tab it is in.
             if tab.settings.colourBy.staysInItsTab { tab.settings.colourBy = tab.settings.colourBeneath }
             tab.take(source.look)
@@ -82,11 +89,16 @@ final class Workspace {
         guard tabs.count > 1, tabs.indices.contains(index) else { return }
         let closed = tabs.remove(at: index)
         activeIndex = index < activeIndex ? activeIndex - 1 : min(activeIndex, tabs.count - 1)
-        let stillOpen = Set(tabs.flatMap { $0.sources.map(\.path) })
-        for source in closed.sources where !stillOpen.contains(source.path) {
-            ReaderPool.shared.evict(path: source.path)
-        }
+        letGo(of: [closed])
         active.updateInsertionColumns()
+    }
+
+    /// Drops the readers of closed tabs' BAMs, but for those another has open.
+    private func letGo(of closed: [BrowserModel]) {
+        let stillOpen = Set(tabs.flatMap { $0.sources.map(\.path) })
+        for path in Set(closed.flatMap { $0.sources.map(\.path) }).subtracting(stillOpen) {
+            ReaderPool.shared.evict(path: path)
+        }
     }
 
     /// Tabs made from a session in place of these, whose BAMs are let go.
@@ -102,8 +114,11 @@ final class Workspace {
     /// Every tab but this one, which is then the one shown.
     func closeTabs(except index: Int) {
         guard tabs.indices.contains(index) else { return }
-        tabs = [tabs[index]]
+        var closed = tabs
+        tabs = [closed.remove(at: index)]
         activeIndex = 0
+        letGo(of: closed)
+        active.updateInsertionColumns()
     }
 
     /// Whether a tab's title is its BAM's name, which can name a sample.

@@ -6,7 +6,7 @@ private func context() -> Expression.Context {
         fields: ["mapq": .number(60), "length": .number(151),
                  "leftclip": .number(20), "reverse": .truth(true),
                  "contig": .text("chr1")],
-        tags: ["NM": "3", "AS": "131", "RG": "sampleA"])
+        tags: ["NM": .number(3), "AS": .number(131), "RG": .text("sampleA")])
 }
 
 @Test func comparesANumericTag() throws {
@@ -37,6 +37,12 @@ private func context() -> Expression.Context {
 @Test func comparesText() throws {
     #expect(try Expression.compile("RG == \"sampleA\"").matches(context()))
     #expect(!(try Expression.compile("RG == \"sampleB\"").matches(context())))
+}
+
+@Test func aNumberTooLargeForAWholeOneIsReadAsItIsWritten() throws {
+    #expect(try Expression.compile("contig == 99999999999999999999").matches(context()) == false)
+    let barcode = Expression.Context(fields: [:], tags: ["BC": .number(1e20)])
+    #expect(try Expression.compile("BC =~ \"^1\"").matches(barcode))
 }
 
 @Test func booleanFieldReadsDirectly() throws {
@@ -95,13 +101,16 @@ private func context() -> Expression.Context {
     let red = try #require(try Expression.compile("red").colour(Expression.Context()))
     #expect(red.red == 1 && red.green < 0.3 && red.blue < 0.2)
     // A field or tag of the name answers first.
-    let tagged = Expression.Context(tags: ["red": "4"])
+    let tagged = Expression.Context(tags: ["red": .number(4)])
     #expect(try Expression.compile("red").colour(tagged) == nil)
 
     var rule = ReadRules.TagRule()
     rule.whenExpression = "NM > 2"
     rule.colourExpression = "reddish"
-    #expect(rule.expressionProblem?.hasPrefix("colour: reddish is not a colour") == true)
+    #expect(rule.expressionProblem?.hasPrefix("colour: reddish is not a colour; name one") == true)
+    // Within a longer one, the word at fault is named.
+    rule.colourExpression = "heat(scale(mapqq, 0, 60))"
+    #expect(rule.expressionProblem == "colour: mapqq is not a field, a tag or a function")
     rule.colourExpression = "orange"
     #expect(rule.expressionProblem == nil)
 }
@@ -135,8 +144,8 @@ private func context() -> Expression.Context {
 @Test func aTagOnItsOwnAsksWhetherTheReadHasIt() throws {
     // NM 0 is a read with NM: taken for its value, NM picked only reads whose
     // NM was not 0.
-    let zero = Expression.Context(tags: ["NM": "0"])
-    let none = Expression.Context(tags: ["AS": "131"])
+    let zero = Expression.Context(tags: ["NM": .number(0)])
+    let none = Expression.Context(tags: ["AS": .number(131)])
     #expect(try Expression.compile("NM").matches(zero))
     #expect(try !Expression.compile("NM").matches(none))
     #expect(try Expression.compile("!NM").matches(none))
@@ -151,18 +160,36 @@ private func context() -> Expression.Context {
                  ReadRules.TagRule(tag: "NM", condition: .absent),
                  ReadRules.TagRule(tag: "NM", condition: .atLeast, value: "3"),
                  ReadRules.TagRule(tag: "RG", condition: .notEquals, value: "groupA"),
-                 ReadRules.TagRule(tag: "AS", condition: .between, value: "100", upperValue: "140")]
-    #expect(rules.map { $0.tagExpression }
-            == ["[NM]", "![NM]", "[NM] >= 3", "[RG] != \"groupA\"", "[AS] >= 100 && [AS] <= 140"])
-    // Each picks the reads its tag and sign picked.
-    let reads = [Expression.Context(tags: ["NM": "3", "RG": "groupB", "AS": "120"]),
-                 Expression.Context(tags: ["RG": "groupA", "AS": "90"])]
+                 ReadRules.TagRule(tag: "AS", condition: .between, value: "100", upperValue: "140"),
+                 ReadRules.TagRule(tag: "RG", condition: .equals, value: "1"),
+                 ReadRules.TagRule(tag: "NM", condition: .equals, value: "3"),
+                 ReadRules.TagRule(tag: "RG", condition: .notEquals, value: "1"),
+                 ReadRules.TagRule(tag: "NM", condition: .notEquals, value: "3")]
+    #expect(rules.prefix(6).map { $0.tagExpression }
+            == ["[NM]", "![NM]", "[NM] >= 3", "[RG] != \"groupA\"", "[AS] >= 100 && [AS] <= 140", "[RG] == 1 || [RG] == \"1\""])
+    // Each picks the reads its tag and sign picked, a read group named 1 too.
+    let reads = [Expression.Context(tags: ["NM": .number(3), "RG": .text("groupB"), "AS": .number(120)]),
+                 Expression.Context(tags: ["RG": .text("groupA"), "AS": .number(90)]),
+                 Expression.Context(tags: ["NM": .number(4), "RG": .text("1")])]
     for rule in rules {
         let program = try Expression.compile(try #require(rule.tagExpression))
         for read in reads {
-            let text = read.tags[rule.tag], number = text.flatMap(Double.init)
-            #expect(program.matches(read) == rule.matches(text: text, number: number))
+            let value = read.tags[rule.tag]
+            #expect(program.matches(read) == rule.matches(text: value?.asText, number: value?.asNumber))
         }
     }
     #expect(ReadRules.TagRule(tag: "").tagExpression == nil)
+}
+
+@Test func aWrittenColourHasASwatchAndOneWorkedOutFromEachReadHasNone() {
+    func swatch(_ tint: String) -> [Double]? {
+        var rule = ReadRules.TagRule(tag: "")
+        rule.colourExpression = tint
+        return rule.fixedColour.map { [$0.red, $0.green, $0.blue] }
+    }
+    #expect(swatch("orange") == [1.0, 0.584, 0.0])
+    #expect(swatch(" #ff8000 ") == [1.0, 128.0 / 255, 0.0])
+    #expect(swatch("heat(scale(NM, 0, 8))") == nil)
+    #expect(swatch("mapq") == nil, "a field is a number, not a colour")
+    #expect(swatch("") == nil)
 }

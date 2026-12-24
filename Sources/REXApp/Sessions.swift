@@ -72,13 +72,16 @@ extension BrowserModel {
         tab.rules = rules
         tab.highlighted = settings.highlighted.sorted().map(Session.hex)
         tab.selection = selectedNames.filter { !$0.name.isEmpty }.map {
-            Session.Pick(name: $0.name, locus: $0.locus, bam: $0.source,
-                         position: $0.record.map { Int($0.position) }, flag: $0.record.map { Int($0.flag) })
+            Session.Pick(name: $0.name, locus: $0.places.first.map { "\($0.contig):\(Coordinates.grouped($0.start + 1))" } ?? "",
+                         bam: $0.source,
+                         position: $0.record.map { Int($0.position) }, flag: $0.record.map { Int($0.flag) },
+                         cigar: $0.record?.cigar)
         }
         tab.selected = settings.selected.sorted().map(Session.hex)
         tab.selectionGrabsMates = settings.selectionGrabsMates
         if let read = selectedRead, let source = selectedReadSource, let bam = bams[source] {
-            tab.read = Session.Read(bam: bam, name: read.name, position: read.position, flag: Int(read.flag))
+            tab.read = Session.Read(bam: bam, name: read.name, position: read.position, flag: Int(read.flag),
+                                    cigar: selectedReadRecord?.cigar)
         }
         tab.trace = trace?.name
         tab.panel = openPanel?.caseName
@@ -295,9 +298,10 @@ extension BrowserModel {
             let hash = NameHash.of(pick.name)
             let record = pick.position.flatMap { position in
                 pick.flag.map { AlignmentWindow.RecordKey(nameHash: hash, position: Int32(clamping: position),
-                                                          flag: UInt16(clamping: $0)) }
+                                                          flag: UInt16(clamping: $0), cigar: pick.cigar ?? 0) }
             }
-            return SelectedRead(hash: hash, name: pick.name, locus: pick.locus, source: pick.bam, record: record)
+            return SelectedRead(hash: hash, name: pick.name, source: pick.bam, record: record,
+                                places: Locus.base(pick.locus).map { [$0] } ?? [])
         }
         restoreMarks(markers: tab.markers.map { Marker(contig: $0.contig, position: $0.position) },
                      selection: picks, selected: Set(tab.selected.compactMap(Session.hash)),
@@ -321,7 +325,8 @@ extension BrowserModel {
             func find(_ window: AlignmentWindow?) -> Int? {
                 guard let window else { return nil }
                 let named = (0..<window.count).filter { window.nameHash[$0] == hash && Int(window.flag[$0]) == read.flag }
-                return named.first { Int(window.start[$0]) == read.position } ?? named.first
+                let there = named.filter { Int(window.start[$0]) == read.position }
+                return there.first { window.recordKey($0).cigar == read.cigar } ?? there.first ?? named.first
             }
             if let index = find(source.window) {
                 inspect(sourceId: source.id, index: index)
@@ -450,7 +455,7 @@ enum Sessions {
         }
         workspace.sessionPath = url.path
         SessionHistory.shared.remember(url.path)
-        model.log.info("session", "saved \(url.lastPathComponent), \(counted(session.tabs.count, "tab"))")
+        model.log.info("session", "saved, \(counted(session.tabs.count, "tab"))")
         model.status = "Saved \(url.lastPathComponent)"
         if !leftOut.isEmpty {
             model.diagnostics.record(.note, what: "Left out of the session: \(counted(leftOut.count, "signed URL"))",
@@ -513,8 +518,7 @@ enum Sessions {
         workspace.sessionPath = isLast ? nil : url.path
         if !isLast { SessionHistory.shared.remember(url.path) }
         let model = workspace.active
-        model.log.info("session", "opened \(isLast ? "the last session" : url.lastPathComponent), "
-                       + counted(session.tabs.count, "tab"))
+        model.log.info("session", "opened\(isLast ? " the last one" : ""), \(counted(session.tabs.count, "tab"))")
         if session.version > Session.currentVersion {
             model.diagnostics.record(.note, what: "This session was saved by a newer REX",
                                      detail: "What this REX does not know of it is left out.",

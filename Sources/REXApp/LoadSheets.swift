@@ -377,6 +377,9 @@ struct SliceSheet: View {
                          + URL(fileURLWithPath: summary.outputPath).lastPathComponent)
                         .font(.ui(size: 11))
                 }
+                if summary.indexPath == nil {
+                    Text("Its index could not be written. REX needs one to open it: samtools index makes it.").panelWarning()
+                }
                 HStack {
                     Button("Show in Finder") {
                         NSWorkspace.shared.activateFileViewerSelecting(

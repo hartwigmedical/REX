@@ -33,7 +33,7 @@ final class Diagnostics {
         let detail: String
         /// What the user can do. Empty when there is nothing useful to say.
         let remedy: String
-        /// A path or command worth copying. Never a read name or sample id.
+        /// A path, place or command worth copying.
         let reference: String
 
         var summary: String {
@@ -41,8 +41,9 @@ final class Diagnostics {
         }
     }
 
-    /// Problems are also worth having in the running log, so the sequence of
-    /// events that led to one is readable in one place.
+    /// Problems are also marked in the running log, so the sequence of events
+    /// that led to one is readable in one place. Marked alone: a problem names
+    /// the file, read or place it is about, and the log names none.
     @PerceptionIgnored weak var log: EventLog?
 
     private(set) var problems: [Problem] = []
@@ -60,12 +61,10 @@ final class Diagnostics {
         if problems.count > 200 { problems.removeLast(problems.count - 200) }
         if severity != .note { banner = problem }
 
-        let line = problem.reference.isEmpty
-            ? problem.summary : "\(problem.summary) [\(problem.reference)]"
         switch severity {
-        case .failure: log?.error("problem", line)
-        case .warning: log?.warning("problem", line)
-        case .note: log?.info("problem", line)
+        case .failure: log?.error("problem", "a failure, in the Problems panel")
+        case .warning: log?.warning("problem", "a warning, in the Problems panel")
+        case .note: log?.info("problem", "a note, in the Problems panel")
         }
     }
 
@@ -95,7 +94,7 @@ final class Diagnostics {
         banner = nil
     }
 
-    var copyableLog: String {
+    var copyable: String {
         problems.map { problem in
             let stamp = problem.time.formatted(date: .omitted, time: .standard)
             let tail = problem.reference.isEmpty ? "" : "  [\(problem.reference)]"

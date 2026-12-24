@@ -1,5 +1,7 @@
 import CHTSlib
+#if canImport(os)
 import os
+#endif
 
 /// Depth over a view too wide to read every read in, estimated from the
 /// index alone: the compressed bytes of reads the index points at in each
@@ -32,29 +34,48 @@ public struct DepthEstimate: Sendable, Equatable {
         return from < to ? depths[from..<to].max() ?? 0 : 0
     }
 
-    /// Each contig's bin offsets, by BAM and contig, worked out once: a
-    /// whole chromosome's takes thousands of index lookups.
-    private static let offsets = OSAllocatedUnfairLock(uncheckedState: [String: [UInt64]]())
-    private static let readLengths = OSAllocatedUnfairLock(uncheckedState: [String: Int]())
+    /// What is worked out once for one opening of a BAM: each contig's bin
+    /// offsets, as a whole chromosome's takes thousands of index lookups, and
+    /// the reads' length. By the BAM's path alone, one written over and
+    /// opened again was drawn with the depths of the file before it.
+    private struct Worked {
+        let opening: Int
+        var offsets: [Int32: [UInt64]] = [:]
+        var readLength: Int?
+    }
+    private static let worked = OSAllocatedUnfairLock(uncheckedState: [String: Worked]())
+
+    private static func kept(for reader: BamReader) -> Worked? {
+        worked.withLockUnchecked { $0[reader.path] }.flatMap { $0.opening == reader.opening ? $0 : nil }
+    }
+
+    private static func keep(for reader: BamReader, _ change: (inout Worked) -> Void) {
+        worked.withLockUnchecked { all in
+            // One of a file let go of since is not worth keeping.
+            guard (all[reader.path]?.opening ?? 0) <= reader.opening else { return }
+            var mine = all[reader.path].flatMap { $0.opening == reader.opening ? $0 : nil } ?? Worked(opening: reader.opening)
+            change(&mine)
+            all[reader.path] = mine
+        }
+    }
 
     /// The estimate over a view, nil where there is none to make: a CRAM, a
     /// contig the BAM does not have, or one the index counts no reads on.
-    /// `name` tells this BAM's offsets from another's.
-    public static func estimate(reader: BamReader, over view: Locus, name: String) throws -> DepthEstimate? {
+    public static func estimate(reader: BamReader, over view: Locus) throws -> DepthEstimate? {
         guard !reader.isCram, let tid = reader.referenceId(view.contig) else { return nil }
         let index = try reader.loadIndex()
         var mapped: UInt64 = 0, unmapped: UInt64 = 0
         guard hts_idx_get_stat(index, tid, &mapped, &unmapped) == 0, mapped > 0 else { return nil }
-        let key = "\(name)\t\(tid)"
         let starts: [UInt64]
-        if let kept = offsets.withLockUnchecked({ $0[key] }) {
+        if let kept = kept(for: reader)?.offsets[tid] {
             starts = kept
         } else {
-            starts = binStarts(index: index, tid: tid, length: reader.referenceLength(tid))
-            offsets.withLockUnchecked { $0[key] = starts }
+            let made = binStarts(index: index, tid: tid, length: reader.referenceLength(tid))
+            keep(for: reader) { $0.offsets[tid] = made }
+            starts = made
         }
         guard starts.count > 1, let first = starts.first, let last = starts.last, last > first else { return nil }
-        let readLength = try sampledReadLength(reader: reader, view: view, name: name)
+        let readLength = try sampledReadLength(reader: reader, view: view)
         // A bin's bytes over the contig's, as a share of the reads it holds.
         let bytesPerRead = Double(last - first) / Double(mapped)
         let from = max(0, view.start / binSize), to = min(starts.count - 1, view.end / binSize + 1)
@@ -97,8 +118,8 @@ public struct DepthEstimate: Sendable, Equatable {
     }
 
     /// The reads' length, as the middle of the first 200 in view, once a BAM.
-    private static func sampledReadLength(reader: BamReader, view: Locus, name: String) throws -> Int {
-        if let kept = readLengths.withLockUnchecked({ $0[name] }) { return kept }
+    private static func sampledReadLength(reader: BamReader, view: Locus) throws -> Int {
+        if let kept = kept(for: reader)?.readLength { return kept }
         var lengths: [Int] = []
         _ = try reader.forEachRecord(region: "\(view.contig):\(view.start + 1)-\(view.end)") { record in
             let length = Int(record.queryLength)
@@ -106,7 +127,7 @@ public struct DepthEstimate: Sendable, Equatable {
             return lengths.count < 200
         }
         let length = lengths.isEmpty ? 150 : lengths.sorted()[lengths.count / 2]
-        if !lengths.isEmpty { readLengths.withLockUnchecked { $0[name] = length } }
+        if !lengths.isEmpty { keep(for: reader) { $0.readLength = length } }
         return length
     }
 }

@@ -1,6 +1,12 @@
 import Foundation
+#if canImport(CryptoKit)
 import CryptoKit
+#else
+import Crypto
+#endif
+#if canImport(os)
 import os
+#endif
 
 /// Aligner indexes built by REX, separate from the reference's own folder.
 /// A source change gives a new directory; unfinished builds are never used.

@@ -1,5 +1,7 @@
 import Foundation
+#if canImport(os)
 import os
+#endif
 import Testing
 import CHTSlib
 @testable import GBCore
@@ -43,6 +45,26 @@ private func namesAndFlags(_ bam: String) throws -> [String] {
         // follow; without a name index it stays behind.
         #expect(try namesAndFlags(output)
                 == ["pair/97@10", "inside/0@30", "pair/145@500", "pair/2113@700"])
+    }
+}
+
+/// A read split twice can have two supplementaries of one flag from the same
+/// base, which only their CIGARs tell apart. One was dropped.
+@Test func aSliceKeepsAlignmentsOnlyTheirCigarsTellApart() throws {
+    let split = ["read\t0\tchr1\t11\t60\t10M20S\t*\t0\t0\t\(String(repeating: "A", count: 30))\t*"
+                    + "\tSA:Z:chr1,501,+,10S10M10S,60,0;chr1,501,+,20S10M,60,0;",
+                 "read\t2048\tchr1\t501\t60\t10H10M10H\t*\t0\t0\t\(String(repeating: "A", count: 10))\t*",
+                 "read\t2048\tchr1\t501\t60\t20H10M\t*\t0\t0\t\(String(repeating: "A", count: 10))\t*"]
+    try withBam(split) { bam in
+        let folder = (bam as NSString).deletingLastPathComponent
+        let regions = [Locus(contig: "chr1", start: 0, end: 60)]
+        #expect(try Slicer.slice(sourcePath: bam, regions: regions, outputPath: folder + "/slice.bam").recordsWritten == 3)
+
+        // As an export's regions reach them twice, each is written once.
+        let twice = [Locus(contig: "chr1", start: 400, end: 600), Locus(contig: "chr1", start: 500, end: 700)]
+        let exported = try Exporter.exportBam(sourcePath: bam, index: nil, selection: Exporter.Selection(regions: twice),
+                                              outputPrefix: folder + "/twice")
+        #expect(exported.recordsWritten == 2)
     }
 }
 

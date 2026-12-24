@@ -11,8 +11,8 @@
 set -euo pipefail
 
 MAX_BYTES=$((10 * 1024 * 1024))
-# A cohort prefix and its digits, in either case.
-SAMPLE_ID='(actn|cpct|drup|wide|core|coredb|gaya)[0-9]{6,}'
+# A cohort prefix and its digits, or an h and its digits, in either case.
+SAMPLE_ID='((actn|cpct|drup|wide|core|coredb|gaya)[0-9]{6,}|(^|[^a-z0-9])h[0-9]{6,})'
 
 refused=0
 refuse() {

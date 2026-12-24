@@ -15,8 +15,10 @@ public enum Redaction {
     static let endLength = 8
 
     private static let patterns = [
-        // Hartwig's cohort sample IDs, with any tumor, reference or RNA suffix.
-        #"(?i)\b(?:ACTN|CPCT|DRUP|WIDE)[0-9OIL]{2,}[A-Z0-9]*"#,
+        // Hartwig's sample IDs, with any tumor, reference or RNA suffix: a
+        // cohort and its digits, or one letter and a run of them.
+        #"(?i)\b(?:ACTN|CPCT|DRUP|WIDE|CORE|COREDB|GAYA)[0-9OIL]{2,}[A-Z0-9]*"#,
+        #"(?i)\b[A-Z][0-9OIL]{6,}[A-Z0-9]*"#,
         #"(?i)\b(?:gs|s3|https?)://\S+"#,
         #"(?:/Users|/Volumes|/private|/tmp|~)/\S+"#,
         // A read's name as Illumina writes one: instrument, run, flowcell,

@@ -12,7 +12,10 @@ final class Activity {
 
     struct Job: Identifiable, Hashable {
         let id: UUID
-        let name: String
+        /// What is being done, all the log says of it.
+        let task: String
+        /// The file it is done to, when there is one.
+        let file: String
         var detail: String
         let started: Date
         /// 0 to 1 when known, nil when the job cannot say.
@@ -21,6 +24,8 @@ final class Activity {
         let isBackground: Bool
         /// Whether it can be stopped from the activity list.
         let canStop: Bool
+
+        var name: String { file.isEmpty ? task : "\(task) \(file)" }
 
         func elapsed(now: Date = Date()) -> String {
             let seconds = Int(now.timeIntervalSince(started))
@@ -40,13 +45,13 @@ final class Activity {
     var count: Int { jobs.count }
 
     @discardableResult
-    func begin(_ name: String, detail: String = "", background: Bool = false,
+    func begin(_ task: String, file: String = "", detail: String = "", background: Bool = false,
                stop: (@MainActor () -> Void)? = nil) -> UUID {
-        let job = Job(id: UUID(), name: name, detail: detail, started: Date(),
+        let job = Job(id: UUID(), task: task, file: file, detail: detail, started: Date(),
                       fraction: nil, isBackground: background, canStop: stop != nil)
         jobs.append(job)
         stoppers[job.id] = stop
-        log?.detail("start", detail.isEmpty ? name : "\(name), \(detail)")
+        log?.detail("start", task)
         return job.id
     }
 
@@ -61,7 +66,7 @@ final class Activity {
     func end(_ id: UUID) {
         stoppers[id] = nil
         if let job = jobs.first(where: { $0.id == id }) {
-            log?.detail("finish", "\(job.name) after \(job.elapsed())")
+            log?.detail("finish", "\(job.task) after \(job.elapsed())")
         }
         jobs.removeAll { $0.id == id }
     }

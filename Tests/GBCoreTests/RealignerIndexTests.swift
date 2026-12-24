@@ -149,3 +149,13 @@ private func reference(bwt: Int) throws -> String {
     try "2999 3 11\n".write(toFile: prefix + ".ann", atomically: true, encoding: .utf8)
     #expect(RealignmentIndexStore.locate(path, tool: .bwa, folder: empty, picked: [picked]).place == .none)
 }
+
+/// An intron's bases were taken off the mismatches, though NM counts none of
+/// them, so a spliced hit showed none.
+@Test func aHitsMismatchesLeaveItsIntronsAlone() {
+    let hit = Realigner.Hit(id: "1", contig: "chr1", position: 100, mappingQuality: 60, cigar: "50M1000N20M2I10M3D18M",
+                            isReverse: false, isSecondary: false, isSupplementary: false, editDistance: 9,
+                            alignmentScore: nil, queryLength: 100)
+    #expect(hit.mismatchCount == 4 && hit.matchCount == 94)
+    #expect(hit.targetGapCount == 2 && hit.targetGapBases == 1_003)
+}

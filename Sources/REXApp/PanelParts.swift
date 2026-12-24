@@ -416,7 +416,7 @@ struct InfoButton: View {
 func panelCard<Content: View>(_ title: String,
                               info: String = "",
                               titleIsAName: Bool = false,
-                              copyValue: @autoclosure @escaping () -> String? = nil,
+                              copyValue: (() -> String)? = nil,
                               @ViewBuilder content: () -> Content) -> some View {
     VStack(alignment: .leading, spacing: 5) {
         HStack(spacing: 5) {
@@ -425,10 +425,8 @@ func panelCard<Content: View>(_ title: String,
                 .modifier(SampleNameIf(titleIsAName))
             if !info.isEmpty { InfoButton(text: info) }
             Spacer()
-            // Evaluated only when the button is pressed.
-            if copyValue() != nil {
-                CopyButton(label: "Copy \(title.lowercased())") { copyValue() ?? "" }
-            }
+            // Built only when the button is pressed.
+            if let copyValue { CopyButton(label: "Copy \(title.lowercased())", copyValue) }
         }
         VStack(alignment: .leading, spacing: 4) { content() }
             .padding(9)

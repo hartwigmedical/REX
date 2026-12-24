@@ -6,6 +6,9 @@ import Perception
 /// Diagnostics records problems and Activity records what is still running.
 /// This is the third thing: everything, in order, including the steps that
 /// worked, which is what you need when the question is "what is it doing".
+///
+/// No line names a read, a sample, a place or the file it is about, so the log
+/// can be copied into a report as it is. The Problems panel names them.
 @MainActor
 @Perceptible
 final class EventLog {

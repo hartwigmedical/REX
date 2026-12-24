@@ -14,21 +14,25 @@ private let reads = [
         let folder = (bam as NSString).deletingLastPathComponent
         let region = [Locus(contig: "chr1", start: 0, end: 1000)]
 
-        let filtered = Exporter.Selection(regions: region, includeDuplicates: false, minimumMappingQuality: 20)
+        var above20 = ReadRules.Filter()
+        above20.minimumMappingQuality = 20
+        let filtered = Exporter.Selection(regions: region, filter: above20)
         let written = try Exporter.exportBam(sourcePath: bam, index: nil, selection: filtered,
                                              outputPrefix: folder + "/filtered")
         #expect(written.recordsWritten == 1)
         // A fixed path: the fixture's has a UUID in it, which can hold an -F.
-        let command = Exporter.samtoolsCommand(sourcePath: "in.bam", selection: filtered,
-                                               outputPath: "out.bam", namesFile: nil)
+        let command = try Exporter.samtoolsCommand(sourcePath: "in.bam", selection: filtered,
+                                                   outputPath: "out.bam", namesFile: nil)
         #expect(command.contains("-q 20") && command.contains("-F 0x400"))
 
-        let everything = Exporter.Selection(regions: region, includeDuplicates: true)
+        var none = ReadRules.Filter()
+        none.hideDuplicates = false
+        let everything = Exporter.Selection(regions: region, filter: none)
         let all = try Exporter.exportBam(sourcePath: bam, index: nil, selection: everything,
                                          outputPrefix: folder + "/everything")
         #expect(all.recordsWritten == 3)
-        let plain = Exporter.samtoolsCommand(sourcePath: "in.bam", selection: everything,
-                                             outputPath: "out.bam", namesFile: nil)
+        let plain = try Exporter.samtoolsCommand(sourcePath: "in.bam", selection: everything,
+                                                 outputPath: "out.bam", namesFile: nil)
         #expect(!plain.contains("-q") && !plain.contains("-F"))
     }
 }

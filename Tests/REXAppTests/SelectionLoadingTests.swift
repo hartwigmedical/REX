@@ -1,12 +1,13 @@
 import AppKit
 import SwiftUI
 import Testing
+import GBCore
 @testable import REXApp
 
 @Test @MainActor func selectionRowsKeepTheirSizeWhileNamesLoadOrFail() {
     // At 100%, whatever Interface size the person running the tests has set.
     Theme.uiScale = 1
-    var entry = BrowserModel.SelectedRead(hash: 1, name: "", locus: "chr1:101", source: "example.bam")
+    var entry = BrowserModel.SelectedRead(hash: 1, name: "", source: "example.bam", places: [Locus(contig: "chr1", start: 100, end: 101)])
     #expect(entry.isNaming)
     func height(_ row: BrowserModel.SelectedRead) -> CGFloat {
         let view = NSHostingView(rootView: SelectionEntryRow(entry: row, remove: {}).frame(width: 300))

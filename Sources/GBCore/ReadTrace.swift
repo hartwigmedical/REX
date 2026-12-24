@@ -11,7 +11,9 @@ public struct ReadTraceEntry: Sendable, Identifiable, Hashable {
     }
 
     public let id: String
-    public let source: String
+    /// The BAM it is in, by the id it was asked for under: two BAMs can have
+    /// one file name.
+    public let source: UUID
     public let contig: String
     public let position: Int
     public let endPosition: Int
@@ -36,7 +38,9 @@ public struct ReadTrace: Sendable {
     public let name: String
     public let entries: [ReadTraceEntry]
     /// Sources that had no name index, so only what was in view could be checked.
-    public let partialSources: [String]
+    public let partialSources: [UUID]
+    /// Sources that could not be read, and why.
+    public var unreadSources: [UUID: String] = [:]
 
     public var isEmpty: Bool { entries.isEmpty }
 
@@ -51,15 +55,16 @@ public struct ReadTrace: Sendable {
             default: entry.mappingQuality < 0 || entry.mappingQuality >= filter.minimumMappingQuality
             }
         }
-        return (ReadTrace(name: name, entries: kept, partialSources: partialSources), entries.count - kept.count)
+        return (ReadTrace(name: name, entries: kept, partialSources: partialSources, unreadSources: unreadSources),
+                entries.count - kept.count)
     }
 
-    public func entries(from source: String) -> [ReadTraceEntry] {
+    public func entries(from source: UUID) -> [ReadTraceEntry] {
         entries.filter { $0.source == source }
     }
 
-    public var sources: [String] {
-        var seen: [String] = []
+    public var sources: [UUID] {
+        var seen: [UUID] = []
         for entry in entries where !seen.contains(entry.source) { seen.append(entry.source) }
         return seen
     }
@@ -73,138 +78,115 @@ public struct ReadTrace: Sendable {
 
 public enum ReadTracer {
 
-    /// Assembles a trace for one read name.
+    /// What one BAM says of a read: its own records, and the places they name
+    /// besides, a mate's and those of an SA tag.
+    public struct Part: Sendable {
+        public let source: UUID
+        /// Whether only the reads in view could be looked in.
+        let isPartial: Bool
+        fileprivate(set) var records: [ReadTraceEntry] = []
+        fileprivate(set) var named: [ReadTraceEntry] = []
+
+        /// The other end of the pair, known by a record's own fields.
+        fileprivate mutating func add(mateAt position: Int, on contig: String, of pairEnd: String) {
+            named.append(ReadTraceEntry(
+                id: "\(source)|mate|\(contig)|\(position)", source: source, contig: contig, position: position,
+                endPosition: position + 150, mappingQuality: -1, cigar: "", isReverse: false, kind: .mate,
+                pairEnd: pairEnd == "R1" ? "R2" : pairEnd == "R2" ? "R1" : ""))
+        }
+    }
+
+    /// One BAM's part of a read's trace, its records read again.
     ///
     /// A source with a name index is searched in full. Without one, only its
     /// own window is available, which still resolves the mate and anything
     /// listed in the read's SA tag, those need no index.
-    public static func trace(name: String,
-                             sources: [(reader: BamReader, index: NameIndexReader?, window: AlignmentWindow?,
-                                        label: String)]) -> ReadTrace {
+    public static func part(of name: String, in source: UUID, reader: BamReader, index: NameIndexReader?,
+                            window: AlignmentWindow?) throws -> Part {
         let hash = NameHash.of(name)
-        var entries: [ReadTraceEntry] = []
-        var partial: [String] = []
-
-        for source in sources {
-            var located: [(contig: String, position: Int)] = []
-
-            if let index = source.index {
-                for candidate in index.candidates(for: hash) {
-                    guard let contig = source.reader.referenceName(candidate.tid) else { continue }
-                    located.append((contig, Int(candidate.position)))
-                }
-            } else {
-                partial.append(source.label)
-                if let window = source.window {
-                    for i in 0..<window.count where window.nameHash[i] == hash {
-                        located.append((window.locus.contig, Int(window.start[i])))
-                    }
-                }
+        var part = Part(source: source, isPartial: index == nil)
+        var places: [(contig: String, position: Int)] = []
+        if let index {
+            places = index.candidates(for: hash).compactMap { found in
+                reader.referenceName(found.tid).map { ($0, Int(found.position)) }
             }
-
-            var seenMate = false
-            for hit in located {
-                guard let detail = try? source.reader.detail(contig: hit.contig,
-                                                             position: hit.position,
-                                                             nameHash: hash) else { continue }
-                let kind: ReadTraceEntry.Kind =
-                    detail.flagDescriptions.contains("supplementary") ? .supplementary
-                    : detail.flagDescriptions.contains("secondary") ? .secondary
-                    : .primary
-
-                entries.append(ReadTraceEntry(
-                    id: "\(source.label)|\(hit.contig)|\(hit.position)|\(kind.rawValue)",
-                    source: source.label, contig: hit.contig, position: hit.position,
+        } else if let window {
+            places = (0..<window.count).filter { window.nameHash[$0] == hash }.map { (window.locus.contig, Int(window.start[$0])) }
+        }
+        // Records that start together share a place, which is read once.
+        var seen = Set<String>()
+        for place in places where seen.insert("\(place.contig):\(place.position)").inserted {
+            for detail in try reader.details(contig: place.contig, position: place.position, nameHash: hash) {
+                part.records.append(ReadTraceEntry(
+                    id: "\(source)|\(place.contig)|\(place.position)|\(detail.flag)|\(detail.cigar)",
+                    source: source, contig: place.contig, position: place.position,
                     endPosition: detail.endPosition, mappingQuality: detail.mappingQuality,
-                    cigar: detail.cigar, isReverse: detail.isReverse, kind: kind,
+                    cigar: detail.cigar, isReverse: detail.isReverse,
+                    kind: detail.isSupplementary ? .supplementary : detail.isSecondary ? .secondary : .primary,
                     pairEnd: detail.pairEnd))
-
-                // The mate and the SA entries come free from the record itself.
-                if !seenMate, let mate = detail.mappedMate {
-                    seenMate = true
-                    entries.append(ReadTraceEntry(
-                        id: "\(source.label)|mate|\(mate.contig)|\(mate.position)",
-                        source: source.label, contig: mate.contig, position: mate.position,
-                        endPosition: mate.position + 150, mappingQuality: -1,
-                        cigar: ", ", isReverse: false, kind: .mate,
-                        pairEnd: detail.pairEnd == "R1" ? "R2" : detail.pairEnd == "R2" ? "R1" : ""))
-                }
-                for alignment in detail.supplementaryAlignments {
-                    let id = "\(source.label)|sa|\(alignment.contig)|\(alignment.position)"
-                    guard !entries.contains(where: { $0.id == id }) else { continue }
-                    entries.append(ReadTraceEntry(
-                        id: id, source: source.label, contig: alignment.contig,
-                        position: alignment.position - 1,
+                if let mate = detail.mappedMate { part.add(mateAt: mate.position, on: mate.contig, of: detail.pairEnd) }
+                for (order, alignment) in detail.supplementaryAlignments.enumerated() {
+                    part.named.append(ReadTraceEntry(
+                        id: "\(source)|sa|\(alignment.contig)|\(alignment.position)|\(detail.pairEnd)|\(alignment.cigar)",
+                        source: source, contig: alignment.contig, position: alignment.position - 1,
                         endPosition: alignment.position + 150,
                         mappingQuality: alignment.mappingQuality, cigar: alignment.cigar,
-                        isReverse: alignment.strand == "-", kind: .supplementary,
+                        isReverse: alignment.strand == "-",
+                        // A supplementary's SA lists the read's primary first.
+                        kind: detail.isSupplementary && order == 0 ? .primary : .supplementary,
                         // SA lists other parts of this same end of the pair.
                         pairEnd: detail.pairEnd))
                 }
             }
         }
-        return assembled(name: name, entries: entries, partial: partial)
+        return part
     }
 
     /// The read among the records already loaded, from them alone: what a
     /// search can show at once, before a record is read again, which on a
     /// remote BAM is a round trip each. The mate comes from the records' own
     /// fields. The other parts of a split read, named only in its SA tag,
-    /// wait for `trace`, unless they are loaded too.
-    public static func inView(name: String,
-                              sources: [(window: AlignmentWindow?, contigs: [String], indexed: Bool,
-                                         label: String)]) -> ReadTrace {
+    /// wait for `part`, unless they are loaded too.
+    public static func inView(name: String, in source: UUID, window: AlignmentWindow?, contigs: [String],
+                              indexed: Bool) -> Part {
         let hash = NameHash.of(name)
-        var entries: [ReadTraceEntry] = []
-        var partial: [String] = []
-        for source in sources {
-            if !source.indexed { partial.append(source.label) }
-            guard let window = source.window else { continue }
-            let contig = window.locus.contig
-            var seenMate = false
-            for i in 0..<window.count where window.nameHash[i] == hash {
-                let flag = window.flag[i]
-                let pairEnd = flag & UInt16(BAM_FREAD1) != 0 ? "R1" : flag & UInt16(BAM_FREAD2) != 0 ? "R2" : ""
-                let kind: ReadTraceEntry.Kind = window.isSupplementary(i) ? .supplementary
-                    : window.isSecondary(i) ? .secondary : .primary
-                let position = Int(window.start[i])
-                entries.append(ReadTraceEntry(
-                    id: "\(source.label)|\(contig)|\(position)|\(kind.rawValue)",
-                    source: source.label, contig: contig, position: position, endPosition: Int(window.end[i]),
-                    mappingQuality: Int(window.mapq[i]), cigar: Cigar.string(window.operations(i)),
-                    isReverse: window.isReverse(i), kind: kind, pairEnd: pairEnd))
-
-                let mateTid = Int(window.mateTid[i])
-                if !seenMate, window.isPaired(i), window.hasMappedMate(i), source.contigs.indices.contains(mateTid) {
-                    seenMate = true
-                    let mate = Int(window.matePosition[i])
-                    entries.append(ReadTraceEntry(
-                        id: "\(source.label)|mate|\(source.contigs[mateTid])|\(mate)",
-                        source: source.label, contig: source.contigs[mateTid], position: mate,
-                        endPosition: mate + 150, mappingQuality: -1, cigar: ", ", isReverse: false, kind: .mate,
-                        pairEnd: pairEnd == "R1" ? "R2" : pairEnd == "R2" ? "R1" : ""))
-                }
+        var part = Part(source: source, isPartial: !indexed)
+        guard let window else { return part }
+        let contig = window.locus.contig
+        for i in 0..<window.count where window.nameHash[i] == hash {
+            let flag = window.flag[i], position = Int(window.start[i]), cigar = Cigar.string(window.operations(i))
+            let pairEnd = flag & UInt16(BAM_FREAD1) != 0 ? "R1" : flag & UInt16(BAM_FREAD2) != 0 ? "R2" : ""
+            part.records.append(ReadTraceEntry(
+                id: "\(source)|\(contig)|\(position)|\(flag)|\(cigar)",
+                source: source, contig: contig, position: position, endPosition: Int(window.end[i]),
+                mappingQuality: Int(window.mapq[i]), cigar: cigar, isReverse: window.isReverse(i),
+                kind: window.isSupplementary(i) ? .supplementary : window.isSecondary(i) ? .secondary : .primary,
+                pairEnd: pairEnd))
+            let mateTid = Int(window.mateTid[i])
+            if window.isPaired(i), window.hasMappedMate(i), contigs.indices.contains(mateTid) {
+                part.add(mateAt: Int(window.matePosition[i]), on: contigs[mateTid], of: pairEnd)
             }
         }
-        return assembled(name: name, entries: entries, partial: partial)
+        return part
     }
 
-    private static func assembled(name: String, entries: [ReadTraceEntry], partial: [String]) -> ReadTrace {
-        // Deduplicate: an SA-derived entry and an index-derived one can describe
-        // the same alignment, in which case the index version is authoritative.
-        var best: [String: ReadTraceEntry] = [:]
-        for entry in entries {
-            let key = "\(entry.source)|\(entry.contig)|\(entry.position / 10)"
-            if let existing = best[key], existing.cigar != ", ", entry.cigar == ", " { continue }
-            if best[key] == nil || entry.mappingQuality >= 0 { best[key] = entry }
+    /// The parts put together, in the BAMs' order, each alignment once: a
+    /// place another record names is left out where its own record was read.
+    public static func trace(name: String, parts: [Part], unread: [UUID: String] = [:]) -> ReadTrace {
+        func alike(_ one: ReadTraceEntry, _ other: ReadTraceEntry) -> Bool {
+            one.contig == other.contig && one.position == other.position && one.pairEnd == other.pairEnd
         }
-
-        let ordered = best.values.sorted {
-            $0.source == $1.source
-                ? ($0.contig == $1.contig ? $0.position < $1.position : $0.contig < $1.contig)
-                : $0.source < $1.source
+        let entries = parts.flatMap { part in
+            var kept = part.records
+            for entry in part.named where entry.kind != .mate
+                && !part.records.contains(where: { alike($0, entry) }) && !kept.contains(where: { $0.id == entry.id }) {
+                kept.append(entry)
+            }
+            // The mate's place last: an SA tag says more of it.
+            for entry in part.named where entry.kind == .mate && !kept.contains(where: { alike($0, entry) }) { kept.append(entry) }
+            return kept.sorted { ($0.contig, $0.position, $0.id) < ($1.contig, $1.position, $1.id) }
         }
-        return ReadTrace(name: name, entries: ordered, partialSources: partial)
+        return ReadTrace(name: name, entries: entries, partialSources: parts.filter(\.isPartial).map(\.source),
+                         unreadSources: unread)
     }
 }
-

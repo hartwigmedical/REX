@@ -1,5 +1,7 @@
 import Foundation
+#if canImport(os)
 import os
+#endif
 
 /// Where a stream's blocks come from: nil at the end of the file.
 protocol NativeBlockSource: AnyObject {

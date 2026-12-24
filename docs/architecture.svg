@@ -157,8 +157,8 @@
 <rect x="46" y="1094" width="300" height="112" rx="8" fill="#ffffff" stroke="#c47a1c" stroke-opacity="0.35"/>
 <text x="58" y="1116" class="ptitle">rex CLI · Sources/rex</text>
 <text x="58" y="1136" class="line"><tspan class="dim">the same GBCore, from a terminal</tspan></text>
-<text x="58" y="1152" class="line"><tspan class="mono">truthset</tspan><tspan> · </tspan><tspan class="mono">bench</tspan><tspan> · </tspan><tspan class="mono">session1</tspan></text>
-<text x="58" y="1168" class="line"><tspan class="mono">window</tspan><tspan> · </tspan><tspan class="mono">fetch</tspan><tspan> · </tspan><tspan class="mono">coverage</tspan></text>
+<text x="58" y="1152" class="line"><tspan class="mono">truthset</tspan><tspan> · </tspan><tspan class="mono">bench</tspan><tspan> · </tspan><tspan class="mono">perf</tspan></text>
+<text x="58" y="1168" class="line"><tspan class="mono">coverage</tspan><tspan> · </tspan><tspan class="mono">depth</tspan><tspan> · </tspan><tspan class="mono">count</tspan></text>
 <text x="58" y="1184" class="line"><tspan class="mono">nameindex</tspan><tspan> · </tspan><tspan class="mono">lookup</tspan><tspan> · </tspan><tspan class="mono">realign</tspan></text>
 <rect x="360" y="1094" width="306" height="112" rx="8" fill="#ffffff" stroke="#c47a1c" stroke-opacity="0.35"/>
 <text x="372" y="1116" class="ptitle">C libraries</text>

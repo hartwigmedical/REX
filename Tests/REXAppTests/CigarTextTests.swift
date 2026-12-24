@@ -49,3 +49,12 @@ import Testing
     let older = try? JSONDecoder().decode(ReadColourSettings.self, from: Data(#"{"baseTint": 0.5}"#.utf8))
     #expect(older?.cigar.isEmpty == true)
 }
+
+/// Two keys of one first letter, as a settings file changed by hand can hold,
+/// ended REX each time it opened.
+@Test func onlyAnOperationsLetterPicksACigarColour() throws {
+    let red = #"{"red": 1, "green": 0, "blue": 0}"#
+    let saved = #"{"cigar": {"D": \#(red), "Deletion": \#(red), "Z": \#(red), "": \#(red)}}"#
+    let colours = try JSONDecoder().decode(ReadColourSettings.self, from: Data(saved.utf8))
+    #expect(colours.cigar == ["D": RGB(red: 1, green: 0, blue: 0)])
+}

@@ -1,6 +1,6 @@
 import Foundation
 import Testing
-import GBCore
+@testable import GBCore
 @testable import REXApp
 
 @Suite(.serialized) @MainActor
@@ -111,6 +111,29 @@ struct IndependentTracksTests {
         #expect(model.renderedLocus == tab.locus)
         #expect(model.compareRenderedLocus == tab.compare)
         #expect(model.variantsInView.values.flatMap { $0 }.map(\.start) == [500])
+    }
+
+    @Test func aDamagedVcfShowsWhatItHasAndSaysTheRestIsMissing() async throws {
+        let folder = try folder()
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let path = folder.appendingPathComponent("cut.vcf").path
+        try "##fileformat=VCFv4.2\n#CHROM\tPOS\tID\tREF\tALT\tQUAL\tFILTER\tINFO\nchr1\t101\trs1\tA\tC\t30\tPASS\t.\nchr1\t2x"
+            .write(toFile: path, atomically: true, encoding: .utf8)
+        let model = model()
+        await model.openVariants(path: path)?.value
+        #expect(model.status == "cut.vcf, 1 variant" && model.loadedVariantFiles.map(\.detail) == ["1 variant"])
+        let problem = try #require(model.diagnostics.problems.first)
+        #expect(problem.severity == .warning && problem.what.hasPrefix("cut.vcf is damaged part way"))
+        #expect(problem.detail == "Read before that: 1 record.")
+    }
+
+    @Test func aCallIsCopiedWithTheIdItsVcfGives() {
+        func call(_ name: String) -> Variant {
+            Variant(contig: "chr1", start: 99, end: 100, name: name, reference: "A", alternate: "C", kind: .snv,
+                    quality: 30, filter: "PASS", mate: nil)
+        }
+        #expect(VariantCard.summary(call("rs1")) == "A>C chr1:100 rs1 PASS")
+        #expect(VariantCard.summary(call(".")) == "A>C chr1:100 PASS")
     }
 
     @Test func openingOneLocusInASplitTabClosesTheOtherSide() async throws {

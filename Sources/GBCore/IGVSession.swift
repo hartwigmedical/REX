@@ -1,4 +1,7 @@
 import Foundation
+#if canImport(FoundationXML)
+import FoundationXML
+#endif
 
 /// An IGV session: the .xml IGV desktop saves, of any version, and the .json
 /// IGV-Web saves, as tools and people hand them out. REX takes what it can
@@ -234,8 +237,9 @@ public struct IGVSession: Sendable, Equatable {
         return session
     }
 
+    /// Nil for a number too large to be a position, as the desktop's are read.
     private static func number(_ value: Any?) -> Int? {
-        (value as? Int) ?? (value as? Double).map { Int($0) } ?? (value as? String).flatMap { Int($0) }
+        ((value as? Double) ?? (value as? String).flatMap { Double($0) }).flatMap { abs($0) < 1e12 ? Int($0) : nil }
     }
 
     /// An IGV-Web alignment track's look, in IGV desktop's words.
@@ -449,8 +453,8 @@ public struct IGVSession: Sendable, Equatable {
                 alignmentTrack?.viewPairs = given(attributes["viewPairs"]).map { $0.lowercased() == "true" }
             case "region", "regionofinterest":
                 // IGV's own is <Region>; REX wrote <RegionOfInterest> before.
-                guard let contig = given(attributes["chromosome"]), let start = given(attributes["start"]).flatMap({ Int($0) }),
-                      let end = given(attributes["end"]).flatMap({ Int($0) }) else { return }
+                guard let contig = given(attributes["chromosome"]), let start = coordinate(attributes["start"]),
+                      let end = coordinate(attributes["end"]) else { return }
                 regions.append(Region(contig: contig, start: start, end: end, description: given(attributes["description"])))
             case "genelist":
                 inGeneList = true

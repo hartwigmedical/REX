@@ -133,7 +133,7 @@ extension AlignmentWindow {
     /// What kind of read the window's `index` is, by the Filter panel's names.
     public func kind(_ index: Int) -> ReadKind {
         let operations = Int(cigarCount[index])
-        let first = Int(cigarOffset[index])
+        let first = cigarOffset[index]
         let clipped = operations > 0 && ReadKind.clips(first: cigarArena[first], last: cigarArena[first + operations - 1])
         let split = tagText["SA"].map { $0.indices.contains(index) && !($0[index]?.isEmpty ?? true) } ?? false
         let elsewhere = flag[index] & UInt16(BAM_FPAIRED) != 0 && flag[index] & UInt16(BAM_FMUNMAP) == 0

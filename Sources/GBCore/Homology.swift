@@ -39,12 +39,21 @@ public enum Homology {
                                rightContig: String, rightStart: Int, rightIsReverse: Bool,
                                window: Int = 40,
                                insertedSequence: String = "") -> HomologyResult? {
-        guard let leftBases = reference.bases(contig: leftContig,
-                                              start: max(0, leftEnd - window + 1),
-                                              end: leftEnd + window + 1),
-              let rightBases = reference.bases(contig: rightContig,
-                                               start: max(0, rightStart - window),
-                                               end: rightStart + window)
+        analyse(bases: { reference.bases(contig: $0, start: $1, end: $2) },
+                leftContig: leftContig, leftEnd: leftEnd, leftIsReverse: leftIsReverse,
+                rightContig: rightContig, rightStart: rightStart, rightIsReverse: rightIsReverse,
+                window: window, insertedSequence: insertedSequence)
+    }
+
+    /// The same, with the reference's bases for a contig and a 0-based half
+    /// open interval from wherever they are read.
+    public static func analyse(bases: (String, Int, Int) -> [UInt8]?,
+                               leftContig: String, leftEnd: Int, leftIsReverse: Bool,
+                               rightContig: String, rightStart: Int, rightIsReverse: Bool,
+                               window: Int = 40,
+                               insertedSequence: String = "") -> HomologyResult? {
+        guard let leftBases = bases(leftContig, max(0, leftEnd - window + 1), leftEnd + window + 1),
+              let rightBases = bases(rightContig, max(0, rightStart - window), rightStart + window)
         else { return nil }
 
         let leftText = String(decoding: leftBases, as: UTF8.self).uppercased()

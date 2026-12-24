@@ -69,6 +69,13 @@ import Testing
     #expect(fusion.matches("2:42,000,000-43,000,000") && !fusion.matches("chr2:43000000-44000000"))
 }
 
+@Test func aFusionSearchHalfTypedShowsEverything() {
+    let fusion = IsofoxFusion.fabricated(number: 1, up: ("TMPRSS2", "chr21", 41_498_118, -1),
+                                         down: ("ERG", "chr21", 38_445_621, 1))
+    #expect(fusion.matches(":") && fusion.matches(",") && fusion.matches(" , "))
+    #expect(!fusion.matches("chr21:\(Int.max)"))
+}
+
 @Test func aFileReadThroughHtslibReadsAsFromDisk() throws {
     // The route a gs:// or signed https:// file takes, tried on one here,
     // longer than one read's worth.

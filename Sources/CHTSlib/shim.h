@@ -50,12 +50,10 @@ static inline char gb_seq_base(const uint8_t *s, int i) { return seq_nt16_str[ba
 static inline uint8_t *gb_aux_get(const bam1_t *b, const char *tag) { return bam_aux_get(b, tag); }
 static inline char gb_aux_type(const uint8_t *s) { return (char)*s; }
 
-/* bcf_hdr_id2name and the unpack levels are macros. */
+/* bcf_hdr_id2name is a macro. */
 static inline const char *gb_bcf_contig(const bcf_hdr_t *h, int rid) { return bcf_hdr_id2name(h, rid); }
 static inline int gb_bcf_contig_count(const bcf_hdr_t *h) { return h->n[BCF_DT_CTG]; }
 static inline uint64_t gb_bcf_contig_length(const bcf_hdr_t *h, int rid) { return h->id[BCF_DT_CTG][rid].val->info[0]; }
-static inline int gb_bcf_unpack_str(void) { return BCF_UN_STR; }
-static inline int gb_bcf_dt_id(void) { return BCF_DT_ID; }
 static inline const char *gb_bcf_filter_name(const bcf_hdr_t *h, int id) {
     return bcf_hdr_int2id(h, BCF_DT_ID, id);
 }

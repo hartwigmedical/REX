@@ -176,11 +176,10 @@ final class BamSource: Identifiable {
         staleSidecarDetail = opened.staleSidecarDetail
     }
 
-    /// Points the reader at a reference, needed before a CRAM decodes records.
-    func useReference(_ path: String) {
-        referenceFasta = path
-        try? reader.useReference(path)
-    }
+    /// The reference a CRAM's records are decoded with from now on. Its own
+    /// reader is asked for the header alone, so stays as it is: opened again
+    /// with the reference, a remote one held the window still for its header.
+    func useReference(_ path: String) { referenceFasta = path }
 
     /// The most a read name index takes before it is built only when asked
     /// for: a whole genome's runs to tens of gigabytes, 40 GB for a 120 GB BAM.
@@ -203,7 +202,7 @@ final class BamSource: Identifiable {
         // Building the sidecar means reading the whole file, which over a
         // network is the entire object. Remote sources go without.
         guard !isRemote else {
-            log?.info("index", "\(name): skipped, remote source")
+            log?.info("index", "skipped, remote source")
             indexState = .unavailable(
                 "Read name search needs a local copy. Building the sidecar means reading the whole object over the network.")
             return
@@ -218,7 +217,7 @@ final class BamSource: Identifiable {
             if let bytes, bytes > Self.unaskedIndexBytes {
                 self.indexState = .waiting(bytes)
                 let size = ByteCountFormatter.string(fromByteCount: bytes, countStyle: .file)
-                log?.info("index", "\(label): not built unasked, it would take about \(size)")
+                log?.info("index", "not built unasked, it would take about \(size)")
                 diagnostics?.record(.note, what: "Read names not indexed for \(label)",
                                     detail: "Its index would take about \(size) of disk.",
                                     remedy: "Build it in Settings, Read name indexes, to find a read anywhere in it. "
@@ -237,9 +236,9 @@ final class BamSource: Identifiable {
         let job = activity?.begin("Indexing read names", detail: name, background: true)
 
         let label = name
-        log?.info("index", "\(label): building read name sidecar")
+        log?.info("index", "building read name sidecar")
         if let stale = staleSidecarDetail {
-            log?.warning("index", "\(label): \(stale)")
+            log?.warning("index", stale)
         }
         if let stale = staleSidecarDetail {
             diagnostics?.record(.note, what: "Rebuilding the read name index for \(label)",
@@ -263,7 +262,7 @@ final class BamSource: Identifiable {
                 if let index = try? NameIndexReader(path: sidecar) {
                     self.nameIndex = index
                     self.indexState = .ready
-                    log?.info("index", "\(label): ready, \(index.count) records")
+                    log?.info("index", "ready, \(index.count) records")
                 } else {
                     let why = "the sidecar was written but could not be read back"
                     self.indexState = .failed(why)
@@ -273,7 +272,6 @@ final class BamSource: Identifiable {
             case .failure(let error):
                 let why = (error as? HtsError)?.description ?? "\(error)"
                 self.indexState = .failed(why)
-                log?.error("index", "\(label): \(why)")
                 diagnostics?.record(.failure, what: "Read name index failed for \(label)",
                                     detail: why,
                                     remedy: "Read name search falls back to what is in view. Everything else still works.",

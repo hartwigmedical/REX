@@ -1,6 +1,8 @@
 import Foundation
 import Testing
+#if canImport(os)
 import os
+#endif
 @testable import GBCore
 
 // Genes G0 to G199, each one transcript of 2 to 6 exons in a span of its own,

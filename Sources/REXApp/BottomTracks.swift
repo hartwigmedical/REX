@@ -609,7 +609,7 @@ final class VariantTrackView: NSView {
     var locus = Locus(contig: "chr1", start: 0, end: 1000) { didSet { needsDisplay = true } }
     var variants: [Variant] = [] { didSet { needsDisplay = true } }
     /// The variant clicked, outlined so its card's subject is plain.
-    var selected: String? { didSet { if selected != oldValue { needsDisplay = true } } }
+    var selected: Variant? { didSet { if selected != oldValue { needsDisplay = true } } }
     var onSelect: ((Variant) -> Void)?
     /// What Open on its card does for a structural one.
     var onOpen: ((Variant) -> Void)?
@@ -625,7 +625,7 @@ final class VariantTrackView: NSView {
         let point = convert(event.locationInWindow, from: nil)
         let menu = NSMenu()
         menu.autoenablesItems = false
-        if let variant = drawn.last(where: { $0.rect.contains(point) })?.variant {
+        if let variant = variant(at: point) {
             if variant.structural != nil {
                 if let onOpen {
                     menu.addItem(ActionItem("Open", tip: "See both ends: in one view when they are near, else across the split") {
@@ -651,7 +651,11 @@ final class VariantTrackView: NSView {
     private static var laneHeight: CGFloat { 13 * Theme.uiScale }
     private static let thinnestLane: CGFloat = 5
     /// Where each variant was drawn, for a click to find.
-    private var drawn: [(variant: Variant, rect: NSRect)] = []
+    private(set) var drawn: [(index: Int, rect: NSRect)] = []
+    func variant(at point: NSPoint) -> Variant? {
+        // The last drawn is on top where lanes are shared.
+        drawn.last { $0.rect.contains(point) }.map { variants[$0.index] }
+    }
 
     override var isFlipped: Bool { true }
 
@@ -674,31 +678,57 @@ final class VariantTrackView: NSView {
         let scale = Scale(locus: locus, in: self)
         let font = Fonts.system(8, .bold)
         func extent(_ variant: Variant) -> (x0: CGFloat, x1: CGFloat) {
-            let x0 = scale.x(variant.start)
+            let x0 = scale.x(variant.firstBase)
             return variant.kind.isInterval ? (x0, max(scale.x(variant.end), x0 + 2)) : (x0 - 2, x0 + 3)
+        }
+        // Each label measured once: most of a chromosome's calls share a few.
+        var widths: [String: CGFloat] = [:]
+        func width(_ label: String) -> CGFloat {
+            if let width = widths[label] { return width }
+            let width = (label as NSString).size(withAttributes: [.font: font]).width
+            widths[label] = width
+            return width
         }
 
         // Lanes taken first, then their height: as tall as a label wants when
-        // they all fit, thinner when they do not, and shared only past that.
-        // A breakend's lane is kept free past the label beside it.
+        // they all fit, thinner when they do not, and shared only past that,
+        // so one lane more than fit at their thinnest is as many as matter.
+        // A breakend's lane is kept free past the label beside it; the last,
+        // which takes all the rest, never is.
+        let room = bounds.height - 4
+        let most = max(1, Int(room / Self.thinnestLane)) + 1
         var free: [CGFloat] = []
         let lanes = variants.map { variant -> Int in
             let (x0, mark) = extent(variant)
-            let x1 = variant.kind.isInterval ? mark
-                : mark + 3 + (variant.label as NSString).size(withAttributes: [.font: font]).width
-            let lane = free.firstIndex { $0 < x0 - 2 } ?? free.count
+            let lane = free.firstIndex { $0 < x0 - 2 } ?? min(free.count, most - 1)
+            let x1 = lane == most - 1 ? .infinity : variant.kind.isInterval ? mark : mark + 3 + width(variant.label)
             if lane == free.count { free.append(x1) } else { free[lane] = x1 }
             return lane
         }
-        let room = bounds.height - 4
         let height = min(Self.laneHeight, max(Self.thinnestLane, room / CGFloat(max(1, free.count))))
         let fitting = max(1, Int(room / height))
 
-        for (variant, lane) in zip(variants, lanes) {
-            let colour = Theme.variant(variant.kind)
-            let (x0, x1) = extent(variant)
-            let y = 2 + CGFloat(min(lane, fitting - 1)) * height
+        // A mark wholly under later ones is left out: a chromosome's few
+        // hundred thousand calls land on a few thousand pixels. Last first,
+        // `hidden` is the stretch of each lane the marks after it fill.
+        func isSelected(_ variant: Variant) -> Bool { selected.map { $0.start == variant.start && $0 == variant } ?? false }
+        var hidden = [(from: CGFloat, to: CGFloat)](repeating: (0, 0), count: fitting)
+        var shown: [(index: Int, y: CGFloat, rect: NSRect)] = []
+        for index in variants.indices.reversed() {
+            let lane = min(lanes[index], fitting - 1)
+            let (x0, x1) = extent(variants[index])
+            let y = 2 + CGFloat(lane) * height
             let rect = scale.pixelRect(from: x0, to: x1, y: y, height: height - 2)
+            let (from, to) = hidden[lane]
+            if rect.minX >= from, rect.maxX <= to, !isSelected(variants[index]) { continue }
+            shown.append((index, y, rect))
+            guard variants[index].isPass else { continue }
+            hidden[lane] = rect.minX <= to && rect.maxX >= from ? (min(from, rect.minX), max(to, rect.maxX)) : (rect.minX, rect.maxX)
+        }
+
+        for (index, y, rect) in shown.reversed() {
+            let variant = variants[index]
+            let colour = Theme.variant(variant.kind)
             if variant.isPass {
                 colour.setFill()
                 rect.fill()
@@ -708,25 +738,24 @@ final class VariantTrackView: NSView {
                 colour.setStroke()
                 NSBezierPath(rect: rect.insetBy(dx: 0.5, dy: 0.5)).stroke()
             }
-            if variant.id == selected {
+            if isSelected(variant) {
                 Theme.selection.setStroke()
                 let ring = NSBezierPath(rect: rect.insetBy(dx: -1.5, dy: -1.5))
                 ring.lineWidth = 1.5
                 ring.stroke()
             }
             // A label inside a span with room for it; a breakend's beside it.
-            let label = (variant.kind.isInterval ? variant.kind.rawValue : variant.label) as NSString
-            let size = label.size(withAttributes: [.font: font])
             if height >= 10 {
-                if variant.kind.isInterval, rect.width > size.width + 6 {
-                    label.draw(at: NSPoint(x: max(rect.minX, 0) + 3, y: y),
-                               withAttributes: [.font: font, .foregroundColor: Theme.background])
+                let label = variant.kind.isInterval ? variant.kind.rawValue : variant.label
+                if variant.kind.isInterval, rect.width > width(label) + 6 {
+                    (label as NSString).draw(at: NSPoint(x: max(rect.minX, 0) + 3, y: y),
+                                             withAttributes: [.font: font, .foregroundColor: Theme.background])
                 } else if !variant.kind.isInterval {
-                    label.draw(at: NSPoint(x: rect.maxX + 3, y: y),
-                               withAttributes: [.font: font, .foregroundColor: colour])
+                    (label as NSString).draw(at: NSPoint(x: rect.maxX + 3, y: y),
+                                             withAttributes: [.font: font, .foregroundColor: colour])
                 }
             }
-            drawn.append((variant, rect.insetBy(dx: -3, dy: -1)))
+            drawn.append((index, rect.insetBy(dx: -3, dy: -1)))
         }
     }
 
@@ -744,8 +773,7 @@ final class VariantTrackView: NSView {
     override func mouseUp(with event: NSEvent) {
         guard panning.release() else { return }
         let point = convert(event.locationInWindow, from: nil)
-        // The last drawn is on top where lanes are shared.
-        guard let variant = drawn.last(where: { $0.rect.contains(point) })?.variant else { return }
+        guard let variant = variant(at: point) else { return }
         card?.close()
         onSelect?(variant)
         let shown = NSPopover()
@@ -772,7 +800,7 @@ struct VariantTrackRepresentable: NSViewRepresentable {
     let locus: Locus
     let variants: [Variant]
     let onSelect: (Variant) -> Void
-    var selected: String?
+    var selected: Variant?
     var onOpen: ((Variant) -> Void)?
     var onShowInPanel: ((Variant) -> Void)?
     var markers: [Int] = []

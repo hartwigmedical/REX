@@ -49,7 +49,9 @@ private func gene(_ name: String, _ start: Int, _ end: Int) -> Gene {
                 "ENSG2,TP63,3,1,189631389,189897276,q28",
                 "ENSG3,BRCA1,17,-1,43044295,43125483,q21.31",
                 "ENSG4,BRAT1,7,-1,2537877,2555727,p22.3",
-                "ENSG5,PRAC1,17,-1,48722794,48724763,q21.32"]
+                "ENSG5,PRAC1,17,-1,48722794,48724763,q21.32",
+                "ENSG6,C11orf85,11,-1,64938000,64959000,q13.1",
+                "ENSG7,C11orf95,11,-1,63759000,63769000,q13.1"]
     try rows.joined(separator: "\n").write(to: folder.appendingPathComponent("ensembl_gene_data.csv"),
                                            atomically: true, encoding: .utf8)
     let catalog = try GeneCatalog(directory: folder.path)
@@ -59,6 +61,12 @@ private func gene(_ name: String, _ start: Int, _ end: Int) -> Gene {
     #expect(catalog.nearestNames(to: "XYZ12").isEmpty)
     // Two letters swapped is the likeliest slip, before one changed.
     #expect(catalog.nearestNames(to: "BRAC1") == ["BRCA1", "BRAT1", "PRAC1"])
+    // A driver gene first, its name's lower case letters and all.
+    let panel = folder.appendingPathComponent("panel.tsv")
+    try "gene\tlikelihoodType\nC11orf95\tONCO\n".write(to: panel, atomically: true, encoding: .utf8)
+    #expect(catalog.nearestNames(to: "C11ORF5") == ["C11orf85", "C11orf95"])
+    catalog.applyDriverPanel(path: panel.path)
+    #expect(catalog.driverCount == 1 && catalog.nearestNames(to: "C11ORF5") == ["C11orf95", "C11orf85"])
 }
 
 @Test func imgtGenesArePlacedOnceAndNamedAsEnsemblNamesThem() {

@@ -1,5 +1,7 @@
 import Foundation
+#if canImport(os)
 import os
+#endif
 import CHTSlib
 
 /// Holds the native engine to htslib on one BAM: the same chunks planned, the

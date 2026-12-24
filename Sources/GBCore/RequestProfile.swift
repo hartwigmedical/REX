@@ -1,5 +1,7 @@
 import Foundation
+#if canImport(os)
 import os
+#endif
 
 /// Opt-in wall-clock instrumentation. Each OS thread has its own balanced
 /// stack, so parallel work is never presented as nested work on the caller.
@@ -25,8 +27,12 @@ public final class RequestProfile: @unchecked Sendable {
     public init() {}
 
     public func begin(_ name: String) -> Span {
+        #if os(Linux)
+        let identifier = UInt64(pthread_self())
+        #else
         var identifier: UInt64 = 0
         pthread_threadid_np(nil, &identifier)
+        #endif
         let thread = identifier
         return state.withLock { value in
             let frame: Int

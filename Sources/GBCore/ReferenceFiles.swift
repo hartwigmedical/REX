@@ -2,6 +2,19 @@ import Foundation
 
 /// Reference FASTAs and the index they need, found the same way everywhere.
 public enum ReferenceFiles {
+    /// Conventional folders under the resource root chosen by the user.
+    public static func resourceDirectories(root: String) -> [String] {
+            ["data/rna/ref_genome/38", "data/rna/ref_genome/37",
+             "reference_genome/38", "reference_genome/37",
+             "ref_genome/38", "ref_genome/37",
+             // A DVC resources checkout keeps its references a level deeper,
+             // and that is where an aligner index is most likely to already be.
+             "pipeline-resources/reference_genome/38",
+             "pipeline-resources/reference_genome/37",
+             "pipeline-resources/reference_genome_rna/38",
+             "pipeline-resources/reference_genome_rna/37"].map { root + "/" + $0 }
+    }
+
     public static let suffixes = [".fasta", ".fa", ".fna"]
 
     /// The FASTAs in a folder, in name order.

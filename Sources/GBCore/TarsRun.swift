@@ -1,6 +1,8 @@
 import Foundation
 import CHTSlib
+#if canImport(os)
 import os
+#endif
 
 /// One read, and its mate, through bwa-mem2 and TARS as the RNA pipeline runs
 /// them, or through bwa-mem2 alone as the DNA pipeline does, so where they put
@@ -114,7 +116,9 @@ public enum TarsRun {
         }
 
         /// Where it lies, as chr:position, or unplaced.
-        public var place: String { position > 0 ? "\(contig):\(Coordinates.grouped(position))" : "unplaced" }
+        @MainActor public var place: String { place(from: Coordinates.base) }
+
+        public func place(from base: CoordinateBase) -> String { position > 0 ? base.place(contig, position) : "unplaced" }
 
         public var kind: String {
             if flag & UInt16(BAM_FUNMAP) != 0 { return "unmapped" }
@@ -181,23 +185,25 @@ public enum TarsRun {
 
         /// The whole run as text, laid out as the dialog shows it, then the
         /// commands it ran, for one copy into a note or a message.
-        public func report(readName: String) -> String {
+        @MainActor public func report(readName: String) -> String { report(readName: readName, from: Coordinates.base) }
+
+        public func report(readName: String, from base: CoordinateBase) -> String {
             func pad(_ text: String, _ width: Int) -> String {
                 text + String(repeating: " ", count: max(0, width - text.count))
             }
-            var lines = ["bwa-mem2\(route == .bwa ? "" : " + TARS")  \(readName)  " + String(format: "%.1f s", elapsedSeconds)]
+            var lines = ["\(aligner.rawValue)\(route == .bwa ? "" : " + TARS")  \(readName)  " + String(format: "%.1f s", elapsedSeconds)]
             for (title, sam) in sections {
                 lines += ["", title]
                 let records = sam.compactMap { Record($0) }
                 if records.isEmpty { lines.append("  no records") }
                 for record in records {
-                    lines.append("  " + pad(record.mate, 3) + pad(record.kind, 15) + pad(record.place, 26)
+                    lines.append("  " + pad(record.mate, 3) + pad(record.kind, 15) + pad(record.place(from: base), 26)
                                  + pad(record.cigar, 20) + "MAPQ \(record.mappingQuality)")
                     if !record.readableTags.isEmpty {
                         lines.append("      " + record.readableTags.joined(separator: " · "))
                     }
                     for place in record.alternatives {
-                        lines.append("      XA  " + pad(place.place, 26) + (place.isReverse ? "-  " : "+  ")
+                        lines.append("      XA  " + pad(place.place(from: base), 26) + (place.isReverse ? "-  " : "+  ")
                                      + pad(place.cigar, 12) + (place.editDistance.map { "NM \($0)" } ?? ""))
                     }
                 }
@@ -463,11 +469,12 @@ public enum TarsRun {
         var effectiveReporting = reporting ?? .toolDefaults
         effectiveReporting.minimumScore = minimumScore
         effectiveReporting.xaHitLimit = xaLimit
-        let sam = try step(tools.aligner.rawValue, tools.alignerPath,
-                           ["mem"] + (mate == nil ? [] : ["-p"])
-                           + ["-Y"] + effectiveReporting.arguments(for: tools.aligner)
-                           + extraArguments.split(whereSeparator: \.isWhitespace).map(String.init)
-                           + [index.prefix, reads])
+        // Built a part at a time: as one expression it takes Linux's compiler longer than it allows.
+        var arguments = ["mem"] + (mate == nil ? [] : ["-p"]) + ["-Y"]
+        arguments += effectiveReporting.arguments(for: tools.aligner)
+        arguments += extraArguments.split(whereSeparator: \.isWhitespace).map(String.init)
+        arguments += [index.prefix, reads]
+        let sam = try step(tools.aligner.rawValue, tools.alignerPath, arguments)
         guard let lifting = tools.lifting else {
             var result = Result(aligned: records(sam), lifted: [], commands: commands,
                                 elapsedSeconds: Date().timeIntervalSince(started), route: .bwa)

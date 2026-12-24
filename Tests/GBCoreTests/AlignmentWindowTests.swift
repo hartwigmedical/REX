@@ -153,3 +153,17 @@ private func withWindowFixture(_ body: (BamReader) throws -> Void) throws {
         #expect(window.count(overlapping: Locus(contig: "chr2", start: 100, end: 300)) == 0)
     }
 }
+
+/// A view of more than 2^31 bases ended REX: where a read's bases start was
+/// counted in 32 bits, and went below zero.
+@Test func readsBasesStartWhereTheyDoHoweverDeepTheView() {
+    let columns = [[1_000_000_001, 0, 1_000_000_000], [2, 1_500_000_000, 7]].map { lengths in
+        let column = WindowColumn<Int32>()
+        for length in lengths { column.append(Int32(length)) }
+        return column
+    }
+    #expect(Array(AlignmentWindow.offsets(columns) { $0 })
+        == [0, 1_000_000_001, 1_000_000_001, 2_000_000_001, 2_000_000_003, 3_500_000_003])
+    #expect(Array(AlignmentWindow.offsets(columns) { ($0 + 1) / 2 })
+        == [0, 500_000_001, 500_000_001, 1_000_000_001, 1_000_000_002, 1_750_000_002])
+}

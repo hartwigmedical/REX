@@ -85,13 +85,14 @@ private func program(_ relative: String, under folder: URL, body: String = "exit
     #expect(CloudStorage.host(of: "gs://bucket/sample.bam") == "bucket.storage-download.googleapis.com")
 }
 
-/// Requester-pays billing is one state for the whole app, so its tests run one
+/// Requester-pays billing is one state for the whole run, so its tests run one
 /// at a time.
 @Suite(.serialized)
 struct RequesterPaysBilling {
-    /// A requester-pays bucket's project, the one chosen in Settings or else
-    /// gcloud's own, rides on each path htslib opens; other buckets' paths do
-    /// not change. A project chosen later bills the buckets in use at once.
+    /// A requester-pays bucket's project, the one chosen in Settings, Google
+    /// Cloud, Billing, rides on each path htslib opens; other buckets' paths
+    /// do not change. A project chosen later bills the buckets in use at once,
+    /// one met with no project to bill too.
     @Test func aRequesterPaysBucketIsBilledToTheChosenProject() async {
         RequesterPays.bill("billed-test-bucket", to: "first-test-project")
         #expect(RequesterPays.buckets.contains("billed-test-bucket"))
@@ -105,9 +106,20 @@ struct RequesterPaysBilling {
         #expect(RequesterPays.bucket(of: "gs://billed-test-bucket") == "billed-test-bucket")
         #expect(RequesterPays.bucket(of: "gs://") == nil)
 
+        // Met with no project to bill, as on a shared server before Billing is set: its reads go unbilled, and are refused.
+        RequesterPays.bill("unbilled-test-bucket", to: nil)
+        #expect(RequesterPays.buckets.contains("unbilled-test-bucket"))
+        #expect(RequesterPays.isUnbilled("gs://unbilled-test-bucket/CLAUDETESTSAMPLE2.cram"))
+        #expect(!RequesterPays.isUnbilled("gs://billed-test-bucket/CLAUDETESTSAMPLE1.cram"))
+        #expect(!RequesterPays.isUnbilled("gs://other-bucket/CLAUDETESTSAMPLE1.cram"))
+        #expect(RequesterPays.billed("gs://unbilled-test-bucket/CLAUDETESTSAMPLE2.cram") == "gs://unbilled-test-bucket/CLAUDETESTSAMPLE2.cram")
+
         await CloudStorage.shared.rebill(choosing: " second-test-project ")
         #expect(RequesterPays.billed("gs://billed-test-bucket/CLAUDETESTSAMPLE1.cram")
                 == "gs://billed-test-bucket/CLAUDETESTSAMPLE1.cram?userProject=second-test-project")
+        #expect(RequesterPays.billed("gs://unbilled-test-bucket/CLAUDETESTSAMPLE2.cram")
+                == "gs://unbilled-test-bucket/CLAUDETESTSAMPLE2.cram?userProject=second-test-project")
+        #expect(!RequesterPays.isUnbilled("gs://unbilled-test-bucket/CLAUDETESTSAMPLE2.cram"))
     }
 
     /// A requester-pays bucket opened with no project to bill, none chosen in
@@ -137,14 +149,14 @@ struct RequesterPaysBilling {
         }
 
         CloudStorage.chosenBillingProject.withLock { $0 = "" }
-        let unbilled = try await CloudStorage.shared.list("gs://unbilled-test-bucket/reads")
+        let unbilled = try await CloudStorage.shared.list("gs://asked-again-test-bucket/reads")
         #expect(!unbilled.contains { $0.hasPrefix("--billing-project") })
 
         CloudStorage.chosenBillingProject.withLock { $0 = "chosen-test-project" }
-        let billed = try await CloudStorage.shared.list("gs://unbilled-test-bucket/reads")
+        let billed = try await CloudStorage.shared.list("gs://asked-again-test-bucket/reads")
         #expect(billed.contains("--billing-project=chosen-test-project"))
-        #expect(RequesterPays.billed("gs://unbilled-test-bucket/CLAUDETESTSAMPLE1.bam")
-                == "gs://unbilled-test-bucket/CLAUDETESTSAMPLE1.bam?userProject=chosen-test-project")
+        #expect(RequesterPays.billed("gs://asked-again-test-bucket/CLAUDETESTSAMPLE1.bam")
+                == "gs://asked-again-test-bucket/CLAUDETESTSAMPLE1.bam?userProject=chosen-test-project")
     }
 }
 

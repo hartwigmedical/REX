@@ -1,5 +1,7 @@
 import Foundation
+#if canImport(os)
 import os
+#endif
 import CHTSlib
 
 /// A small BAM for a few regions, cut from a large one, local or remote.

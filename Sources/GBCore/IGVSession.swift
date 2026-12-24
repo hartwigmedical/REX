@@ -1,4 +1,7 @@
 import Foundation
+#if canImport(FoundationXML)
+import FoundationXML
+#endif
 
 /// An IGV session: the .xml IGV desktop saves, of any version, and the .json
 /// IGV-Web saves, as tools and people hand them out. REX takes what it can

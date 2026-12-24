@@ -1,5 +1,7 @@
 import Foundation
+#if canImport(os)
 import os
+#endif
 
 /// Re-aligns a single read with an external aligner, to answer "where would
 /// this tool have put this read?".

@@ -1,5 +1,7 @@
 import Foundation
+#if canImport(os)
 import os
+#endif
 
 /// What a load is doing now, in words, for the person waiting on it: the work
 /// sets each step as it reaches it, and the screen reads it as often as it

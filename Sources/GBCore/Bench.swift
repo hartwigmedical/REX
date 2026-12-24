@@ -3,8 +3,14 @@ import Foundation
 /// Process peak resident set size. On macOS `ru_maxrss` is reported in bytes.
 public func peakResidentBytes() -> Int {
     var usage = rusage()
+    #if os(Linux)
+    // Linux reports it in kilobytes.
+    guard getrusage(__rusage_who_t(RUSAGE_SELF.rawValue), &usage) == 0 else { return 0 }
+    return Int(usage.ru_maxrss) * 1024
+    #else
     guard getrusage(RUSAGE_SELF, &usage) == 0 else { return 0 }
     return Int(usage.ru_maxrss)
+    #endif
 }
 
 public func formatBytes(_ bytes: Int) -> String {

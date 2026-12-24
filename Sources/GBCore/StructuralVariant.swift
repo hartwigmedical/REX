@@ -25,7 +25,9 @@ public struct StructuralVariant: Sendable, Hashable {
         /// orientation 1, before it for -1.
         public var edge: Int { orientation == 1 ? position : position - 1 }
 
-        @MainActor public var place: String { Coordinates.place(contig, position) }
+        @MainActor public var place: String { place(from: Coordinates.base) }
+
+        public func place(from base: CoordinateBase) -> String { base.place(contig, position) }
     }
 
     /// Its SVID, or its record's ID: `.` when the VCF gives it none, so no
@@ -67,9 +69,11 @@ public struct StructuralVariant: Sendable, Hashable {
         return end.position - start.position
     }
 
-    @MainActor public var label: String {
+    @MainActor public var label: String { label(from: Coordinates.base) }
+
+    public func label(from base: CoordinateBase) -> String {
         switch kind {
-        case .translocation: "BND \(end?.place ?? "")"
+        case .translocation: "BND \(end?.place(from: base) ?? "")"
         case .single: "SGL"
         default: length.map { "\(kind.rawValue) \(Coordinates.grouped($0)) bp" } ?? kind.rawValue
         }

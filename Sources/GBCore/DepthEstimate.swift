@@ -1,5 +1,7 @@
 import CHTSlib
+#if canImport(os)
 import os
+#endif
 
 /// Depth over a view too wide to read every read in, estimated from the
 /// index alone: the compressed bytes of reads the index points at in each

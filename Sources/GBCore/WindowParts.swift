@@ -1,5 +1,7 @@
 import Foundation
+#if canImport(os)
 import os
+#endif
 import CHTSlib
 
 /// A growable run of values, written without the copy-on-write check an

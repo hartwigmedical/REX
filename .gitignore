@@ -59,8 +59,16 @@ test_data/*
 
 # Editor and OS
 .DS_Store
+
+# REX Web's deploy: each site's names and IDs, fetched from a private bucket, never committed
+deploy/sites/
 .policy_log.md
 dist/
 
 # Python bytecode
 __pycache__/
+
+# Shared web interface output
+WebUI/node_modules/
+WebUI/build/
+REX Web.app/

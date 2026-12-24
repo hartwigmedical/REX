@@ -123,3 +123,17 @@ private func words(_ trace: ReadTrace) -> [String] {
     #expect(shown.trace.entries.map(\.id) == ["p", "m"])
     #expect(shown.hidden == 2)
 }
+
+@Test func anAlignmentIsWhatItsOwnRecordSaysNotWhatAnotherPartsSATagSays() throws {
+    // The supplementary's SA names the primary at 11, with a MAPQ: the primary's
+    // own record, read from the window, is the one to keep.
+    try withBam(records) { bam in
+        let reader = try BamReader(path: bam)
+        let trace = ReadTracer.trace(name: "pair", parts: [
+            try ReadTracer.part(of: "pair", in: UUID(), reader: reader, index: nil,
+                                window: AlignmentWindow.fetch(reader: reader, locus: view)),
+        ])
+        #expect(trace.entries.map { "\($0.kind.rawValue)@\($0.position) \($0.cigar)" }
+                == ["primary@10 10M", "primary@200 10M", "supplementary@300 5H5M"])
+    }
+}

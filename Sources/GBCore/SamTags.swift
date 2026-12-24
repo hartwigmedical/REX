@@ -14,7 +14,9 @@ public struct TagPlacement: Sendable, Equatable {
 
 extension TagPlacement {
     /// Where it lies, as chr:position.
-    @MainActor public var place: String { Coordinates.place(contig, position) }
+    @MainActor public var place: String { place(from: Coordinates.base) }
+
+    public func place(from base: CoordinateBase) -> String { base.place(contig, position) }
 }
 
 /// The grammar of the SA and XA tags, in one place for the inspector and the

@@ -1,0 +1,26 @@
+# REX Web as a shared server, the container started by systemd on the VM.
+# Its port is published to this machine only: Caddy, or a load balancer's
+# proxy, carries https in front of it. Session folders, exports among them,
+# live in memory (--tmpfs), so nothing a session writes outlives the machine.
+[Unit]
+Description=REX Web, a shared server
+After=docker.service network-online.target
+Requires=docker.service
+
+[Service]
+EnvironmentFile=/etc/rex-web/rex-web.env
+Restart=always
+RestartSec=5
+ExecStartPre=-/usr/bin/docker rm -f rex-web
+ExecStart=/usr/bin/docker run --name rex-web --rm \
+  --read-only --tmpfs /tmp:size=${REX_TMP_SIZE},mode=1777 --tmpfs /home/rex:size=256m,uid=10001 \
+  -p 127.0.0.1:5173:5173 \
+  -v ${REX_RESOURCES}:/data/resources:ro \
+  -e REX_WEB_REFERENCE=${REX_WEB_REFERENCE} -e REX_WEB_REFERENCE_INDEX=${REX_WEB_REFERENCE_INDEX} \
+  -e REX_ENSEMBL_DIR=${REX_ENSEMBL_DIR} -e REX_DRIVER_PANEL=${REX_DRIVER_PANEL} \
+  ${REX_IMAGE} \
+  --allowed-host ${REX_HOST} --allow /data/resources --max-sessions ${REX_MAX_SESSIONS} --idle-minutes ${REX_IDLE_MINUTES}
+ExecStop=/usr/bin/docker stop rex-web
+
+[Install]
+WantedBy=multi-user.target

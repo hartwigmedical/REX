@@ -1,5 +1,7 @@
 import Foundation
+#if canImport(os)
 import os
+#endif
 import CHTSlib
 
 /// Thin, owning wrapper over an htslib SAM/BAM/CRAM handle.

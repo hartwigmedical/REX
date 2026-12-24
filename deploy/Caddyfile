@@ -1,0 +1,11 @@
+# https in front of REX Web on the VM, which carries the tokens people paste.
+# The certificate is Hartwig's to issue for the name: put it and its key here.
+# Behind a Google load balancer instead (with Identity-Aware Proxy, if IT wants
+# a sign-in), this file is not needed and the load balancer reaches the VM.
+rex.example.internal {
+	tls /etc/rex-web/certificate.pem /etc/rex-web/key.pem
+	reverse_proxy 127.0.0.1:5173
+	header {
+		Strict-Transport-Security "max-age=31536000"
+	}
+}

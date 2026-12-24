@@ -20,6 +20,12 @@ public enum CoordinateBase: String, CaseIterable, Sendable, Codable {
         case .zero: "As BAM and BED store them. The first base of a contig is 0."
         }
     }
+
+    /// A place a file writes counting from 1, chr:position, counted from this
+    /// base. Pure, so it reads the same from any thread.
+    public func place(_ contig: String, _ position: Int) -> String {
+        "\(contig):\(Coordinates.grouped(position - 1 + offset))"
+    }
 }
 
 /// The base in force for display.
@@ -40,7 +46,7 @@ public enum Coordinates {
     }
 
     /// A place a file writes counting from 1, chr:position, as REX shows it.
-    public static func place(_ contig: String, _ position: Int) -> String { "\(contig):\(format(position - 1))" }
+    public static func place(_ contig: String, _ position: Int) -> String { base.place(contig, position) }
 
     /// The edge before a base, by the bases either side: 55,796,093|094.
     public static func edge(before zeroBased: Int) -> String {

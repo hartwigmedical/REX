@@ -1,5 +1,9 @@
 import Foundation
+#if canImport(CryptoKit)
 import CryptoKit
+#else
+import Crypto
+#endif
 
 /// One entry of the read-name index: a hashed query name and where it aligned.
 ///
@@ -162,9 +166,14 @@ public final class NameIndexBuilder {
     }
 
     private static func freeBytes(at path: String) -> Int64 {
+        #if os(Linux)
+        let values = try? URL(fileURLWithPath: path).resourceValues(forKeys: [.volumeAvailableCapacityKey])
+        return values?.volumeAvailableCapacity.map(Int64.init) ?? .max
+        #else
         let values = try? URL(fileURLWithPath: path).resourceValues(
             forKeys: [.volumeAvailableCapacityForImportantUsageKey])
         return values?.volumeAvailableCapacityForImportantUsage ?? .max
+        #endif
     }
 
     public func build(progress: ((Int) -> Void)? = nil) throws -> NameIndexBuildStats {

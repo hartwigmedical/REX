@@ -2352,10 +2352,7 @@ private struct TagRuleRow: View {
     /// A colour expression that is one colour for every read, a name or a
     /// hex; one worked out from each read has no single swatch.
     private var fixedColour: Color? {
-        let tint = rule.colourExpression.trimmingCharacters(in: .whitespaces)
-        guard tint.range(of: "^([A-Za-z]+|#[0-9A-Fa-f]{6})$", options: .regularExpression) != nil,
-              let colour = (try? Expression.compile(tint))?.colour(Expression.Context()) else { return nil }
-        return Color(red: colour.red, green: colour.green, blue: colour.blue)
+        rule.fixedColour.map { Color(red: $0.red, green: $0.green, blue: $0.blue) }
     }
 
     /// What the rule picks: its expression, or for a rule saved with a tag

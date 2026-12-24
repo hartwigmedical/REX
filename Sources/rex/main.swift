@@ -88,6 +88,9 @@ guard let command = arguments.first else { fail(usage) }
 do {
     switch command {
 
+    case "web-engine":
+        await WebEngine().run()
+
     case "refs":
         guard arguments.count >= 2 else { fail(usage) }
         let reader = try BamReader(path: arguments[1])

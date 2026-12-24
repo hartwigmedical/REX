@@ -1,5 +1,7 @@
 import Foundation
+#if canImport(os)
 import os
+#endif
 import CHTSlib
 
 /// Reads for one visible interval, stored as parallel arrays.
@@ -466,6 +468,24 @@ public struct AlignmentWindow: Sendable {
                 return UInt8(ascii: "N")
             }
             return UInt8(bitPattern: gb_seq_base(base + offset, Int32(queryOffset)))
+        }
+    }
+
+    /// Every base call of a read in query order, as `base(_:queryOffset:)`
+    /// gives each, read in one pass into `calls`, which is emptied first.
+    public func bases(_ i: Int, into calls: inout [UInt8]) {
+        calls.removeAll(keepingCapacity: true)
+        let length = Int(sequenceLength[i])
+        guard length > 0 else { return }
+        sequenceArena.withUnsafeBufferPointer { buffer in
+            let offset = Int(sequenceOffset[i])
+            guard let base = buffer.baseAddress, offset >= 0, offset + (length - 1) / 2 < buffer.count else {
+                calls.append(contentsOf: repeatElement(UInt8(ascii: "N"), count: length))
+                return
+            }
+            for queryOffset in 0..<length {
+                calls.append(UInt8(bitPattern: gb_seq_base(base + offset, Int32(queryOffset))))
+            }
         }
     }
 
@@ -1391,6 +1411,16 @@ public struct AlignmentWindow: Sendable {
 
     /// Bases clipped off each end, soft or hard.
     public func clippedEnds(_ i: Int) -> (leading: Int, trailing: Int) { clips(i) }
+
+    /// Whether a hard clip ends a read on each side. Read in place, where a
+    /// slice of the CIGARs would retain them for every read: cores that ask
+    /// at once would contend for that count.
+    public func hardClippedEnds(_ i: Int) -> (leading: Bool, trailing: Bool) {
+        let first = Int(cigarOffset[i]), last = first + Int(cigarCount[i]) - 1
+        guard last >= first else { return (false, false) }
+        return (gb_cigar_op(cigarArena[first]) == UInt32(BAM_CHARD_CLIP),
+                gb_cigar_op(cigarArena[last]) == UInt32(BAM_CHARD_CLIP))
+    }
 
     func clips(_ i: Int) -> (leading: Int, trailing: Int) {
         func run<S: Sequence>(_ operations: S) -> Int where S.Element == UInt32 {

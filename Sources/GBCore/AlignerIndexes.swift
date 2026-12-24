@@ -1,5 +1,7 @@
 import Foundation
+#if canImport(os)
 import os
+#endif
 
 /// The aligner indexes the Read pane's BWA and BWA + TARS and its Realign
 /// card run with, locked to the pipeline's own resources: REX downloads each

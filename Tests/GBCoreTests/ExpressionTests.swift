@@ -180,3 +180,16 @@ private func context() -> Expression.Context {
     }
     #expect(ReadRules.TagRule(tag: "").tagExpression == nil)
 }
+
+@Test func aWrittenColourHasASwatchAndOneWorkedOutFromEachReadHasNone() {
+    func swatch(_ tint: String) -> [Double]? {
+        var rule = ReadRules.TagRule(tag: "")
+        rule.colourExpression = tint
+        return rule.fixedColour.map { [$0.red, $0.green, $0.blue] }
+    }
+    #expect(swatch("orange") == [1.0, 0.584, 0.0])
+    #expect(swatch(" #ff8000 ") == [1.0, 128.0 / 255, 0.0])
+    #expect(swatch("heat(scale(NM, 0, 8))") == nil)
+    #expect(swatch("mapq") == nil, "a field is a number, not a colour")
+    #expect(swatch("") == nil)
+}

@@ -1,5 +1,7 @@
 import Foundation
+#if canImport(os)
 import os
+#endif
 
 /// Runs a program to the end and hands back its exit status and both outputs.
 ///
@@ -29,10 +31,25 @@ public enum Subprocess {
         process.standardInput = FileHandle.nullDevice
         try process.run()
 
+        // The clock has a thread of its own: on Linux, dispatch work for it
+        // can wait behind threads blocked as this one is about to be, until
+        // the program has run its course anyway. The signal goes to the
+        // program's pid unless it has been waited for.
+        let finished = OSAllocatedUnfairLock(initialState: false), exited = DispatchSemaphore(value: 0)
         if let timeout {
-            DispatchQueue.global().asyncAfter(deadline: .now() + timeout) {
-                if process.isRunning { process.terminate() }
+            let pid = process.processIdentifier
+            Thread.detachNewThread {
+                guard exited.wait(timeout: .now() + timeout) == .timedOut else { return }
+                finished.withLock { done in if !done { kill(pid, SIGTERM) } }
+                // A program that ignores SIGTERM, as one started by a parent
+                // that ignores it does, is stopped for good a moment later.
+                guard exited.wait(timeout: .now() + 2) == .timedOut else { return }
+                finished.withLock { done in if !done { kill(pid, SIGKILL) } }
             }
+        }
+        defer {
+            finished.withLock { $0 = true }
+            exited.signal()
         }
 
         let errorData = OSAllocatedUnfairLock(initialState: Data())

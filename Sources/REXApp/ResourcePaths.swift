@@ -27,15 +27,7 @@ enum ResourcePaths {
     /// so the root is the only thing that has to be right.
     private enum Layout {
         static func referenceDirectories(root: String) -> [String] {
-            ["data/rna/ref_genome/38", "data/rna/ref_genome/37",
-             "reference_genome/38", "reference_genome/37",
-             "ref_genome/38", "ref_genome/37",
-             // A DVC resources checkout keeps its references a level deeper,
-             // and that is where an aligner index is most likely to already be.
-             "pipeline-resources/reference_genome/38",
-             "pipeline-resources/reference_genome/37",
-             "pipeline-resources/reference_genome_rna/38",
-             "pipeline-resources/reference_genome_rna/37"].map { root + "/" + $0 }
+            ReferenceFiles.resourceDirectories(root: root)
         }
 
         static func ensembl(root: String, build: Int) -> [String] {

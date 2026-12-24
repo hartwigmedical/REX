@@ -201,11 +201,18 @@ func milliseconds<R>(_ body: () throws -> R) rethrows -> (Double, R) {
     return (Double(DispatchTime.now().uptimeNanoseconds - began) / 1e6, result)
 }
 
-private func minorFaults() -> Int {
+/// What this process has used so far. Linux gives getrusage's first argument a type of its own.
+func resourcesUsed() -> rusage {
     var usage = rusage()
+    #if os(Linux)
+    getrusage(__rusage_who_t(RUSAGE_SELF.rawValue), &usage)
+    #else
     getrusage(RUSAGE_SELF, &usage)
-    return Int(usage.ru_minflt)
+    #endif
+    return usage
 }
+
+private func minorFaults() -> Int { Int(resourcesUsed().ru_minflt) }
 
 /// Windows at each locus, built as the app builds them: the first build from
 /// cold caches; then, after three untimed, builds past the window cache and

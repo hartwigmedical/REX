@@ -237,6 +237,16 @@ public struct ReadRules: Sendable, Equatable, Codable {
             return (when, tint.isEmpty ? nil : try? Expression.compile(tint))
         }
 
+        /// The colour a written colour stands for, a name or #rrggbb, the same
+        /// for every read: what its swatch shows. One worked out from each
+        /// read, as heat(scale(NM, 0, 8)), has none.
+        public var fixedColour: (red: Double, green: Double, blue: Double)? {
+            let tint = colourExpression.trimmingCharacters(in: .whitespaces)
+            guard tint.range(of: "^([A-Za-z]+|#[0-9A-Fa-f]{6})$", options: .regularExpression) != nil,
+                  let program = try? Expression.compile(tint) else { return nil }
+            return program.colour(Expression.Context())
+        }
+
         /// What is wrong with the expressions, for the editor to show.
         public var expressionProblem: String? {
             guard usesExpressions else { return nil }

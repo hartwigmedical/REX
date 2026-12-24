@@ -40,15 +40,19 @@ public struct Variant: Sendable, Hashable {
     public var isPass: Bool { filter == "PASS" || filter == "." || filter.isEmpty }
 
     /// Where a breakend's partner lies, as chr:position.
-    @MainActor public var partner: String? {
-        mate.map { written in Locus.base(written).map { Coordinates.place($0.contig, $0.end) } ?? written }
+    @MainActor public var partner: String? { partner(from: Coordinates.base) }
+
+    public func partner(from base: CoordinateBase) -> String? {
+        mate.map { written in Locus.base(written).map { base.place($0.contig, $0.end) } ?? written }
     }
 
-    @MainActor public var label: String {
-        if let structural { return structural.label }
+    @MainActor public var label: String { label(from: Coordinates.base) }
+
+    public func label(from base: CoordinateBase) -> String {
+        if let structural { return structural.label(from: base) }
         return switch kind {
         case .snv: "\(reference)>\(alternate)"
-        case .breakend: partner.map { "BND \($0)" } ?? "BND"
+        case .breakend: partner(from: base).map { "BND \($0)" } ?? "BND"
         default: length.map { "\(kind.rawValue) \(Coordinates.grouped($0)) bp" } ?? kind.rawValue
         }
     }

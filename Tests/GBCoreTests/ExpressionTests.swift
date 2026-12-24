@@ -107,7 +107,10 @@ private func context() -> Expression.Context {
     var rule = ReadRules.TagRule()
     rule.whenExpression = "NM > 2"
     rule.colourExpression = "reddish"
-    #expect(rule.expressionProblem?.hasPrefix("colour: reddish is not a colour") == true)
+    #expect(rule.expressionProblem?.hasPrefix("colour: reddish is not a colour; name one") == true)
+    // Within a longer one, the word at fault is named.
+    rule.colourExpression = "heat(scale(mapqq, 0, 60))"
+    #expect(rule.expressionProblem == "colour: mapqq is not a field, a tag or a function")
     rule.colourExpression = "orange"
     #expect(rule.expressionProblem == nil)
 }

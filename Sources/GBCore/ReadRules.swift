@@ -251,8 +251,10 @@ public struct ReadRules: Sendable, Equatable, Codable {
                 let program: Expression.Program
                 do { program = try Expression.compile(tint) }
                 catch { return "colour: \(error)" }
+                // A word alone was meant to name a colour: it is told how one
+                // is named, below, and not that it is no field.
                 let unknown = Expression.unknownNames(in: program)
-                if !unknown.isEmpty { return "colour: " + Expression.unknownWords(unknown) }
+                if !unknown.isEmpty, unknown != [tint] { return "colour: " + Expression.unknownWords(unknown) }
                 // A word that is no colour, or a number such as mapq, gave no
                 // colour, and the rule's own colour stood in unsaid.
                 if !program.givesColour {

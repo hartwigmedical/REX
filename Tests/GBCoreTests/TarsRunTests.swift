@@ -158,7 +158,16 @@ private func writeSidecar(_ folder: URL, _ name: String, contig: String,
     }
 }
 
-@Test func whatTarsLeavesOutIsSaid() {
+/// Aligned with bwa, where only its index was whole, a result copied said
+/// bwa-mem2 made it.
+@Test @MainActor func aRunsTextNamesTheAlignerThatRan() {
+    var result = TarsRun.Result(aligned: [], lifted: [], commands: [], elapsedSeconds: 1, route: .bwa)
+    #expect(result.report(readName: "read").hasPrefix("bwa-mem2  read  1.0 s\n\nBWA-MEM2 · GENOME\n"))
+    result.aligner = .bwa
+    #expect(result.report(readName: "read").hasPrefix("bwa  read  1.0 s\n\nBWA-MEM · GENOME\n"))
+}
+
+@Test @MainActor func whatTarsLeavesOutIsSaid() {
     // bwa-mem2 wrote R2's primary and two supplementaries; TARS kept the primary.
     let aligned = [
         "pair\t97\tchr1\t121735759\t60\t148M\t=\t1\t0\t*\t*",

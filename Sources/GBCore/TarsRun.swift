@@ -181,11 +181,11 @@ public enum TarsRun {
 
         /// The whole run as text, laid out as the dialog shows it, then the
         /// commands it ran, for one copy into a note or a message.
-        public func report(readName: String) -> String {
+        @MainActor public func report(readName: String) -> String {
             func pad(_ text: String, _ width: Int) -> String {
                 text + String(repeating: " ", count: max(0, width - text.count))
             }
-            var lines = ["bwa-mem2\(route == .bwa ? "" : " + TARS")  \(readName)  " + String(format: "%.1f s", elapsedSeconds)]
+            var lines = ["\(aligner.rawValue)\(route == .bwa ? "" : " + TARS")  \(readName)  " + String(format: "%.1f s", elapsedSeconds)]
             for (title, sam) in sections {
                 lines += ["", title]
                 let records = sam.compactMap { Record($0) }

@@ -2,7 +2,66 @@
 
 What each released tag changed, newest first. At each release, the issues closed since the last
 one become that tag's release notes and its section here. Work not yet released is in the
-repository's issues and on its develop branch.
+repository's issues and on master.
+
+## v0.5.3 (2026-12-24)
+
+### Functional
+
+- The log no longer names files, reads or places; the Problems panel still does
+- Everything in view exports without the reads Filter hides
+- Expressions compare a text tag as text, as `samtools view -e` does
+- A gVCF's stretches with no variant are not drawn
+
+### Feature
+
+- REX Web, a prototype, shows REX's reads and panels in a browser; see `WebUI/README.md`
+
+### Improvement
+
+- VCFs are read whole, past 200,000 records, with every ALT shown
+- The Realign panel says when it sends the first 2,000 reads of more
+- Loading a reference no longer holds the window for a remote CRAM
+
+### Bug
+
+- An export could replace a BAM open in another tab
+- An export to a full disk said it was written
+- A redacted screenshot could leave a sample ID readable
+- Export's samtools command showed a signed URL whole
+- `:` or `,` in the SV or Fusions search ended REX
+- A huge number in a rule or tag, an odd VCF field, a damaged IGV session, a wrong CIGAR colour in the settings file or a very deep view ended REX
+- Every VCF call showed as PASS, and indels with the wrong length
+- VCF cards showed REX's own key for the ID
+- SV VCFs lost events and ends, listed CNVs as deletions and small calls as breakends
+- Slices and exports could leave out one of a read's alignments
+- Coverage could show another gene's exons
+- Two BAMs with one file name were taken for one
+- A realignment, a right-click or a click could go to another read or alignment
+- Also in left out alignments that start together
+- Read names were looked for in the first BAM only, and an unreadable BAM ended the search
+- A new tab could show no reads
+- An unaligned read was said not to be in the BAM
+- A replaced BAM could be read by its old index, depths or read-name index
+- Reload could keep a stuck reader, and Close Other Tabs the closed tabs' files
+- Reference bases that failed to load were said to be on their way
+- Some positions counted from 1 with Count from at 0
+- Realignment hits across an intron showed too few mismatches
+- Tags with an empty value were left out of the Read pane and the table export
+- A click on a read that could not be read again said nothing
+
+### Nice to have
+
+- Switching off With mates says how many reads it drops
+- Zoom In, Zoom Out and Split in the View menu work with no BAM open
+- A mistyped colour in a colour rule is told how to name one
+- A copied BWA result names the aligner that ran
+- Driver genes with lower case letters are offered first
+- Coverage's last axis label sits right at larger interface sizes
+- Panels make their copy text only when it is copied
+- `rex aligners` takes the folders to look in
+- The checks of `rex selftest` and `swift test` can all fail
+- Every file REX writes is checked against the BAMs open, and saved sessions stay out of the repository
 
 ## v0.5.2 (2026-12-23)
 

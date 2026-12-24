@@ -39,6 +39,9 @@ public enum Coordinates {
         grouped(show(zeroBased))
     }
 
+    /// A place a file writes counting from 1, chr:position, as REX shows it.
+    public static func place(_ contig: String, _ position: Int) -> String { "\(contig):\(format(position - 1))" }
+
     /// The edge before a base, by the bases either side: 55,796,093|094.
     public static func edge(before zeroBased: Int) -> String {
         let right = format(zeroBased)

@@ -8,7 +8,7 @@ import Testing
     #expect(TarsRun.fastq(second, mate: first) == "@pair\nGGTA\n+\nIIII\n@pair\nCGTT\n+\nIIII\n")
 }
 
-@Test func aRunReadsAsTextAsTheDialogLaysItOut() {
+@Test @MainActor func aRunReadsAsTextAsTheDialogLaysItOut() {
     let result = TarsRun.Result(
         aligned: ["pair\t65\tchr2_tx\t4564133\t0\t151M\t=\t4573675\t0\t*\t*\tNM:i:1\tXA:Z:chr2_tx,-4578284,151M,1;"],
         lifted: ["pair\t65\tchr2\t29222344\t60\t3S65M108N83M\t=\t29223398\t0\t*\t*\tNH:i:1"],
@@ -32,7 +32,7 @@ import Testing
     ])
 }
 
-@Test func bwaAloneReadsAsTextWithOnlyTheGenome() {
+@Test @MainActor func bwaAloneReadsAsTextWithOnlyTheGenome() {
     let result = TarsRun.Result(aligned: ["read\t0\tchr1\t100\t60\t151M\t*\t0\t0\t*\t*\tNM:i:0"], lifted: [],
                                 commands: ["bwa-mem2 mem -Y -T 30 -h 5 genome.fa reads.fq"], elapsedSeconds: 1.5,
                                 route: .bwa)

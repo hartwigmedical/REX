@@ -98,7 +98,7 @@ private let whole = Locus(contig: "chr1", start: 0, end: 1_000_000)
     #expect(labels == ["QUAL 30", "No QUAL", "QUAL 1e+30", "QUAL inf"])
 }
 
-@Test func aCallsLengthIsTheBasesItChanges() throws {
+@Test @MainActor func aCallsLengthIsTheBasesItChanges() throws {
     // A VCF starts an indel or a symbol on the base before it, which is not one of them.
     let records = [
         "chr1\t100\t.\tA\tACGTACGT\t30\tPASS\t.\tGT\t0/1",
@@ -122,7 +122,7 @@ private let whole = Locus(contig: "chr1", start: 0, end: 1_000_000)
     #expect(track.variants(in: Locus(contig: "chr1", start: 1_200, end: 1_201)).map(\.label) == ["DEL 1,000 bp"])
 }
 
-@Test func smallCallsAmongSVsAreShownAsWhatTheyAre() throws {
+@Test @MainActor func smallCallsAmongSVsAreShownAsWhatTheyAre() throws {
     // As VarDict and TNscope write one: SVTYPE declared, and only an SV has it.
     let track = try openedTrack([
         "chr1\t100\trs9\tA\tC,G\t30\tq10;d3\tDP=20\tGT\t1/2",
@@ -135,7 +135,7 @@ private let whole = Locus(contig: "chr1", start: 0, end: 1_000_000)
     #expect(found.map(\.filter) == ["q10;d3", "q10;d3", "PASS"] && found.map(\.name) == ["rs9", "rs9", "."])
 }
 
-@Test func anSVCallersBcfReadsAsItsVcf() throws {
+@Test @MainActor func anSVCallersBcfReadsAsItsVcf() throws {
     // As Delly writes one.
     let folder = FileManager.default.temporaryDirectory
     let text = folder.appendingPathComponent("\(UUID().uuidString).vcf").path

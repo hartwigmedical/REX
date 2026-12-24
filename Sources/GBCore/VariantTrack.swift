@@ -32,18 +32,23 @@ public struct Variant: Sendable, Hashable {
     public let quality: Double?
     /// Every filter its record names, as the VCF writes them.
     public let filter: String
-    /// Partner locus for a breakend, parsed from the ALT bracket notation.
-    public let mate: String?
+    /// A breakend's partner, as the brackets of its ALT write it.
+    let mate: String?
     /// The event this is drawn for, in a structural variant caller's VCF.
     public var structural: StructuralVariant?
 
     public var isPass: Bool { filter == "PASS" || filter == "." || filter.isEmpty }
 
-    public var label: String {
+    /// Where a breakend's partner lies, as chr:position.
+    @MainActor public var partner: String? {
+        mate.map { written in Locus.base(written).map { Coordinates.place($0.contig, $0.end) } ?? written }
+    }
+
+    @MainActor public var label: String {
         if let structural { return structural.label }
         return switch kind {
         case .snv: "\(reference)>\(alternate)"
-        case .breakend: mate.map { "BND \($0)" } ?? "BND"
+        case .breakend: partner.map { "BND \($0)" } ?? "BND"
         default: length.map { "\(kind.rawValue) \(Coordinates.grouped($0)) bp" } ?? kind.rawValue
         }
     }
@@ -342,24 +347,21 @@ extension Variant {
     /// How a structural variant is drawn along a contig: the span between its
     /// ends when both lie on one, else each end as a breakend of its own.
     static func drawn(_ variant: StructuralVariant) -> [Variant] {
-        func make(_ kind: Kind, contig: String, start: Int, end: Int, mate: String?) -> Variant {
+        func make(_ kind: Kind, contig: String, start: Int, end: Int) -> Variant {
             Variant(contig: contig, start: start, end: end, name: variant.id, reference: "", alternate: "", kind: kind,
-                    quality: variant.quality, filter: variant.filter, mate: mate, structural: variant)
+                    quality: variant.quality, filter: variant.filter, mate: nil, structural: variant)
         }
         let start = variant.start
         let spans: [StructuralVariant.Kind: Kind] = [.deletion: .deletion, .duplication: .duplication,
                                                      .inversion: .inversion, .copyNumber: .copyNumber]
         if let end = variant.end, end.contig == start.contig, let kind = spans[variant.kind] {
-            return [make(kind, contig: start.contig, start: min(start.edge, end.edge), end: max(start.edge, end.edge),
-                         mate: nil)]
+            return [make(kind, contig: start.contig, start: min(start.edge, end.edge), end: max(start.edge, end.edge))]
         }
         if variant.kind == .insertion {
-            return [make(.insertion, contig: start.contig, start: start.edge, end: start.edge + 1, mate: nil)]
+            return [make(.insertion, contig: start.contig, start: start.edge, end: start.edge + 1)]
         }
-        guard let end = variant.end else {
-            return [make(.breakend, contig: start.contig, start: start.edge, end: start.edge + 1, mate: nil)]
+        return [start, variant.end].compactMap { $0 }.map {
+            make(.breakend, contig: $0.contig, start: $0.edge, end: $0.edge + 1)
         }
-        return [make(.breakend, contig: start.contig, start: start.edge, end: start.edge + 1, mate: end.place),
-                make(.breakend, contig: end.contig, start: end.edge, end: end.edge + 1, mate: start.place)]
     }
 }

@@ -32,6 +32,15 @@ public struct Locus: Hashable, Sendable, Codable {
         return "\(contig):\(from)-\(to)"
     }
 
+    /// The one base a file writes as chr:position, counting from 1. A contig's
+    /// name can hold a colon of its own.
+    public static func base(_ text: String) -> Locus? {
+        guard let colon = text.lastIndex(of: ":"),
+              let position = Int(text[text.index(after: colon)...].replacingOccurrences(of: ",", with: "")), position > 0
+        else { return nil }
+        return Locus(contig: String(text[..<colon]), start: position - 1, end: position)
+    }
+
     /// Parses a locus written more or less any reasonable way.
     ///
     /// People paste these out of spreadsheets, BED files, VCFs and chat, so the

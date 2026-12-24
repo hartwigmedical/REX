@@ -6,7 +6,7 @@ private func variants(_ lines: [String]) throws -> [StructuralVariant] {
     try openedTrack(lines, declaring: ["##INFO=<ID=SVTYPE,Number=1,Type=String,Description=\"type\">"]).structuralVariants
 }
 
-@Test func matesAreJoinedIntoOneDeletion() throws {
+@Test @MainActor func matesAreJoinedIntoOneDeletion() throws {
     // As Esvee writes a deletion: two records in bracket notation, each the
     // other's mate.
     let found = try variants([
@@ -24,7 +24,7 @@ private func variants(_ lines: [String]) throws -> [StructuralVariant] {
     #expect(deletion.label == "DEL 37 bp")
 }
 
-@Test func aPairAcrossChromosomesIsATranslocation() throws {
+@Test @MainActor func aPairAcrossChromosomesIsATranslocation() throws {
     let found = try variants([
         "chr1\t5000\tb1\tT\tT]chr8:62102871]\t80\tPASS\tSVTYPE=BND;MATEID=b2\tGT\t./.",
         "chr8\t62102871\tb2\tG\tG]chr1:5000]\t80\tPASS\tSVTYPE=BND;MATEID=b1\tGT\t./.",
@@ -59,7 +59,7 @@ private func variants(_ lines: [String]) throws -> [StructuralVariant] {
     #expect(found.map(\.kind) == [.duplication, .inversion])
 }
 
-@Test func eachKindIsDrawnAsASpanOrAsItsBreakends() throws {
+@Test @MainActor func eachKindIsDrawnAsASpanOrAsItsBreakends() throws {
     let found = try variants([
         "chr1\t1001\td1\tA\tA[chr1:1038[\t500\tPASS\tSVTYPE=DEL;MATEID=d2\tGT\t./.",
         "chr1\t1038\td2\tC\t]chr1:1001]C\t500\tPASS\tSVTYPE=DEL;MATEID=d1\tGT\t./.",
@@ -74,7 +74,7 @@ private func variants(_ lines: [String]) throws -> [StructuralVariant] {
     #expect(drawn.allSatisfy { $0.structural != nil })
 }
 
-@Test func eventsWithoutIdsAreEachKept() throws {
+@Test @MainActor func eventsWithoutIdsAreEachKept() throws {
     let found = try variants([
         "chr1\t100\t.\tN\t<DEL>\t30\tPASS\tSVTYPE=DEL;END=400\tGT\t./.",
         "chr1\t900\t.\tN\t<DEL>\t30\tPASS\tSVTYPE=DEL;END=1000\tGT\t./.",
@@ -83,7 +83,7 @@ private func variants(_ lines: [String]) throws -> [StructuralVariant] {
     #expect(found.map(\.label) == ["DEL 300 bp", "DEL 100 bp", "DUP 600 bp"])
 }
 
-@Test func matesNamedOnlyByTheirAltsAreJoined() throws {
+@Test @MainActor func matesNamedOnlyByTheirAltsAreJoined() throws {
     // No MATEID, which is GRIDSS's and Manta's to write, not the format's.
     let found = try variants([
         "chr1\t5000\tb1\tT\tT]chr8:700]\t80\tPASS\tSVTYPE=BND\tGT\t./.",
@@ -107,7 +107,7 @@ private func variants(_ lines: [String]) throws -> [StructuralVariant] {
     #expect(found.first?.end == .init(contig: "HLA-A*01:01:01:01", position: 300, orientation: -1))
 }
 
-@Test func anEventOnOneContigEndsWhereItsRecordSays() throws {
+@Test @MainActor func anEventOnOneContigEndsWhereItsRecordSays() throws {
     let found = try variants([
         // Written out, with an END and without; and with only a length.
         "chr1\t100\ta\tACGTA\tA\t30\tPASS\tSVTYPE=DEL;END=104\tGT\t./.",
@@ -121,7 +121,7 @@ private func variants(_ lines: [String]) throws -> [StructuralVariant] {
     #expect(found.last?.end == nil && found[3].start.orientation == -1 && found[3].end?.orientation == 1)
 }
 
-@Test func aCopyNumberCallIsNoDeletion() throws {
+@Test @MainActor func aCopyNumberCallIsNoDeletion() throws {
     let found = try variants([
         "chr1\t100\ta\tN\t<CNV>\t30\tPASS\tSVTYPE=CNV;END=5100\tGT\t./.",
         "chr1\t9000\tb\tN\t<CN0>,<CN3>\t30\tPASS\tEND=9500\tGT\t./.",
@@ -130,7 +130,7 @@ private func variants(_ lines: [String]) throws -> [StructuralVariant] {
     #expect(found.flatMap(Variant.drawn).map { "\($0.kind.rawValue) \($0.kind.isInterval)" } == ["CNV true", "CNV true"])
 }
 
-@Test func anOddInfoOrPlaceIsReadPast() throws {
+@Test @MainActor func anOddInfoOrPlaceIsReadPast() throws {
     let found = try variants([
         "chr1\t100\ta\tN\t<DEL>\t30\tPASS\t=;=5;;SVTYPE=DEL;END=400;\tGT\t./.",
         "chr1\t200\tb\tN\t<DEL>\t30\tPASS\tSVTYPE=DEL;SVLEN=\(Int.max)\tGT\t./.",

@@ -261,7 +261,7 @@ struct ReadInspector: View {
                     if let index = Int(link), entries.indices.contains(index) { model.go(to: entries[index]) }
                 }) { index in
                     if entries.indices.contains(index) {
-                        CopyButton(value: entries[index].locusString, label: "Copy locus")
+                        CopyButton(value: entries[index].locusString, label: "Copy locus, as samtools takes it")
                     }
                 }
                 .tourTarget("alsoIn")
@@ -625,7 +625,7 @@ struct TracePanel: View {
                                 if let index = Int(link), entries.indices.contains(index) { model.go(to: entries[index]) }
                             }) { index in
                                 if entries.indices.contains(index) {
-                                    CopyButton(value: entries[index].locusString, label: "Copy locus")
+                                    CopyButton(value: entries[index].locusString, label: "Copy locus, as samtools takes it")
                                 }
                             }
                             .tourTarget("traceText")
@@ -673,7 +673,7 @@ func traceText(_ entries: [ReadTraceEntry]) -> TextBuilder {
         if index > 0 { built.newline() }
         built.paragraph = TextBuilder.paragraph(before: index > 0 ? 5 : 0, after: 1, reserve: 24)
         // Grouped as every place is; Copy keeps it plain, for a tool.
-        built.pin(built.add("\(entry.contig):\(Coordinates.grouped(entry.position + 1))", Fonts.monospaced(11),
+        built.pin(built.add("\(entry.contig):\(coordinate(entry.position))", Fonts.monospaced(11),
                             value: true, link: "\(index)"))
         built.newline()
         built.paragraph = TextBuilder.paragraph(after: 1, reserve: 24)
@@ -3011,7 +3011,7 @@ struct RealignBlock: View {
         let small = Fonts.system(9), code = Fonts.monospaced(9)
         var built = TextBuilder()
         built.paragraph = TextBuilder.paragraph(tabs: [196], after: 2)
-        built.add("\(hit.contig):\(grouped(hit.position))", Fonts.monospaced(11, .medium), value: true, link: "go")
+        built.add(Coordinates.place(hit.contig, hit.position), Fonts.monospaced(11, .medium), value: true, link: "go")
         if hit.contig == read.contig, abs(hit.position - (read.position + 1)) < 50 {
             built.add("  ", small)
             built.add(" same place ", Fonts.system(8), background: Theme.healthy.withAlphaComponent(0.25))

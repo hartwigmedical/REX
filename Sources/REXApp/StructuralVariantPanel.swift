@@ -42,7 +42,7 @@ struct StructuralVariantPanel: View {
     }
 
     private var shown: [StructuralVariant] {
-        model.structuralVariants.filter { (!passingOnly || $0.isPass) && $0.matches(search) && passes($0) }
+        model.structuralVariants.filter { (!passingOnly || $0.isPass) && $0.matches(search, base: Coordinates.base) && passes($0) }
     }
 
     /// The rows, filtered and sorted when what they hang on changes rather
@@ -411,7 +411,7 @@ struct StructuralVariantPanel: View {
             Text(key(variant, column).1).font(.ui(size: 10, design: .monospaced)).lineLimit(1)
         case .posStart, .posEnd:
             let position = key(variant, column).0
-            Text(position > 0 ? Coordinates.grouped(position) : "").font(.ui(size: 10, design: .monospaced)).lineLimit(1)
+            Text(position > 0 ? Coordinates.format(position - 1) : "").font(.ui(size: 10, design: .monospaced)).lineLimit(1)
         case .length:
             Text(variant.length.map(Coordinates.grouped) ?? "").font(.ui(size: 10, design: .monospaced)).lineLimit(1)
         case .quality:

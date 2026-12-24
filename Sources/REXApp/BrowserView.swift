@@ -1754,8 +1754,8 @@ private struct Toolbar: View {
         // starts, grouped as every other position: 17p13.1 · 7,661,779.
         let genes = model.geneSuggestions(locusQuery).prefix(6).map {
             Suggestion(id: $0.id, label: $0.name,
-                       detail: $0.band.isEmpty ? "\($0.contig):\(Coordinates.grouped($0.start))"
-                                               : "\($0.contig)\($0.band) · \(Coordinates.grouped($0.start))")
+                       detail: $0.band.isEmpty ? Coordinates.place($0.contig, $0.start)
+                                               : "\($0.contig)\($0.band) · \(Coordinates.format($0.start - 1))")
         }
         return Array(genes) + Array(contigSuggestions.prefix(6))
     }

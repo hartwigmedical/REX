@@ -72,7 +72,8 @@ extension BrowserModel {
         tab.rules = rules
         tab.highlighted = settings.highlighted.sorted().map(Session.hex)
         tab.selection = selectedNames.filter { !$0.name.isEmpty }.map {
-            Session.Pick(name: $0.name, locus: $0.locus, bam: $0.source,
+            Session.Pick(name: $0.name, locus: $0.places.first.map { "\($0.contig):\(Coordinates.grouped($0.start + 1))" } ?? "",
+                         bam: $0.source,
                          position: $0.record.map { Int($0.position) }, flag: $0.record.map { Int($0.flag) },
                          cigar: $0.record?.cigar)
         }
@@ -299,7 +300,8 @@ extension BrowserModel {
                 pick.flag.map { AlignmentWindow.RecordKey(nameHash: hash, position: Int32(clamping: position),
                                                           flag: UInt16(clamping: $0), cigar: pick.cigar ?? 0) }
             }
-            return SelectedRead(hash: hash, name: pick.name, locus: pick.locus, source: pick.bam, record: record)
+            return SelectedRead(hash: hash, name: pick.name, source: pick.bam, record: record,
+                                places: Locus.base(pick.locus).map { [$0] } ?? [])
         }
         restoreMarks(markers: tab.markers.map { Marker(contig: $0.contig, position: $0.position) },
                      selection: picks, selected: Set(tab.selected.compactMap(Session.hash)),

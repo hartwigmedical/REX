@@ -4306,9 +4306,8 @@ final class BrowserModel {
                 let mate = Int(window.matePosition[index])
                 places.append(Locus(contig: source.contigs[Int(window.mateTid[index])].name, start: mate, end: mate + 1))
             }
-            let entry = SelectedRead(hash: hash, name: "",
-                                     locus: "\(contig):\(Coordinates.grouped(position + 1))",
-                                     source: shownName(of: source), record: record, sourceID: source.id, places: places)
+            let entry = SelectedRead(hash: hash, name: "", source: shownName(of: source), record: record,
+                                     sourceID: source.id, places: places)
             selectedNames.append(entry)
             nameSelected(entry, key: readerKey(for: source), contig: contig, position: position)
         }
@@ -4343,9 +4342,8 @@ final class BrowserModel {
                         let key = window.recordKey(i)
                         guard records.insert(key).inserted else { continue }
                         let start = Int(window.start[i])
-                        kept.append(SelectedRead(hash: entry.hash, name: entry.name,
-                                                 locus: "\(window.locus.contig):\(Coordinates.grouped(start + 1))",
-                                                 source: shownName(of: source), record: key, sourceID: source.id,
+                        kept.append(SelectedRead(hash: entry.hash, name: entry.name, source: shownName(of: source),
+                                                 record: key, sourceID: source.id,
                                                  places: [Locus(contig: window.locus.contig, start: start, end: start + 1)]))
                     }
                 }
@@ -4366,7 +4364,8 @@ final class BrowserModel {
         var name: String
         var nameError: String? = nil
         var isNaming: Bool { name.isEmpty && nameError == nil }
-        let locus: String
+        /// Where it was picked, as chr:position: nothing for a read added by its name.
+        @MainActor var locus: String { places.first.map { "\($0.contig):\(Coordinates.format($0.start))" } ?? "" }
         let source: String
         /// The one record, when it was picked without its mate.
         var record: AlignmentWindow.RecordKey?
@@ -4419,14 +4418,13 @@ final class BrowserModel {
 
     /// Adds reads by name, for names arriving from outside the canvas: a drop,
     /// a paste, a list from another tool. Where a read sits is not known until
-    /// it is looked up, so the locus stays empty rather than being guessed.
+    /// it is looked up, so it is given no place rather than a guess.
     func addSelection(names: [String]) {
         var added = 0
         for name in names {
             let hash = NameHash.of(name)
             guard !selectedNames.contains(where: { $0.hash == hash }) else { continue }
-            selectedNames.append(SelectedRead(hash: hash, name: name,
-                                              locus: "", source: "dropped"))
+            selectedNames.append(SelectedRead(hash: hash, name: name, source: "dropped"))
             added += 1
         }
         guard added > 0 else { return }

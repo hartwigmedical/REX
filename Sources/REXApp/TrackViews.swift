@@ -900,7 +900,7 @@ final class CoverageView: NSView {
         let position = Scale(locus: shown, in: self).position(point.x)
         let offset = position - data.locus.start
         if data.coverage.indices.contains(offset) {
-            let place = "\(shown.contig):\(Coordinates.grouped(position + 1))"
+            let place = "\(shown.contig):\(Coordinates.format(position))"
             let depth = Int(data.coverage[offset])
             menu.addItem(ActionItem("Copy Depth at \(place)", tip: "\(depth)× there, as the track counts it") {
                 NSPasteboard.general.clearContents()

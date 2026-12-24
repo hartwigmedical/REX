@@ -114,7 +114,7 @@ public enum TarsRun {
         }
 
         /// Where it lies, as chr:position, or unplaced.
-        public var place: String { position > 0 ? "\(contig):\(Coordinates.grouped(position))" : "unplaced" }
+        @MainActor public var place: String { position > 0 ? Coordinates.place(contig, position) : "unplaced" }
 
         public var kind: String {
             if flag & UInt16(BAM_FUNMAP) != 0 { return "unmapped" }

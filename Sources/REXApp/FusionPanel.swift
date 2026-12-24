@@ -23,7 +23,7 @@ struct FusionPanel: View {
 
     private var shown: [IsofoxFusion] {
         // One made up here is shown whatever the filters say of it.
-        model.fusions.filter { (!passingOnly || $0.isPassing || $0.isFabricated) && $0.matches(search) && passes($0) }
+        model.fusions.filter { (!passingOnly || $0.isPassing || $0.isFabricated) && $0.matches(search, base: Coordinates.base) && passes($0) }
     }
 
     var body: some View { WithPerceptionTracking { tracked } }

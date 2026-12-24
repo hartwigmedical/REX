@@ -25,7 +25,7 @@ public struct StructuralVariant: Sendable, Hashable {
         /// orientation 1, before it for -1.
         public var edge: Int { orientation == 1 ? position : position - 1 }
 
-        public var place: String { "\(contig):\(Coordinates.grouped(position))" }
+        @MainActor public var place: String { Coordinates.place(contig, position) }
     }
 
     /// Its SVID, or its record's ID: `.` when the VCF gives it none, so no
@@ -67,7 +67,7 @@ public struct StructuralVariant: Sendable, Hashable {
         return end.position - start.position
     }
 
-    public var label: String {
+    @MainActor public var label: String {
         switch kind {
         case .translocation: "BND \(end?.place ?? "")"
         case .single: "SGL"
@@ -76,8 +76,8 @@ public struct StructuralVariant: Sendable, Hashable {
     }
 
     /// Whether a search names it: a type, a chromosome, a place within a
-    /// kilobase of chr:position, or one in chr:start-end.
-    public func matches(_ text: String) -> Bool {
+    /// kilobase of chr:position, or one in chr:start-end, counted from `base`.
+    public func matches(_ text: String, base: CoordinateBase = .one) -> Bool {
         let query = text.trimmingCharacters(in: .whitespaces)
         guard !query.isEmpty else { return true }
         if query.uppercased() == kind.rawValue { return true }
@@ -91,7 +91,7 @@ public struct StructuralVariant: Sendable, Hashable {
         let bounds = parts[1].split(separator: "-").compactMap { Int($0) }
         guard let first = bounds.first else { return false }
         let (low, high) = bounds.count == 2 ? (first, bounds[1]) : (first &- 1_000, first &+ 1_000)
-        return here.contains { low <= $0.position && $0.position <= high }
+        return here.map { $0.position - 1 + base.offset }.contains { low <= $0 && $0 <= high }
     }
 }
 

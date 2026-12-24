@@ -27,9 +27,7 @@ struct TrackGeneratorPanel: View {
             if let selected = model.selectedFeature, let track = model.featureTrack(selected.track) {
                 let values = track.values(of: selected.feature)
                 let feature = selected.feature
-                let place = "\(feature.contig):\(Coordinates.grouped(feature.start + 1))"
-                    + (feature.isPoint ? "" : "-\(Coordinates.grouped(feature.end))")
-                panelCard(feature.label.isEmpty ? place : "\(place) · \(feature.label)",
+                panelCard(feature.label.isEmpty ? feature.place : "\(feature.place) · \(feature.label)",
                           copyValue: values.map { "\($0.column)\t\($0.value)" }.joined(separator: "\n")) {
                     SelectableFields(rows: values.map { .init(label: $0.column, value: $0.value) })
                 }

@@ -209,9 +209,10 @@ public struct Session: Sendable, Equatable, Codable {
         }
     }
 
-    /// A read in the Selection list, as the list shows it.
+    /// A read in the Selection list.
     public struct Pick: Sendable, Equatable, Codable {
         public var name: String
+        /// Where it was picked, as chr:position counting from 1, or nothing.
         public var locus: String
         public var bam: String
         /// The one record, when it was picked without its mate: its first

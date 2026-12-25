@@ -1,5 +1,5 @@
 import type { AppState, Settings, TrackView, PaneView, RenderWindow, Source, SourceSpec, InspectedRead, ReadDescriptor, ReadDetail, ReadPoint, Locus, Capabilities, EngineMethod, Reply, Request, TrackSpec, FeatureLayout, RealignOutcome, RealignReference, ServerInfo, TraceEntry } from './types.js';
-import { parseLocus, formatLocus, displayLocus, decodeWindow, syntheticWindow, hitRead, safeSession, alignmentIndexNames, cursorPositionAt, zoomTo, panLocus, clampLocus, fetchInterval, covers, WheelGesture, wheelZoomFactor, ZoomGesture, setViewShift, isAligned, operations, Scale, ZoomScale, READ_SPAN_LIMIT, TRACK_SPAN_LIMIT, MINIMUM_SPAN, INSERTION_SPAN_LIMIT, isProjectID, recordAt, recordKey, sameRecord, indexOfRecord, type InsertionColumn, type RecordName } from './data.js';
+import { parseLocus, formatLocus, displayLocus, decodeWindow, syntheticWindow, hitRead, safeSession, alignmentIndexNames, cursorPositionAt, zoomTo, panLocus, clampLocus, fetchInterval, covers, WheelGesture, wheelZoomFactor, ZoomGesture, setViewShift, isAligned, operations, Scale, ZoomScale, READ_SPAN_LIMIT, TRACK_SPAN_LIMIT, MINIMUM_SPAN, INSERTION_SPAN_LIMIT, isProjectID, placeName, recordAt, recordKey, sameRecord, indexOfRecord, type InsertionColumn, type RecordName } from './data.js';
 import { drawRuler, drawCentre, drawReference, drawCoverage, drawReads, insertionMarks, insertionMarkAt, markStrip, COVERAGE_HEIGHT, FAR_MISMATCH_READS, defaultColours, theme, themeMode, themes, setRulerBase, patterns, textureTile, forgetTexture, surface, wordsOn, fonts, TOP_INSET, SHADE_CHOICES, shadedAt, type InkTexture, type Word } from './render.js';
 import { drawVariants, drawTableFeatures, svColumns, svMatches, svDetails, variantCard, variantSummary, isPass, eventKey, eventKept, byQuality, qualitySaid, breakendPlace, type DrawnVariant, type TableFeature, type StructuralVariant, type VariantHit, type FeatureHit } from './variants.js';
 import { fusionColumns, fusionMatches, fusionTitle, fusionEnd, fabricated, typedPlace, isPassing, FABRICATED, type Fusion } from './fusions.js';
@@ -2714,7 +2714,7 @@ interface Written { output: string; records: number; index?: string | null; name
 const exportPreview = { samtools: null as string | null, notes: [] as string[], header: '', tags: null as string[] | null, tagsKey: '', last: null as Written | null, writing: false };
 /** What export reads: the BAM chosen, else the one the open read came from, else the first. */
 const exportSource = () => bamSources().find(source => source.id === state.settings.exportFrom) ?? bamSources().find(source => source === state.read?.source) ?? bamSources()[0];
-const exportStem = () => { const view = state.locus; return `${(exportSource()?.label ?? 'reads').replace(/\.(bam|cram)$/i, '')}.${view.contig}_${view.start + 1}-${view.end}`; };
+const exportStem = () => `${(exportSource()?.label ?? 'reads').replace(/\.(bam|cram)$/i, '')}.${placeName(formatLocus(state.locus))}`;
 const exportNames = () => String(state.settings.exportNames).split(/[\s,]+/).filter(Boolean);
 /** Where the reads command clicked were seen, outside the view: without these, one picked before a pan or a zoom is left out. */
 function exportPlaces() {
@@ -3966,10 +3966,17 @@ function showSlice() {
   const bams = state.sources.filter(source => source.kind === 'bam' && !source.demo);
   if (!bams.length) throw new Error('Open a BAM first');
   $('#slice-source').innerHTML = bams.map(source => `<option value="${source.id}">${escape(nameOf(source))}</option>`).join('');
-  const view = state.locus;
-  $('#slice-regions').value = displayLocus(view, baseOffset());
-  $('#slice-output').value = `~/Downloads/${bams[0].label.replace(/\.(bam|cram)$/i, '')}.${view.contig}_${view.start + 1}-${view.end}.bam`;
+  $('#slice-regions').value = displayLocus(state.locus, baseOffset());
+  $('#slice-output').value = $('#slice-output').placeholder = ''; suggestSlice();
   $('#slice-status').textContent = ''; $('#slice-dialog').showModal();
+}
+/** SAVE TO follows the BAM and the regions, as on the desktop, until a path is typed there. Emptied, it shows where the slice goes. */
+function suggestSlice() {
+  const output = $('#slice-output'), bam = state.sources.find(source => source.id === $('#slice-source').value);
+  const regions = $('#slice-regions').value.trim() || displayLocus(state.locus, baseOffset());
+  const suggested = `~/Downloads/${(bam?.label ?? 'slice').replace(/\.(bam|cram)$/i, '')}.${placeName(regions)}.bam`;
+  if (output.value === output.placeholder) output.value = suggested;
+  output.placeholder = suggested;
 }
 
 // Saved locations: base addresses the Open URL sheet joins a path to.
@@ -4563,13 +4570,14 @@ for (const id of ['#table-contig', '#table-start', '#table-end', '#table-label',
 $('#table-form').onsubmit = (event: SubmitEvent) => { event.preventDefault(); $('#table-dialog').close(); addStagedTrack(); };
 $('#table-cancel').onclick = () => { state.stagedTable = null; };
 // Slicing.
+$('#slice-source').onchange = $('#slice-regions').oninput = suggestSlice;
 $('#slice-form').onsubmit = (event: SubmitEvent) => {
   event.preventDefault();
   const source = state.sources.find(candidate => candidate.id === $('#slice-source').value); if (!source) return;
   $('#slice-run').disabled = true; $('#slice-status').textContent = 'Slicing…';
   attempt(async () => {
     const send = (replace: boolean) => rpc<{ records: number; reads: number; output: string; index: string | null; followedByNameIndex: boolean }>('slice', { ...sourceInput(source), ...state.locus, regions: $('#slice-regions').value, base: state.settings.coordinateBase,
-      output: $('#slice-output').value.trim(), replace, protecting: protectedPaths(), protectingNames: protectedNames() });
+      output: $('#slice-output').value.trim() || $('#slice-output').placeholder, replace, protecting: protectedPaths(), protectingNames: protectedNames() });
     try {
       let reply;
       try { reply = await send(false); }

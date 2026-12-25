@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
-import { parseLocus, displayLocus, panLocus, syntheticWindow, hitRead, baseAt, safeSession, alignmentIndexNames, cursorPositionAt, decodeWindow, ultimaPerBase, recordAt, recordKey, MARK_MISMATCH } from '../build/data.js';
+import { parseLocus, displayLocus, panLocus, syntheticWindow, hitRead, baseAt, safeSession, alignmentIndexNames, cursorPositionAt, decodeWindow, ultimaPerBase, recordAt, recordKey, placeName, MARK_MISMATCH } from '../build/data.js';
 import { drawReads, drawReference, drawRuler, drawCentre, defaultColours, readColour, rulerTickStep, themes, mappingQualityLevel, mappingQualityAlpha, mappingQualityShaded, readTip, cutRect } from '../build/render.js';
 import { ZoomScale, Scale, READ_SPAN_LIMIT, forgiving } from '../build/data.js';
 import { drawCoverage, insertionMarks, insertionMarkAt, markStrip } from '../build/render.js';
@@ -449,4 +449,12 @@ test('a drag along the zoom within 3 points of an end goes all the way there, th
   assert.equal(scale.width(ZoomScale.held(1 / run, snap)), contig);
   assert.deepEqual(zoomTo(view, scale.width(ZoomScale.held(1 / run, snap)), undefined, contig), { contig: 'chrUn', start: 0, end: contig });
   assert.ok(scale.width(1 / run) < contig, 'unheld, the point short of the end is short of the whole contig');
+});
+
+test('a file is named after its regions as the desktop names a slice', () => {
+  assert.equal(placeName('chr2:29,415,640-29,446,394'), 'chr2-29415640-29446394');
+  assert.equal(placeName('chr2 42396490 42559688'), 'chr2-42396490-42559688');
+  assert.equal(placeName('chr1:1-10; chr2:5-9\n\n chr3:7-8 ;'), 'chr1-1-10_chr2-5-9_chr3-7-8');
+  assert.equal(placeName('1:1-2;2:1-2;3:1-2;4:1-2;5:1-2'), '1-1-2_2-1-2_3-1-2_4-1-2', 'the first four of a long list');
+  assert.equal(placeName('  '), '');
 });

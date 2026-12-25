@@ -66,6 +66,8 @@ export const formatLocus = (locus: Locus) => `${locus.contig}:${(locus.start + 1
  *  writes it; formatLocus stays counted from 1 for what the engine reads. */
 export const displayLocus = (locus: Locus, offset = 1) =>
   `${locus.contig}:${(locus.start + offset).toLocaleString('en-US')}-${(locus.end - 1 + offset).toLocaleString('en-US')}`;
+/** Regions as a file is named after them, the first four of a list, as desktop REX names a slice: chr2-29415640-29446394. */
+export const placeName = (regions: string) => regions.split(/[\r\n;]/).map(text => text.replace(/,/g, '').split(/[:\s]+/).filter(Boolean).join('-')).filter(Boolean).slice(0, 4).join('_');
 export const covers = (outer: Locus | undefined, inner: Locus) => !!outer && outer.contig === inner.contig && outer.start <= inner.start && inner.end <= outer.end;
 /** Whether text could be a Google Cloud project ID, as the engine takes one for Billing: letters, digits and hyphens, and the dots and colon of an older domain-scoped one. */
 export const isProjectID = (text: string) => /^[A-Za-z0-9][A-Za-z0-9.:_-]{0,99}$/.test(text);

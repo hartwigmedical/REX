@@ -7,7 +7,7 @@
 </div>
 
 <p align="center">
-  <img src="docs/how-it-works/05-find-a-read.gif" width="860" alt="Finding a read and following it">
+  <img src="docs/images/follow-a-read.webp" width="860" alt="Finding a read by its name, opening its record, then its mate on another chromosome beside it">
 </p>
 
 ## Features

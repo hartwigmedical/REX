@@ -46,21 +46,22 @@ site's VM through the tunnel and prints the commands to run there.
 
 ## Install on the VM
 
-Docker once, and the genes desktop REX carries, REX.app's `Contents/Resources/Genes/38` (35 MB: genes, canonical
-transcripts, MANE and the driver panel), in `/opt/rex-resources/genes/38`. The GRCh38 reference needs no copy: REX Web
+Docker once, and the genes desktop REX carries, the folders `37` and `38` of REX.app's `Contents/Resources/Genes` (66 MB:
+genes, canonical transcripts, MANE and the driver panels), in `/opt/rex-resources/genes`. `REX_ENSEMBL_DIR` names one of
+the two, and a BAM of the other build gets its genes from the one beside it. The GRCh38 reference needs no copy: REX Web
 streams HMF's from oncoanalyser's public address, in blocks it keeps, as it does anywhere `REX_WEB_REFERENCE` is unset.
 
 ```bash
 # On your Mac, with the site's values from its site file
 set -a; . deploy/sites/<site>.env; set +a
-COPYFILE_DISABLE=1 tar -czf /tmp/rex-genes-38.tar.gz -C "/Applications/REX.app/Contents/Resources/Genes" 38
-gcloud compute scp /tmp/rex-genes-38.tar.gz "$VM:/tmp/" --project "$PROJECT" --zone "$ZONE" --tunnel-through-iap
+COPYFILE_DISABLE=1 tar -czf /tmp/rex-genes.tar.gz -C "/Applications/REX.app/Contents/Resources/Genes" 37 38
+gcloud compute scp /tmp/rex-genes.tar.gz "$VM:/tmp/" --project "$PROJECT" --zone "$ZONE" --tunnel-through-iap
 
 # On the VM
 sudo apt-get update
 sudo apt-get install -y docker.io
 sudo install -d /opt/rex-resources/genes
-sudo tar -xzf /tmp/rex-genes-38.tar.gz -C /opt/rex-resources/genes
+sudo tar -xzf /tmp/rex-genes.tar.gz -C /opt/rex-resources/genes
 
 mkdir -p /tmp/rex-web-package
 tar -xzf /tmp/rex-web.tar.gz -C /tmp/rex-web-package
@@ -80,8 +81,7 @@ sudo journalctl -u rex-web -n 50 --no-pager
 REX Web gives a BAM its locked reference, `REX_WEB_REFERENCE` (HMF's GRCh38 unless told otherwise), when the BAM's
 contigs are that one's, and otherwise HMF's reference of the BAM's own build, GRCh37 or GRCh38, streamed from the same
 public host, as desktop REX keeps one for each build. So one server opens GRCh37 and GRCh38 BAMs alike. A server whose
-BAMs are mostly GRCh37 can still lock GRCh37 in `/etc/rex-web/rex-web.env`, with REX.app's `Genes/37` copied to
-`/opt/rex-resources/genes/37` as `Genes/38` is; then `sudo systemctl restart rex-web`:
+BAMs are mostly GRCh37 can still lock GRCh37 in `/etc/rex-web/rex-web.env`; then `sudo systemctl restart rex-web`:
 
 ```bash
 REX_WEB_REFERENCE=https://data.oncoanalyser.com/r2/reference/dist/v1/genomes/GRCh37_hmf/26.1/Homo_sapiens.GRCh37.GATK.illumina.fasta

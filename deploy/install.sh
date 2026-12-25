@@ -28,8 +28,9 @@ if [[ ! -f /etc/rex-web/rex-web.env ]]; then
 REX_IMAGE=rex-web:local
 # The name browsers reach it by through the tunnel, on whichever local port the tunnel gives it.
 REX_HOST=$host
-# Shared resources, never patient data: the genes desktop REX carries, REX.app's Genes/38. The GRCh38 reference
-# streams from oncoanalyser's public copy, REX Web's own default when REX_WEB_REFERENCE is empty.
+# Shared resources, never patient data: the genes desktop REX carries, REX.app's Genes. One build's folder is named, and a
+# BAM of the other build gets its genes from the one beside it. The GRCh38 reference streams from oncoanalyser's public
+# copy, REX Web's own default when REX_WEB_REFERENCE is empty.
 REX_RESOURCES=/opt/rex-resources
 REX_ENSEMBL_DIR=/data/resources/genes/38
 REX_DRIVER_PANEL=/data/resources/genes/38/DriverGenePanel.38.tsv

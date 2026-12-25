@@ -63,12 +63,14 @@ enum WebResources {
     }
 
     static func ensemblDirectory(build: Int) -> String? {
-        let named = { (path: String) -> Bool in
-            let last = URL(fileURLWithPath: path).lastPathComponent
-            return Int(last).map { $0 == build } ?? true
+        // A folder named for the other build, as genes/37, stands for this one's beside it, genes/38: a server names one.
+        let ofBuild = { (path: String) -> String in
+            let folder = URL(fileURLWithPath: path)
+            guard let named = Int(folder.lastPathComponent), named != build else { return path }
+            return folder.deletingLastPathComponent().appendingPathComponent("\(build)").path
         }
         let chosen = [picked.ensembl, expanded(environment["REX_ENSEMBL_DIR"]), expanded(settings["ensemblDirectory"] as? String)]
-            .compactMap { $0 }.filter(named)
+            .compactMap { $0 }.map(ofBuild)
         let conventional = roots.flatMap { root in
             ["common-resources-public/ensembl_data_cache/\(build)", "ensembl_data_cache/\(build)"].map { root + "/" + $0 }
         }
@@ -82,7 +84,9 @@ enum WebResources {
                 ["common-resources-public/gene_panel/\(build)/DriverGenePanel.\(build).tsv",
                  "gene_panel/\(build)/DriverGenePanel.\(build).tsv"].map { root + "/" + $0 }
             }
-        return candidates.first { FileManager.default.fileExists(atPath: $0) }
+        // One named for the other build, as DriverGenePanel.37.tsv, is passed over, as desktop REX does.
+        let other = build == 37 ? ".38." : ".37."
+        return candidates.first { !($0 as NSString).lastPathComponent.contains(other) && FileManager.default.fileExists(atPath: $0) }
     }
 
     /// MANE's statuses, packed with the GRCh38 genes, else in this repository's Resources.
